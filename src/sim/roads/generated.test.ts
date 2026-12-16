@@ -13,7 +13,8 @@ import {
 import { captureUndo, type UndoEntry } from '../progress/undo';
 import { canExit, forEachRoadAt, roadNeighbour } from './network';
 import { bulldozeRect, commitRoundabout, pieceKind, pieceSpan, planRoundabout } from './pieces';
-import { commitRoad, layEntryHighway, outsideConnection, planRoad } from './placement';
+import { layEntryHighway, outsideConnection } from './entry';
+import { commitRoad, planRoad, type RoadBuildSpec } from './placement';
 
 describe('entry highway', () => {
   test.each(PRESET_IDS)('%s: one connected highway run from the map edge to inside the start parcel', (preset) => {
@@ -67,28 +68,28 @@ describe('entry highway', () => {
 
 /** Every invariant of a consistent road network; returns the violations. */
 function networkProblems(w: World): string[] {
-  const out: string[] = [];
+  const problems: string[] = [];
   for (const [key, p] of w.roads) {
-    if (key !== roadKey(p.idx, p.q)) out.push(`key mismatch ${key}`);
-    if ((p.exits & ~p.conn) !== 0) out.push(`exits ⊄ conn at ${key}`);
+    if (key !== roadKey(p.idx, p.q)) problems.push(`key mismatch ${key}`);
+    if ((p.exits & ~p.conn) !== 0) problems.push(`exits ⊄ conn at ${key}`);
     for (let d = 0; d < 4; d++) {
       if (!((p.conn >> d) & 1)) continue;
       const n = roadNeighbour(w, key, d as Dir);
-      if (n === -1) { out.push(`dangling conn ${d} at ${tileX(p.idx)},${tileZ(p.idx)} q${p.q}`); continue; }
-      if (canExit(p, d as Dir) && !w.roads.has(n)) out.push(`exit to nothing at ${key}`);
+      if (n === -1) { problems.push(`dangling conn ${d} at ${tileX(p.idx)},${tileZ(p.idx)} q${p.q}`); continue; }
+      if (canExit(p, d as Dir) && !w.roads.has(n)) problems.push(`exit to nothing at ${key}`);
     }
     if (p.ramp !== 0 || pieceKind(w, p) !== 'ground') {
       const straight = p.conn === 0b0101 || p.conn === 0b1010;
-      if (!straight) out.push(`non-straight structure piece at ${tileX(p.idx)},${tileZ(p.idx)} q${p.q} conn ${p.conn}`);
+      if (!straight) problems.push(`non-straight structure piece at ${tileX(p.idx)},${tileZ(p.idx)} q${p.q} conn ${p.conn}`);
     }
     const spans: [number, number][] = [];
     forEachRoadAt(w, p.idx, (o) => { spans.push(pieceSpan(o)); });
     for (let i = 0; i < spans.length; i++) for (let j = i + 1; j < spans.length; j++) {
       const [a, b] = [spans[i], spans[j]];
-      if (Math.max(a[0] - b[1], b[0] - a[1]) < 2) out.push(`clearance at ${tileX(p.idx)},${tileZ(p.idx)}`);
+      if (Math.max(a[0] - b[1], b[0] - a[1]) < 2) problems.push(`clearance at ${tileX(p.idx)},${tileZ(p.idx)}`);
     }
   }
-  return [...new Set(out)];
+  return [...new Set(problems)];
 }
 
 test('property: 300 random valid builds and bulldozes keep the network consistent and undo restores everything', () => {
@@ -106,7 +107,7 @@ test('property: 300 random valid builds and bulldozes keep the network consisten
     ? tileIdx(c0 - 30 + rng.int(60), c0 - 30 + rng.int(60))
     : tileIdx(10 + rng.int(MAP_W - 50), 10 + rng.int(MAP_W - 50)));
   const entries: UndoEntry[] = [];
-  const counts = { build: 0, bulldoze: 0, roundabout: 0 };
+  const counts = { build: 0, redraw: 0, bulldoze: 0, roundabout: 0 };
   let attempts = 0;
   while (entries.length < 300 && attempts < 20_000) {
     attempts++;
@@ -117,13 +118,29 @@ test('property: 300 random valid builds and bulldozes keep the network consisten
       const len = 1 + rng.int(30);
       const to = rng.next() < 0.5 ? from + Math.min(len, MAP_W - 1 - tileX(from)) : tileIdx(tileX(from), Math.min(tileZ(from) + len, MAP_W - 1));
       const via = rng.next() < 0.3 ? tileIdx(tileX(to), tileZ(from) + rng.int(10)) : undefined;
-      const plan = planRoad(w, {
-        t: 'road.build', type: rng.pick(types), from: rng.next() < 0.5 ? from : to, to: rng.next() < 0.5 ? to : from,
-        ...(via !== undefined && via < w.height.length ? { via } : {}), mode: rng.next() < 0.15 ? 'elevated' : 'auto',
-      });
+      const spec: RoadBuildSpec = {
+        type: rng.pick(types), from: rng.next() < 0.5 ? from : to, to: rng.next() < 0.5 ? to : from,
+        ...(via !== undefined ? { via } : {}), mode: rng.next() < 0.15 ? 'elevated' : 'auto',
+      };
+      const plan = planRoad(w, spec);
       if (!plan.ok || plan.pieces.length === 0) continue;
       entry = captureUndo(rec, plan.cost, plan.tiles[0].idx, () => commitRoad(w, rec, plan));
       counts.build++;
+      if (rng.next() < 0.4) {
+        // Re-draw the road just built, with any type, reversed when it is a straight run.
+        entries.push(entry);
+        const type = rng.pick(types);
+        const straightRun = spec.via === undefined && (tileX(spec.from) === tileX(spec.to) || tileZ(spec.from) === tileZ(spec.to));
+        const again = straightRun && rng.next() < 0.5 ? { ...spec, type, from: spec.to, to: spec.from } : { ...spec, type };
+        const redraw = planRoad(w, again);
+        const legit = (type === 'highway' && plan.tiles.some((t) => t.ramp === 2) && redraw.reason === 'err.road.tooSteep')
+          || (type === 'dirt' && plan.tiles.some((t) => w.water[t.idx] !== 0) && redraw.reason === 'err.road.water')
+          || (type === 'oneway' && plan.tiles.length === 1 && redraw.reason === 'err.road.tooShort');
+        expect(redraw.ok || legit, `re-draw of ${JSON.stringify(spec)} as ${JSON.stringify(again)} refused: ${redraw.reason}`).toBe(true);
+        if (!redraw.ok) continue;
+        entry = captureUndo(rec, redraw.cost, redraw.tiles[0].idx, () => commitRoad(w, rec, redraw));
+        counts.redraw++;
+      }
     } else if (roll < 0.95) {
       const t = randTile(), x = tileX(t), z = tileZ(t);
       const removed: number[] = [];
@@ -145,6 +162,7 @@ test('property: 300 random valid builds and bulldozes keep the network consisten
   expect(counts.build).toBeGreaterThan(150);
   expect(counts.bulldoze).toBeGreaterThan(20);
   expect(counts.roundabout).toBeGreaterThan(0);
+  expect(counts.redraw).toBeGreaterThan(40);
   // A mix of structures was exercised.
   const seenKinds = new Set<string>();
   for (const e of entries) for (const p of (e.forward as WorldDelta).roadsSet ?? []) seenKinds.add(p.ramp ? `ramp${p.ramp}` : pieceKind(w, p));

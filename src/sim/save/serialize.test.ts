@@ -9,7 +9,7 @@ import { MIGRATIONS, SaveError, migrate, migrateWith, normalizeMeta, type Migrat
 import { validateSimState } from './validate';
 
 const steps = (s: Sim, n: number) => { for (let i = 0; i < n; i++) s.step(); };
-const road = (idx: number, q = 2): RoadPiece => ({ idx, q, type: 'street', conn: 0b1010, ramp: 0, rampDir: Dir.N, flow: 0, ctrl: Ctrl.None });
+const road = (idx: number, q = 2): RoadPiece => ({ idx, q, type: 'street', conn: 0b1010, ramp: 0, rampDir: Dir.N, exits: 0b1010, ctrl: Ctrl.None });
 const house = (id: number): Building =>
   ({ id, def: 'house', x: 100, z: 100, w: 2, d: 2, rot: Dir.E, level: 2, state: 'active', progress: 1, access: roadKey(5, 2) });
 
@@ -47,7 +47,8 @@ describe('save round trip', () => {
     const a = populated(5, preset); steps(a, 20);
     const b = Sim.load(structuredClone(a.save({ name: 'x', savedAt: 1 })));
     expect(b.hash()).toBe(a.hash());
-    expect(b.world.roads.size).toBe(2);
+    expect(b.world.roads.size).toBe(a.world.roads.size); // the two put in + the entry highway
+    expect(b.world.roads.get(roadKey(900, 2))).toEqual(road(900));
     expect(b.world.buildings.get(7)).toEqual(house(7));
     steps(a, 100); steps(b, 100);
     expect(b.hash()).toBe(a.hash());
@@ -96,6 +97,10 @@ describe('deserializeSim rejects damaged state with SaveError corrupt', () => {
     ['unknown road type', (s) => { s.world.roads[0].type = 'teleporter'; }, /type/],
     ['road type "__proto__"', (s) => { s.world.roads[0].type = '__proto__'; }, /type/],
     ['road conn out of range', (s) => { s.world.roads[0].conn = 16; }, /conn/],
+    ['road without exits', (s) => { delete s.world.roads[0].exits; }, /exits/],
+    ['road exits outside conn', (s) => { s.world.roads[0].exits = 0b0001; }, /exits/],
+    ['reserved value out of range', (s) => { s.world.reserved[9] = 2; }, /reserved/],
+    ['reserved truncated', (s) => { s.world.reserved = new Uint8Array(10); }, /reserved/],
     ['road entry not an object', (s) => { s.world.roads[0] = 5; }, /road/],
     ['duplicate road', (s) => { s.world.roads.push({ ...s.world.roads[0] }); }, /duplicate/],
     ['building bad level', (s) => { s.world.buildings[0].level = 9; }, /level/],
@@ -130,6 +135,13 @@ describe('optional sections', () => {
   test('a missing optional field loads with its new-game default', () => {
     const s = stateOf(populated()); s.speed = 3; delete s.speed;
     expect(deserializeSim(s).speed).toBe(1);
+  });
+  test('a world without the reserved layer (development save) loads with it zero-filled', () => {
+    const src = populated();
+    const s = stateOf(src); delete s.world.reserved;
+    const back = deserializeSim(s);
+    expect(back.world.reserved.every((v) => v === 0)).toBe(true);
+    expect(back.hash()).toBe(src.hash());
   });
   test('a present but malformed optional field is corrupt, not defaulted', () => {
     const s = stateOf(populated()); s.speed = 'fast';

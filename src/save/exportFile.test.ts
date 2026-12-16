@@ -11,7 +11,7 @@ const bytesOf = async (b: Blob) => new Uint8Array(await b.arrayBuffer());
 
 function sim(seed = 3): Sim {
   const s = new Sim({ seed, preset: 'valley', sandbox: true });
-  s.world.roads.set(roadKey(900, 2), { idx: 900, q: 2, type: 'street', conn: 0b1010, ramp: 0, rampDir: Dir.N, flow: 0, ctrl: Ctrl.None });
+  s.world.roads.set(roadKey(900, 2), { idx: 900, q: 2, type: 'street', conn: 0b1010, ramp: 0, rampDir: Dir.N, exits: 0b1010, ctrl: Ctrl.None });
   for (let i = 0; i < 50; i++) s.step();
   return s;
 }

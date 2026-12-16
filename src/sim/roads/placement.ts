@@ -1,5 +1,6 @@
 // Road placement: turning a drag (from → via → to) into a plan of pieces with heights, costs
-// and per-tile validity, committing it, and the road commands of the Sim.
+// and per-tile validity, and committing it. The Sim commands live in commands.ts, the entry
+// highway in entry.ts.
 //
 // Rules (all-or-nothing: one invalid tile rejects the whole plan):
 // - Path: an L from `from` to `to` (longer axis first), or through `via`. Tiles are handled in order.
@@ -11,26 +12,20 @@
 // - A wall of ≥ 2 levels becomes a tunnel at the entry q if the ground comes back to that q within
 //   30 tiles. `elevated` mode: the run is one level above the first tile's ground, with two gentle
 //   ramps up at the start and two down at the end.
-// - Pieces at the same tile need ≥ 2 q of vertical clearance; flat pieces at the same q merge.
+// - Pieces at the same tile need ≥ 2 q of vertical clearance; identical pieces at the same q merge.
 // - Unowned parcels, the map edge, buildings and reserved tiles (except above a tunnel) are invalid.
 import type { DeltaRecorder } from '../delta';
-import type { Command, CommandResult } from '../protocol';
-import type { Sim } from '../sim';
 import type { World } from '../world';
 import * as T from '../types';
 import {
   Ctrl, Dir, Feature, Water, Zone, opposite, roadKey, tileIdx, tileX, tileZ,
   type RoadPiece, type RoadTypeId, type TileIndex,
 } from '../types';
-import { ROADS, ROAD_COST_MULT, ROUNDABOUT_DEF } from '../../content/roads';
-import { captureUndo, type UndoEntry } from '../progress/undo';
+import { ROADS, ROAD_COST_MULT } from '../../content/roads';
 import { forEachRoadAt, roundaboutCentreOf } from './network';
 import {
-  MIN_CLEARANCE, collectBulldoze, commitRoundabout, isStraightMask, pieceKind, planRoundabout, removeRoads,
-  ringOutward, ringQ, sideCount, spanGap, type PieceKind,
+  MIN_CLEARANCE, isStraightMask, pieceKind, ringOutward, ringQ, sideCount, spanGap, type PieceKind,
 } from './pieces';
-
-export { removeRoads } from './pieces';
 
 const { DX, DZ, MAP_H, MAP_W, MAX_Q } = T;
 const N_TILES = MAP_W * MAP_H;
@@ -41,15 +36,16 @@ export const MAX_TUNNEL_LEN = 30;
 export const MIN_ELEVATED_LEN = 6;
 
 /**
- * Every reason key the road commands can return (i18n keys; strings live with the UI).
+ * Every reason key the road commands can return (i18n keys; ko/en strings in src/content/i18n).
  * - err.road.unowned / outOfMap / building (also a reserved tile) / water (dirt over water, or a
  *   path ending in water) / tooSteep (a step the rules cannot ramp) / rampJunction (a ramp, bridge or
  *   tunnel tile that would bend, branch or end, incl. a bend right after a bridge) / clearance /
  *   bridgeTooLong / tunnel (no way out within 30 tiles) / tooShort (elevated < 6 tiles, a lone tile
  *   that touches no road, a lone one-way tile) / overlap (the path crosses itself) / roundabout (a
  *   change to a ring other than an arm at an edge middle)
- * - err.road.notFound / notJunction: road.setControl
- * - err.bulldoze.empty: nothing removable in the rectangle
+ * - err.road.notFound / notJunction (and roundabout on a ring tile): road.setControl
+ * - err.bulldoze.empty: nothing removable in the rectangle; err.bulldoze.anchored: the rectangle only
+ *   holds road ends that carry a ramp, bridge or tunnel it does not touch
  * - err.undo.empty / err.redo.empty / err.undo.stale (the world changed underneath)
  * - err.noMoney, err.badCommand
  */
@@ -57,6 +53,7 @@ export const ROAD_ERROR_KEYS = [
   'err.road.unowned', 'err.road.outOfMap', 'err.road.building', 'err.road.water', 'err.road.tooSteep',
   'err.road.rampJunction', 'err.road.clearance', 'err.road.bridgeTooLong', 'err.road.tunnel', 'err.road.tooShort',
   'err.road.overlap', 'err.road.roundabout', 'err.road.notFound', 'err.road.notJunction', 'err.bulldoze.empty',
+  'err.bulldoze.anchored',
   'err.undo.empty', 'err.redo.empty', 'err.undo.stale', 'err.noMoney', 'err.badCommand',
 ] as const;
 
@@ -140,11 +137,11 @@ interface Profile { q: number[]; ramp: (0 | 1 | 2)[]; rampDir: Dir[]; reason: (s
 
 /**
  * Heights in `auto` mode: bridges over water runs, tunnels through walls of ≥ 2 levels, ramps at
- * one-level steps. `free(i, lo, hi)` tells whether tile i could take a ramp sweeping [lo, hi].
+ * one-level steps. `rampFits(i, q, climb)` tells whether tile i could take a gentle ramp at q climbing `climb`.
  */
 function autoProfile(
   w: World, type: RoadTypeId, tiles: TileIndex[], dir: Dir[], straight: (i: number) => boolean,
-  free: (i: number, lo: number, hi: number) => boolean,
+  rampFits: (i: number, q: number, climb: Dir) => boolean,
 ): Profile {
   const n = tiles.length;
   const g = tiles.map((i) => 2 * w.height[i]);
@@ -200,14 +197,16 @@ function autoProfile(
   const q = target.slice(), ramp: (0 | 1 | 2)[] = new Array(n).fill(0), rampDir: Dir[] = new Array(n).fill(Dir.N);
   // A gentle pair never takes the single tile another step needs for its own ramp.
   const mains = new Set(steps.map((s) => (s.up ? s.k : s.k + 1)));
-  const gentleOk = (i: number, lo: number, isMain: boolean) =>
-    i > 0 && i < n - 1 && straight(i) && !wet[i] && target[i] === lo && !used[i] && (isMain || !mains.has(i)) && free(i, lo, lo + 1);
+  // The tile next to the step (`main`) holds the upper ramp (q = low + 1), the outer one the lower ramp.
+  const gentleOk = (i: number, low: number, isMain: boolean, climb: Dir) =>
+    i > 0 && i < n - 1 && straight(i) && !wet[i] && target[i] === low && !used[i] && (isMain || !mains.has(i))
+    && rampFits(i, isMain ? low + 1 : low, climb);
   for (const s of steps) {
     // Up: ramps on the low tiles k-1, k climbing along the path. Down: on k+1, k+2 climbing back.
     const main = s.up ? s.k : s.k + 1;
     const extra = s.up ? s.k - 1 : s.k + 2;
     const climb = s.up ? dir[s.k] : opposite(dir[s.k]);
-    if (gentleOk(main, s.low, true) && gentleOk(extra, s.low, false)) {
+    if (gentleOk(main, s.low, true, climb) && gentleOk(extra, s.low, false, climb)) {
       // `extra` is the outer tile, at the low end; `main` touches the step.
       q[extra] = s.low; ramp[extra] = 1; rampDir[extra] = climb; used[extra] = true;
       q[main] = s.low + 1; ramp[main] = 1; rampDir[main] = climb; used[main] = true;
@@ -260,10 +259,14 @@ export function planRoad(w: World, cmd: RoadBuildSpec, opts: PlanOptions = {}): 
   dir.push(dir[n - 2] ?? Dir.N); // the last tile continues the path's direction (for ramps)
   const straight = (i: number) => i > 0 && i < n - 1 && dir[i - 1] === dir[i];
   const blocked = (i: number) => w.buildingAt[tiles[i]] !== 0 || w.reserved[tiles[i]] !== 0;
-  const free = (i: number, lo: number, hi: number) => {
+  // An existing identical ramp is no obstacle: the plan merges with it (re-drawing, upgrading).
+  const rampFits = (i: number, q: number, climb: Dir) => {
     if (blocked(i)) return false;
     let ok = true;
-    forEachRoadAt(w, tiles[i], (p) => { if (spanGap(p, { q: lo, ramp: hi - lo }) < MIN_CLEARANCE) ok = false; });
+    forEachRoadAt(w, tiles[i], (p) => {
+      const same = p.q === q && p.ramp === 1 && p.rampDir === climb;
+      if (!same && spanGap(p, { q, ramp: 1 }) < MIN_CLEARANCE) ok = false;
+    });
     return ok;
   };
 
@@ -273,7 +276,7 @@ export function planRoad(w: World, cmd: RoadBuildSpec, opts: PlanOptions = {}): 
   } else if (cmd.mode === 'elevated') {
     prof = elevatedProfile(w, type, tiles, dir);
   } else {
-    prof = autoProfile(w, type, tiles, dir, straight, free);
+    prof = autoProfile(w, type, tiles, dir, straight, rampFits);
   }
 
   const planned: PlannedTile[] = [];
@@ -308,7 +311,7 @@ export function planRoad(w: World, cmd: RoadBuildSpec, opts: PlanOptions = {}): 
     let cost = 0;
     const unit = (t: RoadTypeId) => ROADS[t].cost * costMult(w, probe, kind);
     if (!merge) cost = unit(type);
-    else if ((sides & ~merge.conn) === 0 && merge.type !== type) {
+    else if (runsAlong(merge.conn, sides, i, n, dir) && merge.type !== type) {
       // Running along an existing piece with another type replaces it.
       p.type = type;
       cost = Math.max(0, unit(type) - 0.5 * unit(merge.type));
@@ -322,8 +325,8 @@ export function planRoad(w: World, cmd: RoadBuildSpec, opts: PlanOptions = {}): 
     const centre = roundaboutCentreOf(w, idx);
     if (merge && centre >= 0 && merge.q === ringQ(w, centre)) {
       // A ring piece only accepts an arm at an edge middle: nothing else about it may change.
-      const out = ringOutward(w, idx);
-      const allowed = out === -1 ? 0 : bit(out);
+      const outward = ringOutward(w, idx);
+      const allowed = outward === -1 ? 0 : bit(outward);
       if (p.type !== merge.type || (p.conn & ~merge.conn & ~allowed) !== 0 || ((p.exits ^ merge.exits) & ~allowed) !== 0) {
         r.push('err.road.roundabout');
       }
@@ -366,6 +369,22 @@ export function planRoad(w: World, cmd: RoadBuildSpec, opts: PlanOptions = {}): 
     : { ok: true, cost, type, tiles: planned, pieces };
 }
 
+/**
+ * Whether the path runs ALONG an existing piece (so its type is replaced) rather than crossing or
+ * ending on it: the path enters and leaves through sides the piece already connects, and the piece
+ * connects nothing else. At a path end the straight continuation beyond the end also counts as the
+ * path's (ending in the middle of a straight road upgrades that tile; ending at a junction does not).
+ * A lone tile replaces an end or a straight piece, not a junction or a bend.
+ */
+function runsAlong(conn: number, sides: number, i: number, n: number, dir: Dir[]): boolean {
+  if (n === 1) return conn === 0 || sideCount(conn) === 1 || isStraightMask(conn);
+  if ((sides & ~conn) !== 0) return false;
+  let span = sides;
+  if (i === 0) span |= bit(opposite(dir[0]));
+  if (i === n - 1) span |= bit(dir[n - 2]);
+  return (conn & ~span) === 0;
+}
+
 /** Cost multiplier of a planned piece (ROAD_COST_MULT). */
 function costMult(w: World, p: RoadPiece, kind: PieceKind): number {
   if (p.ramp === 1) return ROAD_COST_MULT.gentleRamp;
@@ -382,11 +401,12 @@ function samePiece(a: RoadPiece, b: RoadPiece): boolean {
 
 /**
  * A one-tile build: on an existing piece it only changes the type; on a free tile it is a stub
- * that connects (two-way) to every flat ground road beside it, and needs at least one.
+ * that connects (two-way) to every flat ground road beside it, and needs at least one. Never one-way.
  */
 function singleTile(w: World, t: PlannedTile, pieces: RoadPiece[], reasons: (string | undefined)[], oneWay: boolean, opts: PlanOptions): void {
-  if (w.roads.has(roadKey(t.idx, t.q)) || reasons[0] !== undefined) return;
-  if (oneWay) { reasons[0] = 'err.road.tooShort'; return; }
+  if (reasons[0] !== undefined) return;
+  if (oneWay) { reasons[0] = 'err.road.tooShort'; return; } // a one-way road needs a direction
+  if (w.roads.has(roadKey(t.idx, t.q))) return;
   const stub = pieces[0];
   const x = tileX(t.idx), z = tileZ(t.idx);
   for (let d = 0; d < 4; d++) {
@@ -415,92 +435,4 @@ export function commitRoad(_w: World, rec: DeltaRecorder, plan: RoadPlan): void 
     rec.setLayer('feature', t.idx, Feature.None);
     rec.setLayer('zone', t.idx, Zone.None);
   }
-}
-
-/** The highway along the generator's entry corridor; called once for a new world (not on load). */
-export function layEntryHighway(w: World, rec: DeltaRecorder): void {
-  const { idx, dir, length } = w.entry;
-  const end = tileIdx(tileX(idx) + DX[dir] * (length - 1), tileZ(idx) + DZ[dir] * (length - 1));
-  const plan = planRoad(w, { type: 'highway', from: idx, to: end, mode: 'auto' }, { ignoreOwnership: true, free: true });
-  if (!plan.ok) {
-    const bad = plan.tiles.find((t) => !t.valid);
-    const where = bad ? ` at ${tileX(bad.idx)},${tileZ(bad.idx)}` : '';
-    throw new Error(`Entry highway cannot be laid on ${w.preset} seed ${w.seed}: ${plan.reason}${where} (map generator bug)`);
-  }
-  commitRoad(w, rec, plan);
-}
-
-/** roadKey of the entry highway's map-edge piece (origin/destination of outside trips), or -1. */
-export function outsideConnection(w: World): number {
-  const key = roadKey(w.entry.idx, 2 * w.height[w.entry.idx]);
-  return w.roads.has(key) ? key : -1;
-}
-
-// ---- Sim commands -------------------------------------------------------------------------------
-
-type Cmd<K extends string> = Extract<Command, { t: K }>;
-
-/** Records an undoable change, charges `cost` and reports it. */
-function commitCharged(sim: Sim, cost: number, at: TileIndex, change: () => void): UndoEntry {
-  const entry = captureUndo(sim.rec, cost, at, change);
-  sim.history.push(entry);
-  sim.money -= cost;
-  if (cost !== 0) sim.emit({ t: 'money', delta: -cost, x: entry.x, z: entry.z });
-  const count = (entry.forward.roadsSet?.length ?? 0) + (entry.forward.roadsDel?.length ?? 0);
-  if (count) sim.emit({ t: 'road.changed', count, x: entry.x, z: entry.z });
-  return entry;
-}
-
-const cannotPay = (sim: Sim, cost: number) => !sim.sandbox && cost > sim.money;
-
-export function roadBuildCommand(sim: Sim, cmd: Cmd<'road.build'>, commit: boolean): CommandResult {
-  const plan = planRoad(sim.world, cmd);
-  if (!plan.ok) return { ok: false, reason: plan.reason };
-  if (cannotPay(sim, plan.cost)) return { ok: false, reason: 'err.noMoney', cost: plan.cost };
-  if (commit && plan.pieces.length) {
-    commitCharged(sim, plan.cost, plan.tiles[plan.tiles.length >> 1].idx, () => commitRoad(sim.world, sim.rec, plan));
-  }
-  return { ok: true, cost: plan.cost };
-}
-
-/** The `roadPlan` query: the plan, rejected with err.noMoney when it cannot be paid. */
-export function roadPlanQuery(sim: Sim, spec: RoadBuildSpec): RoadPlan {
-  const plan = planRoad(sim.world, spec);
-  return plan.ok && cannotPay(sim, plan.cost) ? { ...plan, ok: false, reason: 'err.noMoney', pieces: [] } : plan;
-}
-
-export function bulldozeCommand(sim: Sim, cmd: Cmd<'bulldoze'>, commit: boolean): CommandResult {
-  const { x0, z0, x1, z1 } = cmd;
-  if (![x0, z0, x1, z1].every((v) => typeof v === 'number' && Number.isInteger(v))) return { ok: false, reason: 'err.badCommand' };
-  const keys = collectBulldoze(sim.world, x0, z0, x1, z1);
-  if (!keys.length) return { ok: false, reason: 'err.bulldoze.empty' };
-  if (commit) commitCharged(sim, 0, sim.world.roads.get(keys[0])!.idx, () => removeRoads(sim.world, sim.rec, keys));
-  return { ok: true, cost: 0 };
-}
-
-/** `place` for road prefabs (the roundabout); other defs belong to later tasks. */
-export function placeRoadCommand(sim: Sim, cmd: Cmd<'place'>, commit: boolean): CommandResult {
-  if (cmd.def !== ROUNDABOUT_DEF) return { ok: false, reason: 'err.notImplemented' };
-  const { x, z } = cmd;
-  if (!Number.isInteger(x) || !Number.isInteger(z) || x < 0 || z < 0 || x >= MAP_W || z >= MAP_H) return { ok: false, reason: 'err.road.outOfMap' };
-  const plan = planRoundabout(sim.world, tileIdx(x, z));
-  if (!plan.ok) return { ok: false, reason: plan.reason };
-  if (cannotPay(sim, plan.cost)) return { ok: false, reason: 'err.noMoney', cost: plan.cost };
-  if (commit) commitCharged(sim, plan.cost, plan.centre, () => commitRoundabout(sim.world, sim.rec, plan));
-  return { ok: true, cost: plan.cost };
-}
-
-/** Junction control: only on flat, owned pieces with at least three connections. Not undoable. */
-export function setControlCommand(sim: Sim, cmd: Cmd<'road.setControl'>, commit: boolean): CommandResult {
-  const { key, ctrl } = cmd;
-  if (ctrl !== Ctrl.None && ctrl !== Ctrl.Signal && ctrl !== Ctrl.StopNS && ctrl !== Ctrl.StopEW) return { ok: false, reason: 'err.badCommand' };
-  const p = typeof key === 'number' ? sim.world.roads.get(key) : undefined;
-  if (!p) return { ok: false, reason: 'err.road.notFound' };
-  if (!sim.world.isOwned(p.idx)) return { ok: false, reason: 'err.road.unowned' };
-  if (p.ramp !== 0 || sideCount(p.conn) < 3) return { ok: false, reason: 'err.road.notJunction' };
-  if (commit && p.ctrl !== ctrl) {
-    sim.rec.setRoad({ ...p, ctrl });
-    sim.emit({ t: 'road.changed', count: 1, x: tileX(p.idx), z: tileZ(p.idx) });
-  }
-  return { ok: true, cost: 0 };
 }

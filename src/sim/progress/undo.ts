@@ -4,7 +4,7 @@
 // push the entry. The entry keeps the inverse delta (previous values of everything the edit
 // changed), the forward delta (for redo) and the money it cost. Undo applies the inverse through
 // the recorder (so the main-thread mirror receives an ordinary delta) and refunds; redo re-applies
-// and charges again. An entry whose forward state is no longer in the world (something else
+// and charges again (neither touches money in a sandbox game). An entry whose forward state is no longer in the world (something else
 // changed those cells or pieces since) is stale: undoing it is refused and the history dropped.
 import type { DeltaRecorder, WorldDelta } from '../delta';
 import type { Command, CommandResult, SimEvent } from '../protocol';
@@ -68,7 +68,7 @@ export class UndoStack {
     if (!e) return { ok: false, reason: `err.${kind}.empty` };
     if (!host.rec.matches(kind === 'undo' ? e.forward : e.inverse)) return { ok: false, reason: 'err.undo.stale' };
     if (kind === 'redo' && !host.sandbox && e.cost > host.money) return { ok: false, reason: 'err.noMoney', cost: e.cost };
-    return { ok: true, cost: kind === 'undo' ? -e.cost : e.cost };
+    return { ok: true, cost: kind === 'undo' && e.cost !== 0 ? -e.cost : e.cost };
   }
 
   undo(host: UndoHost): boolean {
@@ -91,8 +91,10 @@ export class UndoStack {
     const delta = kind === 'undo' ? e.inverse : e.forward;
     host.rec.apply(delta);
     const money = kind === 'undo' ? e.cost : -e.cost;
-    host.money += money;
-    if (money !== 0) host.emit({ t: 'money', delta: money, x: e.x, z: e.z });
+    if (!host.sandbox && money !== 0) { // a sandbox game pays nothing
+      host.money += money;
+      host.emit({ t: 'money', delta: money, x: e.x, z: e.z });
+    }
     const count = roadCount(delta);
     if (count) host.emit({ t: 'road.changed', count, x: e.x, z: e.z });
     return true;

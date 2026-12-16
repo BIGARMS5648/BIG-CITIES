@@ -17,8 +17,9 @@ import {
 } from './protocol';
 import { UndoStack, redoCommand, undoCommand } from './progress/undo';
 import {
-  bulldozeCommand, layEntryHighway, placeRoadCommand, roadBuildCommand, roadPlanQuery, setControlCommand,
-} from './roads/placement';
+  bulldozeCommand, bulldozePlanQuery, placeRoadCommand, roadBuildCommand, roadPlanQuery, setControlCommand,
+} from './roads/commands';
+import { layEntryHighway } from './roads/entry';
 import { Rng } from './rng';
 import { SAVE_VERSION, type SaveData } from './save/format';
 import { migrate } from './save/migrate';
@@ -65,6 +66,7 @@ const QUERIES: { [K in QueryName]: (sim: Sim, q: QueryOf<K>) => QueryMap[K]['out
   hash: (sim) => sim.hash(),
   save: (sim, q) => sim.save({ name: q.name, savedAt: q.savedAt }),
   roadPlan: (sim, { q: _q, ...spec }) => roadPlanQuery(sim, spec),
+  bulldozePlan: (sim, q) => bulldozePlanQuery(sim, q),
 };
 
 const newFloats = (n: number) => new Float32Array(n);

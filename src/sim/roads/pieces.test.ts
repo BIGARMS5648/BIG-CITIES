@@ -3,7 +3,7 @@ import { DeltaRecorder } from '../delta';
 import { hashWorld } from '../hash';
 import { Rng } from '../rng';
 import { Sim } from '../sim';
-import { Ctrl, Dir, Water, roadKey, type RoadPiece, type RoadTypeId } from '../types';
+import { Ctrl, Dir, Water, roadKey, tileX, type RoadPiece, type RoadTypeId } from '../types';
 import { ROADS, ROUNDABOUT_DEF } from '../../content/roads';
 import { roadNeighbour } from './network';
 import { commitRoundabout, pieceKind, planRoundabout, removeRoads, structureOf } from './pieces';
@@ -79,13 +79,70 @@ describe('removeRoads', () => {
     expect([...m.w.roads.values()].map((p) => p.idx).sort()).toEqual([m.idx(0, 0), m.idx(1, 0), m.idx(7, 0), m.idx(8, 0)].sort());
   });
 
-  test('removing the flat tile at the end of a structure takes the structure along (nothing dangles)', () => {
+  test('removeRoads takes only the given pieces and their own structures', () => {
     const m = testWorld('11~~~11');
     build(m, [0, 0], [6, 0]);
-    remove(m, [key(m, 5, 0, 2)]);
-    expect([...m.w.roads.values()].map((p) => p.idx).sort()).toEqual([m.idx(0, 0), m.idx(1, 0), m.idx(6, 0)].sort());
-    expect(at(m, 1, 0, 2)!.conn).toBe(W);
-    expect(at(m, 6, 0, 2)!.conn).toBe(0);
+    remove(m, [key(m, 0, 0, 2)]);
+    expect(m.w.roads.size).toBe(6);
+    expect(at(m, 1, 0, 2)!.conn).toBe(E);
+  });
+});
+
+describe('bulldoze planning: nothing the rectangle did not touch, nothing left dangling', () => {
+  const rect = (m: TestMap, x0: number, x1: number, z = 0) => ({ x0: m.x0 + x0, z0: m.z0 + z, x1: m.x0 + x1, z1: m.z0 + z });
+
+  test('clicking the landing tile of a bridge removes nothing and reports it as anchored', () => {
+    const m = testWorld('11~~~11');
+    const sim = simOn(m);
+    sim.apply({ t: 'road.build', type: 'street', from: m.idx(0, 0), to: m.idx(6, 0), mode: 'auto' });
+    const h = sim.hash();
+    expect(sim.query({ q: 'bulldozePlan', ...rect(m, 1, 1) })).toEqual({ remove: [], kept: [{ key: key(m, 1, 0, 2), reason: 'err.bulldoze.anchored' }], cost: 0 });
+    expect(sim.apply({ t: 'bulldoze', ...rect(m, 1, 1) })).toEqual({ ok: false, reason: 'err.bulldoze.anchored' });
+    expect(sim.hash()).toBe(h);
+  });
+
+  test('landing tile + one deck tile removes the bridge and that landing tile; the far landing becomes a road end', () => {
+    const m = testWorld('11~~~11');
+    const sim = simOn(m);
+    sim.apply({ t: 'road.build', type: 'street', from: m.idx(0, 0), to: m.idx(6, 0), mode: 'auto' });
+    const plan = sim.query({ q: 'bulldozePlan', ...rect(m, 1, 2) });
+    expect(plan.kept).toEqual([]);
+    expect([...plan.remove].sort((a, b) => a - b)).toEqual([1, 2, 3, 4].map((x) => key(m, x, 0, 2)).sort((a, b) => a - b));
+    expect(sim.apply({ t: 'bulldoze', ...rect(m, 1, 2) })).toEqual({ ok: true, cost: 0 });
+    expect([...m.w.roads.keys()].sort((a, b) => a - b)).toEqual([key(m, 0, 0, 2), key(m, 5, 0, 2), key(m, 6, 0, 2)].sort((a, b) => a - b));
+    expect(at(m, 5, 0, 2)).toMatchObject({ conn: E, exits: E });
+    expect(at(m, 0, 0, 2)).toMatchObject({ conn: 0, exits: 0 });
+  });
+
+  test('a landing tile between two structures goes only when both are hit', () => {
+    const fresh = () => {
+      const m = testWorld('11~~1~~11');
+      const sim = simOn(m);
+      expect(sim.apply({ t: 'road.build', type: 'street', from: m.idx(0, 0), to: m.idx(8, 0), mode: 'auto' }).ok).toBe(true);
+      return { m, sim };
+    };
+    const a = fresh();
+    expect(a.sim.apply({ t: 'bulldoze', ...rect(a.m, 4, 4) })).toEqual({ ok: false, reason: 'err.bulldoze.anchored' });
+    const b = fresh();
+    const plan = b.sim.query({ q: 'bulldozePlan', ...rect(b.m, 3, 4) });
+    expect(plan.kept).toEqual([{ key: key(b.m, 4, 0, 2), reason: 'err.bulldoze.anchored' }]);
+    expect(b.sim.apply({ t: 'bulldoze', ...rect(b.m, 3, 4) }).ok).toBe(true);
+    expect(at(b.m, 4, 0, 2)).toMatchObject({ conn: E, exits: E });
+    expect(at(b.m, 2, 0, 2)).toBeUndefined();
+    expect(at(b.m, 5, 0, 2)).toBeDefined();
+    const c = fresh();
+    expect(c.sim.apply({ t: 'bulldoze', ...rect(c.m, 3, 5) }).ok).toBe(true);
+    expect([...c.m.w.roads.values()].map((p) => tileX(p.idx) - c.m.x0).sort()).toEqual([0, 1, 7, 8]);
+  });
+
+  test('a ramp pair goes as a whole with any of its tiles; its top tile alone is anchored', () => {
+    const m = testWorld('00000111');
+    const sim = simOn(m);
+    sim.apply({ t: 'road.build', type: 'street', from: m.idx(0, 0), to: m.idx(7, 0), mode: 'auto' });
+    expect(sim.apply({ t: 'bulldoze', ...rect(m, 5, 5) })).toEqual({ ok: false, reason: 'err.bulldoze.anchored' });
+    expect(sim.apply({ t: 'bulldoze', ...rect(m, 4, 4) }).ok).toBe(true);
+    expect([3, 4].map((x) => [...m.w.roads.values()].some((p) => p.idx === m.idx(x, 0)))).toEqual([false, false]);
+    expect(at(m, 5, 0, 2)!.conn).toBe(E);
   });
 });
 
@@ -222,5 +279,14 @@ describe('road.setControl', () => {
     expect(at(m, 2, 1)!.ctrl).toBe(Ctrl.StopNS);
     expect(sim.apply({ t: 'road.setControl', key: 999, ctrl: Ctrl.Signal })).toEqual({ ok: false, reason: 'err.road.notFound' });
     expect(sim.apply({ t: 'road.setControl', key: key(m, 2, 1), ctrl: 7 as Ctrl })).toEqual({ ok: false, reason: 'err.badCommand' });
+  });
+
+  test('never on a roundabout ring', () => {
+    const m = testWorld('.......\n.......\n.......\n.......\n.......');
+    const sim = simOn(m);
+    sim.apply({ t: 'place', def: ROUNDABOUT_DEF, x: m.x0 + 3, z: m.z0 + 2, rot: Dir.N });
+    sim.apply({ t: 'road.build', type: 'street', from: m.idx(0, 2), to: m.idx(2, 2), mode: 'auto' });
+    expect(at(m, 2, 2)!.conn).toBe(N | S | W);
+    expect(sim.apply({ t: 'road.setControl', key: key(m, 2, 2), ctrl: Ctrl.Signal })).toEqual({ ok: false, reason: 'err.road.roundabout' });
   });
 });

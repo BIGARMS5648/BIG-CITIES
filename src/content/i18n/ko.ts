@@ -113,6 +113,28 @@ export const ko = {
   'gallery.backdrop.bright': '밝은 배경',
   'gallery.icon.road': '도로',
   'gallery.icon.bulldoze': '철거',
+
+  'err.road.unowned': '소유하지 않은 구획에는 길을 놓을 수 없습니다',
+  'err.road.outOfMap': '지도 밖으로는 길을 놓을 수 없습니다',
+  'err.road.building': '건물이나 예약된 땅 위에는 길을 놓을 수 없습니다',
+  'err.road.water': '물 위에 놓거나 물에서 끝나는 길은 만들 수 없습니다',
+  'err.road.tooSteep': '너무 가팔라서 길을 놓을 수 없습니다',
+  'err.road.rampJunction': '경사로·다리·터널 위에서는 길을 꺾거나 이을 수 없습니다',
+  'err.road.clearance': '위아래 길 사이 높이가 모자랍니다',
+  'err.road.bridgeTooLong': '다리가 너무 깁니다',
+  'err.road.tunnel': '터널의 출구를 찾을 수 없습니다',
+  'err.road.tooShort': '길이 너무 짧거나 다른 길과 이어지지 않습니다',
+  'err.road.overlap': '길이 스스로 겹칩니다',
+  'err.road.roundabout': '회전교차로는 바꿀 수 없고 네 변 가운데에서만 이을 수 있습니다',
+  'err.road.notFound': '여기에는 길이 없습니다',
+  'err.road.notJunction': '교차로에서만 신호를 바꿀 수 있습니다',
+  'err.bulldoze.empty': '여기에는 철거할 것이 없습니다',
+  'err.bulldoze.anchored': '다리·터널·경사로와 이어진 길 끝은 그 구조물과 함께 철거해야 합니다',
+  'err.undo.empty': '되돌릴 작업이 없습니다',
+  'err.redo.empty': '다시 할 작업이 없습니다',
+  'err.undo.stale': '그 사이 도시가 바뀌어 되돌릴 수 없습니다',
+  'err.noMoney': '자금이 모자랍니다',
+  'err.badCommand': '잘못된 요청입니다',
 } as const;
 
 export type StringKey = keyof typeof ko;

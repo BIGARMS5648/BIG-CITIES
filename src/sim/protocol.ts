@@ -1,6 +1,7 @@
 // The contract between the simulation and everything else: commands in, results, events,
 // frames and stats out, plus typed queries. Pure types and constants (no platform APIs).
 import type { MapPresetId } from './mapgen/generate';
+import type { BulldozePlan } from './roads/pieces';
 import type { RoadBuildSpec, RoadPlan } from './roads/placement';
 import type { SaveData } from './save/format';
 import type { Ctrl, Dir, RoadTypeId, TileIndex, Zone } from './types';
@@ -66,6 +67,8 @@ export interface QueryMap {
   save: { in: { name?: string; savedAt?: number }; out: SaveData };
   /** The plan of a `road.build` command (per-tile heights, kinds, validity, cost), for the road tool. */
   roadPlan: { in: Omit<RoadBuildSpec, 't'>; out: RoadPlan };
+  /** What a `bulldoze` rectangle would remove and which pieces it protects (and why), for the road tool. */
+  bulldozePlan: { in: { x0: number; z0: number; x1: number; z1: number }; out: BulldozePlan };
 }
 export type QueryName = keyof QueryMap;
 export type Query = { [K in QueryName]: { q: K } & QueryMap[K]['in'] }[QueryName];

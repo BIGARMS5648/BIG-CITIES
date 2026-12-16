@@ -85,44 +85,42 @@ export function structureOf(w: World, key: number): number[] {
   const ring = ringOf(w, key);
   if (ring) return ring.keys;
   if (!isStructurePiece(w, p)) return [key];
-  const out = [key], seen = new Set(out);
-  for (let i = 0; i < out.length; i++) {
-    const cur = w.roads.get(out[i])!;
+  const found = [key], seen = new Set(found);
+  for (let i = 0; i < found.length; i++) {
+    const cur = w.roads.get(found[i])!;
     for (let d = 0; d < 4; d++) {
       if (!((cur.conn >> d) & 1)) continue;
-      const n = roadNeighbour(w, out[i], d as Dir);
+      const n = roadNeighbour(w, found[i], d as Dir);
       if (n === -1 || seen.has(n) || !isStructurePiece(w, w.roads.get(n)!)) continue;
       seen.add(n);
-      out.push(n);
+      found.push(n);
     }
   }
-  return out;
+  return found;
 }
 
 /**
- * What removing `key` removes: its structure (see structureOf) plus every ramp/bridge/tunnel
- * structure attached to it, which would otherwise be left dangling (e.g. the bridge after the flat
- * tile at its end is removed). Ordinary ground neighbours stay.
+ * The ramp/bridge/tunnel structures attached to the ground piece `key` (each as its key list).
+ * Removing `key` alone would leave each of them with a dangling end: `key` is their anchor.
  */
-export function removalGroup(w: World, key: number): number[] {
-  const out = structureOf(w, key), seen = new Set(out);
-  for (let i = 0; i < out.length; i++) {
-    const p = w.roads.get(out[i])!;
-    for (let d = 0; d < 4; d++) {
-      if (!((p.conn >> d) & 1)) continue;
-      const n = roadNeighbour(w, out[i], d as Dir);
-      if (n === -1 || seen.has(n) || !isStructurePiece(w, w.roads.get(n)!)) continue;
-      for (const k of structureOf(w, n)) if (!seen.has(k)) { seen.add(k); out.push(k); }
-    }
+export function attachedStructures(w: World, key: number): number[][] {
+  const p = w.roads.get(key);
+  if (!p || isStructurePiece(w, p)) return [];
+  const out: number[][] = [];
+  for (let d = 0; d < 4; d++) {
+    if (!((p.conn >> d) & 1)) continue;
+    const n = roadNeighbour(w, key, d as Dir);
+    if (n !== -1 && isStructurePiece(w, w.roads.get(n)!)) out.push(structureOf(w, n));
   }
   return out;
 }
 
 /**
- * Removes the pieces `keys` together with everything removalGroup attaches to them and clears the
- * facing conn/exits bits of the neighbours that stay. A neighbour left with fewer than three
- * connections loses its junction control. Removing a ring tile also frees the roundabout centre.
- * Returns the removed keys.
+ * Removes the pieces `keys`, each with its whole structure (see structureOf: a tile of a ramp pair,
+ * bridge or tunnel takes the whole structure, a ring tile the whole roundabout and its centre
+ * reservation), and clears the facing conn/exits bits of the neighbours that stay. A neighbour left
+ * with fewer than three connections loses its junction control. Returns the removed keys.
+ * Callers removing a ground anchor also remove its attachedStructures (planBulldoze does).
  */
 export function removeRoads(w: World, rec: DeltaRecorder, keys: number[]): number[] {
   const all = new Set<number>();
@@ -131,7 +129,7 @@ export function removeRoads(w: World, rec: DeltaRecorder, keys: number[]): numbe
     if (all.has(k)) continue;
     const ring = ringOf(w, k);
     if (ring && !centres.includes(ring.centre)) centres.push(ring.centre);
-    for (const s of removalGroup(w, k)) all.add(s);
+    for (const s of structureOf(w, k)) all.add(s);
   }
   const changed = new Map<number, RoadPiece>();
   for (const k of all) {
@@ -154,36 +152,60 @@ export function removeRoads(w: World, rec: DeltaRecorder, keys: number[]): numbe
   return [...all];
 }
 
+/** What a bulldoze rectangle removes (every key, structures included) and what it protects. */
+export interface BulldozePlan {
+  remove: number[];
+  /** Pieces in the rectangle that stay: `err.bulldoze.anchored` or `err.road.unowned`. */
+  kept: { key: number; reason: string }[];
+  /** Bulldozing refunds nothing and costs nothing. */
+  cost: number;
+}
+
 /**
- * Keys a bulldoze rectangle (inclusive tile corners, any order) removes: ground and bridge pieces
- * on tiles inside it, tunnels only when the whole tunnel is inside, each with its removalGroup;
- * a group with any piece on an unowned parcel is left alone. Pure.
+ * Plans a bulldoze rectangle (inclusive tile corners, any order). Never removes what the rectangle
+ * did not touch, and never leaves a structure dangling:
+ * - a structure (ramp pair, bridge run with its ramps, elevated road, roundabout) goes as a whole
+ *   when the rectangle holds one of its tiles; a tunnel only when both portals are inside;
+ * - a ground piece (or a whole roundabout) goes, unless it anchors a structure that does not go:
+ *   then it is kept (anchored);
+ * - anything with a piece on an unowned parcel is kept (unowned). Pure.
  */
-export function collectBulldoze(w: World, x0: number, z0: number, x1: number, z1: number): number[] {
+export function planBulldoze(w: World, x0: number, z0: number, x1: number, z1: number): BulldozePlan {
   const lx = Math.max(0, Math.min(x0, x1)), hx = Math.min(MAP_W - 1, Math.max(x0, x1));
   const lz = Math.max(0, Math.min(z0, z1)), hz = Math.min(MAP_H - 1, Math.max(z0, z1));
   const inside = (i: TileIndex) => tileX(i) >= lx && tileX(i) <= hx && tileZ(i) >= lz && tileZ(i) <= hz;
-  const out: number[] = [], taken = new Set<number>();
+  const owned = (keys: number[]) => keys.every((k) => w.isOwned(w.roads.get(k)!.idx));
+  const remove = new Set<number>(), seen = new Set<number>(), grounds: number[][] = [];
+  const kept: { key: number; reason: string }[] = [];
+  // Structures first: whether a ground piece may go depends on them.
   for (let z = lz; z <= hz; z++) {
     for (let x = lx; x <= hx; x++) {
       forEachRoadAt(w, tileIdx(x, z), (p, key) => {
-        if (taken.has(key)) return;
-        const group = removalGroup(w, key);
-        const pieces = group.map((k) => w.roads.get(k)!);
-        if (pieceKind(w, p) === 'tunnel' && !pieces.every((o) => pieceKind(w, o) !== 'tunnel' || inside(o.idx))) return;
-        if (!pieces.every((o) => w.isOwned(o.idx))) return;
-        for (const k of group) taken.add(k);
-        out.push(key);
+        if (seen.has(key)) return;
+        const group = structureOf(w, key);
+        for (const k of group) seen.add(k);
+        if (!isStructurePiece(w, p)) { grounds.push(group); return; } // a ground piece or a whole roundabout
+        const tunnel = group.map((k) => w.roads.get(k)!).filter((o) => pieceKind(w, o) === 'tunnel');
+        if (tunnel.length && !tunnel.every((o) => inside(o.idx))) return; // only both portals inside
+        if (!owned(group)) { kept.push({ key, reason: 'err.road.unowned' }); return; }
+        for (const k of group) remove.add(k);
       });
     }
   }
-  return out;
+  for (const group of grounds) {
+    const key = group[0];
+    if (!owned(group)) { kept.push({ key, reason: 'err.road.unowned' }); continue; }
+    const free = group.every((g) => attachedStructures(w, g).every((s) => s.every((k) => remove.has(k))));
+    if (free) for (const k of group) remove.add(k);
+    else kept.push({ key, reason: 'err.bulldoze.anchored' });
+  }
+  return { remove: [...remove], kept, cost: 0 };
 }
 
-/** Removes what collectBulldoze finds; returns the removed keys. */
+/** Removes what planBulldoze finds; returns the removed keys. */
 export function bulldozeRect(w: World, rec: DeltaRecorder, x0: number, z0: number, x1: number, z1: number): number[] {
-  const keys = collectBulldoze(w, x0, z0, x1, z1);
-  return keys.length ? removeRoads(w, rec, keys) : [];
+  const { remove } = planBulldoze(w, x0, z0, x1, z1);
+  return remove.length ? removeRoads(w, rec, remove) : [];
 }
 
 export interface RoundaboutPlan {
@@ -238,10 +260,10 @@ export function planRoundabout(w: World, centre: TileIndex, opts: { free?: boole
     const [prev, next] = RING_CONN[k];
     return { idx, q, type: 'oneway', conn: (1 << prev) | (1 << next), exits: 1 << next, ramp: 0, rampDir: Dir.N, ctrl: Ctrl.None };
   });
-  for (const [k, out] of RING_EDGES) {
+  for (const [k, outSide] of RING_EDGES) {
     const ringPiece = pieces[k];
-    const x = tileX(ringPiece.idx) + DX[out], z = tileZ(ringPiece.idx) + DZ[out];
-    const nIdx = tileIdx(x, z), back = opposite(out);
+    const x = tileX(ringPiece.idx) + DX[outSide], z = tileZ(ringPiece.idx) + DZ[outSide];
+    const nIdx = tileIdx(x, z), back = opposite(outSide);
     const arm = w.roads.get(roadKey(nIdx, q));
     if (!arm || arm.ramp !== 0 || pieceKind(w, arm) !== 'ground' || !w.isOwned(nIdx) || roundaboutCentreOf(w, nIdx) >= 0) continue;
     const np = { ...arm, conn: arm.conn | (1 << back) };
@@ -250,8 +272,8 @@ export function planRoundabout(w: World, centre: TileIndex, opts: { free?: boole
     const flowsIn = ROADS[arm.type].oneWay && arm.exits === 0;
     const flowsOut = ROADS[arm.type].oneWay && !flowsIn;
     if (!flowsOut) np.exits |= 1 << back;
-    ringPiece.conn |= 1 << out;
-    if (!flowsIn) ringPiece.exits |= 1 << out;
+    ringPiece.conn |= 1 << outSide;
+    if (!flowsIn) ringPiece.exits |= 1 << outSide;
     pieces.push(np);
   }
   const cost = opts.free ? 0 : 8 * ROADS.oneway.cost * ROUNDABOUT_COST_MULT;

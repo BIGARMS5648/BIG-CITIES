@@ -7,6 +7,7 @@ import {
   type Building, type RoadPiece, type RoadTypeId,
 } from '../types';
 import { PRESET_IDS } from '../mapgen/presets';
+import { RESERVED_ROUNDABOUT } from '../roads/network';
 import { SaveError } from './migrate';
 
 const TILES = MAP_W * MAP_H;
@@ -38,7 +39,7 @@ const ROAD_FIELDS: Record<keyof RoadPiece, Pred> = {
   conn: intIn(0, 0b1111),
   ramp: oneOf(0, 1, 2),
   rampDir: intIn(0, 3),
-  flow: oneOf(0, 1),
+  exits: intIn(0, 0b1111), // ⊆ conn, checked per piece below
   ctrl: intIn(0, 3),
 };
 
@@ -66,6 +67,7 @@ const LAYERS: { name: string; ctor: string; max: number }[] = [
   { name: 'resource', ctor: 'Uint8Array', max: Resource.Fish },
   { name: 'feature', ctor: 'Uint8Array', max: Feature.Flowers },
   { name: 'zone', ctor: 'Uint8Array', max: Zone.Office },
+  { name: 'reserved', ctor: 'Uint8Array', max: RESERVED_ROUNDABOUT },
 ];
 
 function checkRecord(what: string, v: unknown, fields: Record<string, Pred>): void {
@@ -93,6 +95,7 @@ export function validateWorldSnapshot(s: unknown): void {
   for (const p of s.roads) {
     checkRecord('world.roads entry', p, ROAD_FIELDS);
     const r = p as RoadPiece;
+    if ((r.exits & ~r.conn) !== 0) corrupt('world.roads entry.exits not within conn');
     const key = r.q * 65536 + r.idx;
     if (roadKeys.has(key)) corrupt('world.roads duplicate');
     roadKeys.add(key);

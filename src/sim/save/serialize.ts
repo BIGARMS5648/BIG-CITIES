@@ -4,6 +4,7 @@
 import type { SpeedIndex } from '../protocol';
 import { Rng } from '../rng';
 import { START_SPEED, Sim } from '../sim';
+import { MAP_H, MAP_W } from '../types';
 import { World, type WorldSnapshot } from '../world';
 import { SAVE_VERSION, type SaveData, type SaveMeta } from './format';
 import { SaveError } from './migrate';
@@ -46,6 +47,11 @@ export const OPTIONAL_DEFAULTS: { [K in keyof SimStateV1]?: () => SimStateV1[K] 
   speed: () => START_SPEED,
 };
 
+/** The same for fields of the world snapshot inside the state. */
+export const OPTIONAL_WORLD_DEFAULTS: { [K in keyof WorldSnapshot]?: () => WorldSnapshot[K] } = {
+  reserved: () => new Uint8Array(MAP_W * MAP_H),
+};
+
 export function withDefaults(state: unknown, defaults: Record<string, () => unknown> = OPTIONAL_DEFAULTS): unknown {
   if (typeof state !== 'object' || state === null || Array.isArray(state)) return state;
   const out: Record<string, unknown> = { ...state };
@@ -53,10 +59,18 @@ export function withDefaults(state: unknown, defaults: Record<string, () => unkn
   return out;
 }
 
+/** withDefaults on the state, then OPTIONAL_WORLD_DEFAULTS on its world (if the world is an object). */
+function withAllDefaults(state: unknown): unknown {
+  const s = withDefaults(state);
+  if (typeof s !== 'object' || s === null || Array.isArray(s)) return s;
+  const out = s as Record<string, unknown>;
+  return { ...out, world: withDefaults(out.world, OPTIONAL_WORLD_DEFAULTS) };
+}
+
 /** Rebuilds a Sim from `serializeSim` output; throws SaveError('corrupt') on malformed state, never a half-built Sim. */
 export function deserializeSim(state: unknown): Sim {
   try {
-    const s = withDefaults(state) as SimStateV1;
+    const s = withAllDefaults(state) as SimStateV1;
     validateSimState(s);
     const world = World.fromSnapshot(s.world);
     return new Sim(

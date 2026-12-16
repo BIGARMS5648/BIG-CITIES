@@ -4,7 +4,7 @@ import { hashWorld } from './hash';
 import { SAVE_VERSION, deserializeSim, serializeSim } from './save/serialize';
 import { FRAME_STRIDE, TICK_HZ, SPEED_MULS, type Command } from './protocol';
 import { TICKS_PER_GAME_MINUTE } from './clock';
-import { Ctrl, Dir, Zone } from './types';
+import { Ctrl, Dir, MAP_H, MAP_W, START_PARCEL, Zone, parcelOf, roadKey } from './types';
 
 const opts = { seed: 1, preset: 'plains' as const, sandbox: true };
 const steps = (s: Sim, n: number) => { for (let i = 0; i < n; i++) s.step(); };
@@ -13,6 +13,25 @@ const steps = (s: Sim, n: number) => { for (let i = 0; i < n; i++) s.step(); };
 const base = new Sim(opts);
 const baseSave = base.save();
 const fresh = () => Sim.load(baseSave);
+
+/** The first w×h block of the start parcel (row-major scan) that is flat, dry, unbuilt and road-free. */
+function findBuildableBlock(sim: Sim, w: number, h: number): { x: number; z: number; level: number } {
+  const world = sim.world;
+  const free = (i: number, level: number) => parcelOf(i) === START_PARCEL && world.height[i] === level
+    && world.water[i] === 0 && world.buildingAt[i] === 0 && world.reserved[i] === 0
+    && ![...world.roads.values()].some((p) => p.idx === i);
+  for (let z = 0; z + h <= MAP_H; z++) {
+    for (let x = 0; x + w <= MAP_W; x++) {
+      const i0 = z * MAP_W + x;
+      if (parcelOf(i0) !== START_PARCEL) continue;
+      const level = world.height[i0];
+      let ok = true;
+      for (let dz = 0; dz < h && ok; dz++) for (let dx = 0; dx < w && ok; dx++) ok = free((z + dz) * MAP_W + x + dx, level);
+      if (ok) return { x, z, level };
+    }
+  }
+  throw new Error(`no flat, empty ${w}×${h} block in the start parcel`);
+}
 
 describe('Sim determinism', () => {
   test('same seed and commands give the same hash', () => {
@@ -76,16 +95,25 @@ describe('Sim commands', () => {
     { t: 'loan.repay', id: 1 },
   ];
   // Road commands (Task 11); details are tested in src/sim/roads and src/sim/progress.
-  const c0 = 2 * 48 + 20;
+  // The tiles come from a scan of the start parcel for a flat, dry, empty 5×8 block, not from fixed coordinates.
+  const block = findBuildableBlock(base, 5, 8);
+  const at = (dx: number, dz: number) => (block.z + dz) * MAP_W + block.x + dx;
   const roads: Command[] = [
-    { t: 'road.build', type: 'street', from: 0, to: 10, mode: 'auto' },
-    { t: 'road.build', type: 'dirt', from: c0 * 240 + c0, to: c0 * 240 + c0 + 3, mode: 'auto' },
-    { t: 'road.setControl', key: 0, ctrl: Ctrl.Signal },
-    { t: 'place', def: 'road.roundabout', x: c0, z: c0 + 5, rot: Dir.N },
-    { t: 'bulldoze', x0: 0, z0: 0, x1: 1, z1: 1 },
+    { t: 'road.build', type: 'street', from: at(0, 0), to: at(4, 0), mode: 'auto' },
+    { t: 'road.build', type: 'dirt', from: at(0, 2), to: at(3, 2), mode: 'auto' },
+    { t: 'road.setControl', key: roadKey(at(0, 0), 2 * block.level), ctrl: Ctrl.Signal },
+    { t: 'place', def: 'road.roundabout', x: block.x + 2, z: block.z + 6, rot: Dir.N },
+    { t: 'bulldoze', x0: block.x, z0: block.z, x1: block.x + 1, z1: block.z },
     { t: 'undo' },
     { t: 'redo' },
   ];
+
+  test('the road command tiles are a buildable block of the start parcel', () => {
+    const s = fresh();
+    expect(s.apply(roads[0])).toMatchObject({ ok: true });
+    expect(s.apply(roads[1])).toMatchObject({ ok: true });
+    expect(s.apply(roads[3])).toMatchObject({ ok: true });
+  });
 
   test('commands of later tasks report err.notImplemented', () => {
     const s = fresh();

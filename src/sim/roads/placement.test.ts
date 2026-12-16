@@ -363,6 +363,56 @@ describe('one-way roads and type changes', () => {
     expect(at(m, 2, 1, 0)!.conn).toBe(E | W);
     expect(at(m, 2, 1, 0)!.exits).toBe(E | W);
     expect(planRoad(m.w, cmd(m, [2, 2], [2, 2], 'oneway'))).toMatchObject({ ok: false, reason: 'err.road.tooShort' });
+    // Not even onto an existing piece: one tile gives a one-way road no direction.
+    expect(planRoad(m.w, cmd(m, [2, 1], [2, 1], 'oneway'))).toMatchObject({ ok: false, reason: 'err.road.tooShort' });
+    expect(build(m, [2, 1], [2, 1], 'highway')).toMatchObject({ ok: true });
+    expect(at(m, 2, 1, 0)!.type).toBe('highway');
+  });
+});
+
+describe('re-drawing over ramps and bridges', () => {
+  // A one-level climb with a gentle ramp pair, and a bridge with approach ramps on its low bank.
+  const cases: [string, string][] = [['gentle ramp pair', '00000111'], ['bridge with approach ramps', '0000~~~11']];
+  const fresh = (map: string) => {
+    const m = testWorld(map);
+    const n = map.length;
+    const first = build(m, [0, 0], [n - 1, 0]);
+    expect(first.ok, first.reason).toBe(true);
+    expect(first.tiles.some((t) => t.ramp === 1)).toBe(true);
+    return { m, n, first };
+  };
+  const pieces = (m: TestMap, n: number) =>
+    Array.from({ length: n }, (_, x) => [...m.w.roads.values()].find((p) => p.idx === m.idx(x, 0))!);
+
+  test.each(cases)('%s: the identical path, forwards or reversed, changes nothing and costs nothing', (_name, map) => {
+    const { m, n } = fresh(map);
+    const h = hashWorld(m.w);
+    expect(build(m, [0, 0], [n - 1, 0])).toMatchObject({ ok: true, cost: 0, pieces: [] });
+    expect(build(m, [n - 1, 0], [0, 0])).toMatchObject({ ok: true, cost: 0, pieces: [] });
+    expect(hashWorld(m.w)).toBe(h);
+  });
+
+  test.each(cases)('%s: one-way along it in both directions rewrites the exits of every piece, ramps included', (_name, map) => {
+    const { m, n, first } = fresh(map);
+    const east = build(m, [0, 0], [n - 1, 0], 'oneway');
+    expect(east.ok, east.reason).toBe(true);
+    const mult = (t: { ramp: number; kind: string; idx: number }) =>
+      (t.ramp === 1 ? ROAD_COST_MULT.gentleRamp : t.kind === 'bridge' && m.w.water[t.idx] ? ROAD_COST_MULT.bridge : 1);
+    expect(east.cost).toBeCloseTo(first.tiles.reduce((s, t) => s + (35 - 0.5 * 30) * mult(t), 0));
+    expect(pieces(m, n).map((p) => [p.type, p.exits])).toEqual([...Array(n - 1).fill(['oneway', E]), ['oneway', 0]]);
+    const west = build(m, [n - 1, 0], [0, 0], 'oneway');
+    expect(west).toMatchObject({ ok: true, cost: 0 });
+    expect(pieces(m, n).map((p) => p.exits)).toEqual([0, ...Array(n - 1).fill(W)]);
+    // The ramps themselves are unchanged apart from the type and exits.
+    expect(pieces(m, n).map((p) => [p.q, p.ramp, p.rampDir])).toEqual(first.tiles.map((t) => [t.q, t.ramp, t.rampDir]));
+  });
+
+  test.each(cases)('%s: a highway over it changes the type of every piece, ramps included', (_name, map) => {
+    const { m, n } = fresh(map);
+    const hw = build(m, [0, 0], [n - 1, 0], 'highway');
+    expect(hw.ok, hw.reason).toBe(true);
+    expect(pieces(m, n).every((p) => p.type === 'highway' && p.exits === p.conn)).toBe(true);
+    expect(build(m, [0, 0], [n - 1, 0], 'street').cost).toBe(0); // downgrade: new − 50 % old < 0 → 0
   });
 });
 
@@ -397,6 +447,8 @@ describe('rejections leave everything untouched (Sim)', () => {
     expect(sim.hash()).toBe(h);
     const sandbox = simOn(testWorld('.....'), 0, true);
     expect(sandbox.apply(cmd(m, [0, 0], [4, 0]))).toEqual({ ok: true, cost: 150 });
+    expect(sandbox.stats().money).toBe(0); // a sandbox game pays nothing
+    expect(sandbox.takeEvents().map((e) => e.t)).toEqual(['road.changed']);
   });
 
   test('a valid build charges once and reports the change', () => {

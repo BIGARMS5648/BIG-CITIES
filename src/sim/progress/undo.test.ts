@@ -74,11 +74,40 @@ describe('UndoStack through the Sim', () => {
     const sim = simOn(m);
     sim.apply({ t: 'road.build', type: 'street', from: m.idx(0, 1), to: m.idx(4, 1), mode: 'auto' });
     sim.apply({ t: 'road.build', type: 'street', from: m.idx(2, 0), to: m.idx(2, 1), mode: 'auto' });
-    sim.apply({ t: 'road.setControl', key: roadKey(m.idx(2, 1), 0), ctrl: Ctrl.Signal });
+    // A change that is not an undoable command (as later systems will make) touches the junction.
+    const junction = m.w.roads.get(roadKey(m.idx(2, 1), 0))!;
+    sim.rec.setRoad({ ...junction, ctrl: Ctrl.Signal });
     const h = sim.hash();
     expect(sim.preview({ t: 'undo' })).toEqual({ ok: false, reason: 'err.undo.stale' });
     expect(sim.apply({ t: 'undo' })).toEqual({ ok: false, reason: 'err.undo.stale' });
     expect(sim.hash()).toBe(h);
     expect(sim.apply({ t: 'undo' })).toEqual({ ok: false, reason: 'err.undo.empty' });
+  });
+
+  test('junction control is undoable and keeps older entries usable', () => {
+    const m = testWorld('.....\n.....\n.....');
+    const sim = simOn(m);
+    sim.apply({ t: 'road.build', type: 'street', from: m.idx(0, 1), to: m.idx(4, 1), mode: 'auto' });
+    const h0 = sim.hash();
+    sim.apply({ t: 'road.build', type: 'street', from: m.idx(2, 0), to: m.idx(2, 1), mode: 'auto' });
+    expect(sim.apply({ t: 'road.setControl', key: roadKey(m.idx(2, 1), 0), ctrl: Ctrl.Signal })).toEqual({ ok: true, cost: 0 });
+    const h2 = sim.hash();
+    expect(sim.apply({ t: 'undo' })).toEqual({ ok: true, cost: 0 });
+    expect(m.w.roads.get(roadKey(m.idx(2, 1), 0))!.ctrl).toBe(Ctrl.None);
+    expect(sim.apply({ t: 'undo' }).ok).toBe(true);
+    expect(sim.hash()).toBe(h0);
+    expect(sim.apply({ t: 'redo' }).ok).toBe(true);
+    expect(sim.apply({ t: 'redo' }).ok).toBe(true);
+    expect(sim.hash()).toBe(h2);
+  });
+
+  test('a sandbox game pays nothing for build, undo or redo; results still carry the price', () => {
+    const m = testWorld('....');
+    const sim = new Sim({ seed: 0, preset: 'plains', sandbox: true }, { world: m.w, tick: 0, rng: new Rng(1), speed: 1, money: 0 });
+    expect(sim.apply(row(m, 0))).toEqual({ ok: true, cost: 120 });
+    expect(sim.apply({ t: 'undo' })).toEqual({ ok: true, cost: -120 });
+    expect(sim.apply({ t: 'redo' })).toEqual({ ok: true, cost: 120 });
+    expect(sim.money).toBe(0);
+    expect(sim.takeEvents().filter((e) => e.t === 'money')).toEqual([]);
   });
 });

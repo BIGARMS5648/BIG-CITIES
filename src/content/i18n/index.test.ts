@@ -3,6 +3,7 @@ import { en } from './en';
 import { ko } from './ko';
 import { formatGameDate, formatMoney, formatNumber, locale, setLocale, setMissingKeyStrict, t, detectLocale } from './index';
 import type { StringKey } from './ko';
+import { ROAD_ERROR_KEYS } from '../../sim/roads/placement';
 
 beforeEach(() => setLocale('ko'));
 afterEach(() => setMissingKeyStrict(true));
@@ -29,6 +30,13 @@ describe('t', () => {
   test('ko and en have exactly the same keys, and no empty strings', () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(ko).sort());
     for (const v of [...Object.values(ko), ...Object.values(en)]) expect(v.trim()).not.toBe('');
+  });
+
+  test('every road command reason key has a ko and an en string', () => {
+    for (const k of ROAD_ERROR_KEYS) {
+      expect(ko, k).toHaveProperty([k]);
+      expect(en, k).toHaveProperty([k]);
+    }
   });
 
   test('placeholders match between ko and en', () => {
