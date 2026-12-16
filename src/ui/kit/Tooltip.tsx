@@ -1,4 +1,4 @@
-import type { ComponentChildren } from 'preact';
+import { cloneElement, type ComponentChildren, type VNode } from 'preact';
 import { createPortal } from 'preact/compat';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { cx } from './cx';
@@ -17,8 +17,8 @@ export interface TooltipProps {
   /** Shows the tip without interaction (gallery). */
   forceOpen?: boolean;
   class?: string;
-  /** The element the tip describes. */
-  children: ComponentChildren;
+  /** The single element the tip describes; while the tip is shown it gets `aria-describedby`, so a screen reader reads the tip with it. */
+  children: VNode<{ 'aria-describedby'?: string }>;
 }
 
 const GAP = 10;
@@ -30,6 +30,8 @@ export function Tooltip({ title, lines, cost, shortcut, delay = 350, forceOpen, 
   const anchor = useRef<HTMLSpanElement>(null);
   const tip = useRef<HTMLDivElement>(null);
   const timer = useRef(0);
+  /** True between a pointer press and the focus it causes: a mouse click must not pop the tip up. */
+  const pressed = useRef(false);
   const id = useId();
   const shown = open || !!forceOpen;
 
@@ -79,16 +81,27 @@ export function Tooltip({ title, lines, cost, shortcut, delay = 350, forceOpen, 
     <span
       class={cx('bc-tipanchor', cls)}
       ref={anchor}
-      aria-describedby={shown ? id : undefined}
       onPointerEnter={(e) => {
         if (e.pointerType === 'mouse') show(delay);
       }}
       onPointerLeave={hide}
-      onPointerDown={hide}
-      onFocusIn={() => show(0)}
+      onPointerDown={() => {
+        pressed.current = true;
+        hide();
+      }}
+      onPointerUp={() => {
+        window.setTimeout(() => (pressed.current = false), 0);
+      }}
+      onFocusIn={(e) => {
+        const byMouse = pressed.current;
+        pressed.current = false;
+        // Only keyboard focus shows the tip at once; a click-induced focus does not.
+        if (byMouse || !(e.target as HTMLElement).matches(':focus-visible')) return;
+        show(0);
+      }}
       onFocusOut={hide}
     >
-      {children}
+      {cloneElement(children, { 'aria-describedby': shown ? id : children.props['aria-describedby'] })}
       {shown &&
         createPortal(
           <div

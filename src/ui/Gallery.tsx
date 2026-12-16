@@ -163,11 +163,23 @@ function Panels() {
         <Button variant="secondary" onClick={() => toast(t('gallery.toast.info'))}>
           {t('gallery.toast.show')}
         </Button>
+        <Tooltip title={t('gallery.tooltip.title')} lines={[t('gallery.tooltip.body')]} shortcut="R">
+          <Button variant="ghost" data-testid="live-tip">
+            {t('gallery.tooltip.live')}
+          </Button>
+        </Tooltip>
       </div>
       <div class="gal-tip">
         <Tooltip forceOpen title={t('gallery.tooltip.title')} lines={[t('gallery.tooltip.body')]} cost={t('gallery.tooltip.cost')} shortcut="R">
           <Button variant="ghost">{t('gallery.tooltip.target')}</Button>
         </Tooltip>
+      </div>
+      <div class="gal-frames">
+        <Panel class="gal-tiny" title={t('gallery.panel.tiny')} />
+        <Panel class="gal-tall" tone="green" title={t('gallery.panel.tall')}>
+          <p class="gal-p">{t('gallery.panel.titledBody')}</p>
+        </Panel>
+        <div class="gal-display k-display">{t('gallery.display.sample')}</div>
       </div>
       <Modal
         open={open}
@@ -232,7 +244,7 @@ function TopBar() {
           <span class="gal-stat__v gal-stat__v--money">{formatMoney(84200)}</span>
         </div>
         <div class="gal-stat">
-          <span class="gal-stat__v">{t('hud.date', { y: 3, m: 4, d: 12 })}</span>
+          <span class="gal-stat__v">{locale.value === 'ko' ? '3년 4월 2주' : 'Year 3 · Apr · Week 2'}</span>
         </div>
         <div class="gal-speed" role="group" aria-label={t('hud.speed.play')}>
           {speeds.map((s) => (

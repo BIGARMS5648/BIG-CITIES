@@ -14,7 +14,7 @@
 }
 .gal-h1 {
   margin: 0;
-  font: 700 28px/1.2 var(--bc-font-num);
+  font: 700 28px/1.2 var(--bc-font);
 }
 .gal-hint {
   margin: 4px 0 0;
@@ -184,9 +184,8 @@
   font-weight: 600;
 }
 .gal-stat__v {
-  font: 400 18px/1 var(--bc-font-num);
+  font: 700 19px/1 var(--bc-font);
   font-variant-numeric: tabular-nums;
-  font-synthesis: none;
 }
 .gal-stat__v--money {
   color: #0a6a40;
@@ -213,4 +212,22 @@
 }
 .gal-budget__label {
   font-weight: 600;
+}
+
+.gal-frames {
+  display: flex;
+  gap: 28px;
+  align-items: flex-start;
+}
+.gal-tiny {
+  width: 220px;
+}
+.gal-tall {
+  width: 320px;
+  min-height: 900px;
+}
+.gal-display {
+  font-size: 40px;
+  color: #fff;
+  text-shadow: 0 2px 6px rgb(0 0 0 / 0.5);
 }

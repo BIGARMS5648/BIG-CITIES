@@ -1,5 +1,5 @@
 import type { ComponentChildren, HTMLAttributes } from 'preact';
-import { useRef } from 'preact/hooks';
+import { useId, useRef } from 'preact/hooks';
 import { cx } from './cx';
 import { playHover, playUi } from './sound';
 import { nextTabIndex } from './logic';
@@ -23,6 +23,7 @@ export interface TabsProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onChang
 
 export function Tabs({ tabs, value, onChange, class: cls, children, 'aria-label': ariaLabel, ...rest }: TabsProps) {
   const list = useRef<HTMLDivElement>(null);
+  const uid = useId();
   const current = Math.max(0, tabs.findIndex((t) => t.id === value));
   const select = (i: number, focus: boolean) => {
     const tab = tabs[i];
@@ -41,9 +42,9 @@ export function Tabs({ tabs, value, onChange, class: cls, children, 'aria-label'
             key={tab.id}
             type="button"
             role="tab"
-            id={`bc-tab-${tab.id}`}
+            id={`${uid}-tab-${tab.id}`}
             aria-selected={tab.id === value}
-            aria-controls={`bc-tabpanel-${tab.id}`}
+            aria-controls={tab.id === value ? `${uid}-panel` : undefined}
             tabIndex={i === current ? 0 : -1}
             disabled={tab.disabled}
             class={cx('bc-tab', tab.id === value && 'is-selected')}
@@ -63,7 +64,7 @@ export function Tabs({ tabs, value, onChange, class: cls, children, 'aria-label'
           </button>
         ))}
       </div>
-      <div class="bc-tabs__panel" role="tabpanel" id={`bc-tabpanel-${value}`} aria-labelledby={`bc-tab-${value}`}>
+      <div class="bc-tabs__panel" role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${value}`}>
         {children}
       </div>
     </div>

@@ -27,7 +27,12 @@ function browserLanguage(): string | undefined {
   return typeof navigator === 'undefined' ? undefined : navigator.language;
 }
 
+function applyLang(l: Locale): void {
+  if (typeof document !== 'undefined') document.documentElement.lang = l;
+}
+
 export const locale = signal<Locale>(detectLocale(readStored(), browserLanguage()));
+applyLang(locale.value);
 
 export function setLocale(l: Locale): void {
   locale.value = l;
@@ -36,7 +41,7 @@ export function setLocale(l: Locale): void {
   } catch {
     // Storage can be blocked (private mode); the choice then lasts for this session only.
   }
-  if (typeof document !== 'undefined') document.documentElement.lang = l;
+  applyLang(l);
 }
 
 let strict = import.meta.env.DEV;

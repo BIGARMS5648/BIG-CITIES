@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { en } from './en';
 import { ko } from './ko';
 import { formatMoney, formatNumber, locale, setLocale, setMissingKeyStrict, t, detectLocale } from './index';
@@ -79,5 +79,20 @@ describe('formatters', () => {
     expect(formatNumber(1200)).toBe('1,200');
     expect(formatNumber(-3000)).toBe('-3,000');
     expect(formatNumber(0.5)).toBe('0.5');
+  });
+});
+
+describe('document language', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  test('is set when the start-up locale is resolved, and again by setLocale', async () => {
+    const root = { lang: '' };
+    vi.stubGlobal('document', { documentElement: root });
+    vi.stubGlobal('navigator', { language: 'en-US' });
+    vi.resetModules();
+    const fresh = await import('./index');
+    expect(root.lang).toBe('en');
+    fresh.setLocale('ko');
+    expect(root.lang).toBe('ko');
   });
 });

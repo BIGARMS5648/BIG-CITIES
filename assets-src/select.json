@@ -44,18 +44,6 @@
     },
     {
       "pack": "ui-pack-sci-fi",
-      "from": "PNG/Blue/Double/button_square_header_large_rectangle.png",
-      "to": "ui/scifi-blue",
-      "rename": "kebab"
-    },
-    {
-      "pack": "ui-pack-sci-fi",
-      "from": "PNG/Blue/Double/button_square_header_small_rectangle.png",
-      "to": "ui/scifi-blue",
-      "rename": "kebab"
-    },
-    {
-      "pack": "ui-pack-sci-fi",
       "from": "PNG/Blue/Double/bar_round_large.png",
       "to": "ui/scifi-blue",
       "rename": "kebab"
@@ -64,18 +52,6 @@
       "pack": "ui-pack-sci-fi",
       "from": "PNG/Blue/Double/bar_round_small.png",
       "to": "ui/scifi-blue",
-      "rename": "kebab"
-    },
-    {
-      "pack": "ui-pack-sci-fi",
-      "from": "PNG/Green/Double/button_square_header_large_rectangle.png",
-      "to": "ui/scifi-green",
-      "rename": "kebab"
-    },
-    {
-      "pack": "ui-pack-sci-fi",
-      "from": "PNG/Green/Double/button_square_header_small_rectangle.png",
-      "to": "ui/scifi-green",
       "rename": "kebab"
     },
     {
@@ -92,18 +68,6 @@
     },
     {
       "pack": "ui-pack-sci-fi",
-      "from": "PNG/Grey/Double/button_square_header_large_rectangle.png",
-      "to": "ui/scifi-grey",
-      "rename": "kebab"
-    },
-    {
-      "pack": "ui-pack-sci-fi",
-      "from": "PNG/Grey/Double/button_square_header_small_rectangle.png",
-      "to": "ui/scifi-grey",
-      "rename": "kebab"
-    },
-    {
-      "pack": "ui-pack-sci-fi",
       "from": "PNG/Grey/Double/bar_round_large.png",
       "to": "ui/scifi-grey",
       "rename": "kebab"
@@ -116,18 +80,6 @@
     },
     {
       "pack": "ui-pack-sci-fi",
-      "from": "PNG/Red/Double/button_square_header_large_rectangle.png",
-      "to": "ui/scifi-red",
-      "rename": "kebab"
-    },
-    {
-      "pack": "ui-pack-sci-fi",
-      "from": "PNG/Red/Double/button_square_header_small_rectangle.png",
-      "to": "ui/scifi-red",
-      "rename": "kebab"
-    },
-    {
-      "pack": "ui-pack-sci-fi",
       "from": "PNG/Red/Double/bar_round_large.png",
       "to": "ui/scifi-red",
       "rename": "kebab"
@@ -136,18 +88,6 @@
       "pack": "ui-pack-sci-fi",
       "from": "PNG/Red/Double/bar_round_small.png",
       "to": "ui/scifi-red",
-      "rename": "kebab"
-    },
-    {
-      "pack": "ui-pack-sci-fi",
-      "from": "PNG/Yellow/Double/button_square_header_large_rectangle.png",
-      "to": "ui/scifi-yellow",
-      "rename": "kebab"
-    },
-    {
-      "pack": "ui-pack-sci-fi",
-      "from": "PNG/Yellow/Double/button_square_header_small_rectangle.png",
-      "to": "ui/scifi-yellow",
       "rename": "kebab"
     },
     {

@@ -21,6 +21,7 @@ export function Panel({ title, tone = 'blue', class: cls, titleAction, titleId, 
     <section {...rest} class={cx('bc-panel', titled && 'bc-panel--titled', titled && `bc-tone-${tone}`, cls)}>
       {titled && (
         <header class="bc-panel__head">
+          <span class="bc-panel__headart" aria-hidden="true" />
           <h2 class="bc-panel__title" id={titleId}>
             {title}
           </h2>
