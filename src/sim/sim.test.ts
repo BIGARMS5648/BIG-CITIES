@@ -68,15 +68,21 @@ describe('Sim commands', () => {
   });
 
   const later: Command[] = [
-    { t: 'road.build', type: 'street', from: 0, to: 10, mode: 'auto' },
-    { t: 'road.setControl', key: 0, ctrl: Ctrl.Signal },
     { t: 'zone.paint', zone: Zone.ResLow, x0: 0, z0: 0, x1: 3, z1: 3 },
     { t: 'place', def: 'park', x: 1, z: 1, rot: Dir.N },
-    { t: 'bulldoze', x0: 0, z0: 0, x1: 1, z1: 1 },
     { t: 'budget.tax', zone: Zone.ResLow, rate: 9 },
     { t: 'budget.service', service: 'police', pct: 100 },
     { t: 'loan.take', tier: 1 },
     { t: 'loan.repay', id: 1 },
+  ];
+  // Road commands (Task 11); details are tested in src/sim/roads and src/sim/progress.
+  const c0 = 2 * 48 + 20;
+  const roads: Command[] = [
+    { t: 'road.build', type: 'street', from: 0, to: 10, mode: 'auto' },
+    { t: 'road.build', type: 'dirt', from: c0 * 240 + c0, to: c0 * 240 + c0 + 3, mode: 'auto' },
+    { t: 'road.setControl', key: 0, ctrl: Ctrl.Signal },
+    { t: 'place', def: 'road.roundabout', x: c0, z: c0 + 5, rot: Dir.N },
+    { t: 'bulldoze', x0: 0, z0: 0, x1: 1, z1: 1 },
     { t: 'undo' },
     { t: 'redo' },
   ];
@@ -89,7 +95,7 @@ describe('Sim commands', () => {
   test('preview never mutates and agrees with apply', () => {
     const s = fresh();
     const h = s.hash();
-    for (const c of [...later, { t: 'speed', speed: 2 } as Command, { t: 'speed', speed: 9 } as unknown as Command]) {
+    for (const c of [...later, ...roads, { t: 'speed', speed: 2 } as Command, { t: 'speed', speed: 9 } as unknown as Command]) {
       const p = s.preview(c);
       expect(s.hash(), c.t).toBe(h);
       expect(s.takeDelta()).toBeNull();

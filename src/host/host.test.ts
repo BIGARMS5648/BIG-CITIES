@@ -78,7 +78,7 @@ describe('PortHost over a fake port pair', () => {
     ]);
     expect(a).toEqual({ ok: true });
     expect(b).toEqual({ ok: true });
-    expect(c).toEqual({ ok: false, reason: 'err.notImplemented' });
+    expect(c).toEqual({ ok: false, reason: 'err.undo.empty' }); // nothing to undo yet
     expect(d).toBe(ep.sim!.hash());
     expect(ep.sim!.speed).toBe(2);
     const saved = await host.query({ q: 'save', name: 'n' });

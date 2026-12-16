@@ -4,7 +4,7 @@ import { hashWorld } from './hash';
 import { Ctrl, Dir, type Building, type RoadPiece } from './types';
 
 const road = (idx: number): RoadPiece =>
-  ({ idx, q: 2, type: 'street', conn: 5, ramp: 0, rampDir: Dir.N, flow: 0, ctrl: Ctrl.None });
+  ({ idx, q: 2, type: 'street', conn: 5, ramp: 0, rampDir: Dir.N, exits: 5, ctrl: Ctrl.None });
 const bld: Building = { id: 1, def: 'h', x: 1, z: 1, w: 1, d: 1, rot: Dir.N, level: 1, state: 'active', progress: 1, access: 0 };
 
 test('hash is 16 hex chars and equal for equal worlds', () => {
@@ -21,7 +21,12 @@ test('hash changes with a layer cell, a road field and a building field', () => 
   const h1 = hashWorld(r);
   expect(h1).not.toBe(h0);
   r.roads.get(2 * 65536 + 3)!.ctrl = Ctrl.Signal;
-  expect(hashWorld(r)).not.toBe(h1);
+  const h1b = hashWorld(r);
+  expect(h1b).not.toBe(h1);
+  r.roads.get(2 * 65536 + 3)!.exits = 1;
+  expect(hashWorld(r)).not.toBe(h1b);
+  const res = World.create(7, 'plains'); res.reserved[777] = 1;
+  expect(hashWorld(res)).not.toBe(h0);
   const b = World.create(7, 'plains'); b.buildings.set(1, { ...bld });
   const h2 = hashWorld(b);
   expect(h2).not.toBe(h0);

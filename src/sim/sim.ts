@@ -15,6 +15,10 @@ import {
   type Query, type QueryMap, type QueryName, type QueryOf, type QueryResult, type SimEvent, type SpeedIndex,
   type StatsSnapshot,
 } from './protocol';
+import { UndoStack, redoCommand, undoCommand } from './progress/undo';
+import {
+  bulldozeCommand, layEntryHighway, placeRoadCommand, roadBuildCommand, roadPlanQuery, setControlCommand,
+} from './roads/placement';
 import { Rng } from './rng';
 import { SAVE_VERSION, type SaveData } from './save/format';
 import { migrate } from './save/migrate';
@@ -43,23 +47,24 @@ const setSpeed: CommandHandler<'speed'> = (sim, cmd, commit) => {
 };
 
 const COMMANDS: { [K in CommandType]: CommandHandler<K> } = {
-  'road.build': notImplemented,
-  'road.setControl': notImplemented,
+  'road.build': roadBuildCommand,
+  'road.setControl': setControlCommand,
   'zone.paint': notImplemented,
-  place: notImplemented,
-  bulldoze: notImplemented,
+  place: placeRoadCommand,
+  bulldoze: bulldozeCommand,
   'budget.tax': notImplemented,
   'budget.service': notImplemented,
   'loan.take': notImplemented,
   'loan.repay': notImplemented,
   speed: setSpeed,
-  undo: notImplemented,
-  redo: notImplemented,
+  undo: undoCommand,
+  redo: redoCommand,
 };
 
 const QUERIES: { [K in QueryName]: (sim: Sim, q: QueryOf<K>) => QueryMap[K]['out'] } = {
   hash: (sim) => sim.hash(),
   save: (sim, q) => sim.save({ name: q.name, savedAt: q.savedAt }),
+  roadPlan: (sim, { q: _q, ...spec }) => roadPlanQuery(sim, spec),
 };
 
 const newFloats = (n: number) => new Float32Array(n);
@@ -92,6 +97,8 @@ export class Sim {
   readonly rec: DeltaRecorder;
   speed: SpeedIndex;
   money: number;
+  /** Undo/redo of world edits; not saved. */
+  readonly history = new UndoStack();
   private events: SimEvent[] = [];
 
   constructor(opts: NewGameOptions, restore?: SimRestore) {
@@ -110,6 +117,10 @@ export class Sim {
       this.money = STARTING_MONEY;
     }
     this.rec = new DeltaRecorder(this.world);
+    if (!restore) {
+      layEntryHighway(this.world, this.rec);
+      this.rec.take(); // part of the initial world, not a change
+    }
   }
 
   /** Restores a save of any supported version; throws SaveError ('corrupt' | 'too-new') on bad input. */

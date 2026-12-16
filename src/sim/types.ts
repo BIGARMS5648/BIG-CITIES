@@ -7,6 +7,17 @@ export const START_PARCEL = 2 * PARCELS_PER_SIDE + 2;
 
 export const enum Dir { N = 0, E = 1, S = 2, W = 3 }
 export const DX = [0, 1, 0, -1], DZ = [-1, 0, 1, 0];
+/** The side facing `d`. */
+export const opposite = (d: Dir): Dir => ((d + 2) & 3) as Dir;
+/** Turning right when heading `d` (clockwise seen from above, north up). */
+export const rightOf = (d: Dir): Dir => ((d + 1) & 3) as Dir;
+/** Turning left when heading `d`. */
+export const leftOf = (d: Dir): Dir => ((d + 3) & 3) as Dir;
+/**
+ * Highest road q: an elevated deck one level above the highest ground (2 × MAX_LEVEL + 2).
+ * Every road piece has 0 ≤ q and q + ramp ≤ MAX_Q, so scanning q = 0..MAX_Q finds all pieces of a tile.
+ */
+export const MAX_Q = 2 * MAX_LEVEL + 2;
 export type TileIndex = number; // z * MAP_W + x
 export const enum Water { None = 0, Sea = 1, River = 2, Lake = 3 }
 export const enum Ground { Grass = 0, Sand = 1, Rock = 2 }
@@ -21,10 +32,12 @@ export interface RoadPiece {
   q: number;
   type: RoadTypeId;
   conn: number; // Dir 비트마스크
+  /** 0 = flat (surface at q), 1 = gentle (+1 q over the tile), 2 = steep (+2 q). A ramp's q is its LOW edge. */
   ramp: 0 | 1 | 2;
+  /** Direction of ascent (ramps only; flat pieces keep Dir.N). */
   rampDir: Dir;
-  /** 이 마일스톤에서는 type 'oneway'에만 의미가 있다: 0 = 조각의 기준 방향으로 진행, 1 = 반대. */
-  flow: 0 | 1;
+  /** Dir bitmask, always a subset of conn: the sides traffic may LEAVE through. Equal to conn on two-way roads. */
+  exits: number;
   ctrl: Ctrl;
 }
 export interface Building {
@@ -44,4 +57,4 @@ export const parcelOf = (idx: TileIndex): number =>
   Math.floor(tileZ(idx) / PARCEL) * PARCELS_PER_SIDE + Math.floor(tileX(idx) / PARCEL);
 
 /** 델타로 바꿀 수 있는 타일 층의 이름. */
-export type LayerName = 'height' | 'water' | 'flow' | 'ground' | 'resource' | 'feature' | 'zone' | 'buildingAt';
+export type LayerName = 'height' | 'water' | 'flow' | 'ground' | 'resource' | 'feature' | 'zone' | 'buildingAt' | 'reserved';

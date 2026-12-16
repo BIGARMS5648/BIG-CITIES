@@ -10,7 +10,7 @@ import {
 } from './types';
 
 const road = (idx: number, q = 2): RoadPiece =>
-  ({ idx, q, type: 'street', conn: 0b1010, ramp: 0, rampDir: Dir.N, flow: 0, ctrl: Ctrl.None });
+  ({ idx, q, type: 'street', conn: 0b1010, ramp: 0, rampDir: Dir.N, exits: 0b1010, ctrl: Ctrl.None });
 const building = (id: number): Building =>
   ({ id, def: 'house', x: 100, z: 100, w: 2, d: 2, rot: Dir.N, level: 1, state: 'building', progress: 0.5, access: 0 });
 
@@ -53,7 +53,7 @@ describe('World', () => {
     const sim = World.create(7, 'plains'), mirror = World.create(7, 'plains');
     const rec = new DeltaRecorder(sim);
     rec.setLayer('zone', 1234, Zone.ResLow);
-    rec.setRoad({ idx: 1235, q: 2 * sim.height[1235], type: 'street', conn: 0b1010, ramp: 0, rampDir: Dir.N, flow: 0, ctrl: Ctrl.None });
+    rec.setRoad({ idx: 1235, q: 2 * sim.height[1235], type: 'street', conn: 0b1010, ramp: 0, rampDir: Dir.N, exits: 0b1010, ctrl: Ctrl.None });
     mirror.applyDelta(rec.take()!);
     expect(hashWorld(mirror)).toBe(hashWorld(sim));
   });

@@ -9,7 +9,7 @@ import type { WorldDelta } from './delta';
 const N = MAP_W * MAP_H;
 
 /** Uint8 tile layers copied by snapshots (buildingAt is the Int32 one). */
-const U8_LAYERS = ['height', 'water', 'flow', 'ground', 'resource', 'feature', 'zone'] as const;
+const U8_LAYERS = ['height', 'water', 'flow', 'ground', 'resource', 'feature', 'zone', 'reserved'] as const;
 
 /**
  * A full, independent copy of a world: the payload of the worker's `ready` message (the
@@ -21,7 +21,7 @@ export interface WorldSnapshot {
   preset: MapPresetId;
   entry: { idx: TileIndex; dir: Dir; length: number };
   height: Uint8Array; water: Uint8Array; flow: Uint8Array; ground: Uint8Array;
-  resource: Uint8Array; feature: Uint8Array; zone: Uint8Array;
+  resource: Uint8Array; feature: Uint8Array; zone: Uint8Array; reserved: Uint8Array;
   buildingAt: Int32Array;
   owned: Uint8Array;
   roads: RoadPiece[];
@@ -52,6 +52,11 @@ export class World {
   feature = new Uint8Array(N);
   /** Zone 열거형. */
   zone = new Uint8Array(N);
+  /**
+   * Tiles taken without a road piece or building (later tasks treat them as occupied).
+   * 0 = free, 1 = roundabout centre.
+   */
+  reserved = new Uint8Array(N);
   /** 타일을 차지한 건물 id, 0 = 없음. 건물 id는 1부터. */
   buildingAt = new Int32Array(N);
   /** 25개 구획의 소유 여부(1 = 소유). 구획 인덱스 = pz * 5 + px. */
@@ -90,7 +95,7 @@ export class World {
       preset: this.preset,
       entry: { ...this.entry },
       height: this.height.slice(), water: this.water.slice(), flow: this.flow.slice(), ground: this.ground.slice(),
-      resource: this.resource.slice(), feature: this.feature.slice(), zone: this.zone.slice(),
+      resource: this.resource.slice(), feature: this.feature.slice(), zone: this.zone.slice(), reserved: this.reserved.slice(),
       buildingAt: this.buildingAt.slice(),
       owned: this.owned.slice(),
       roads: [...this.roads.values()].map((p) => ({ ...p })),
@@ -118,7 +123,9 @@ export class World {
     w.buildingAt.set(s.buildingAt);
     w.owned.set(s.owned);
     for (const p of s.roads) {
-      if (typeof p !== 'object' || p === null || typeof p.idx !== 'number' || typeof p.q !== 'number') badSnapshot('road');
+      if (typeof p !== 'object' || p === null || typeof p.idx !== 'number' || typeof p.q !== 'number' || typeof p.exits !== 'number') {
+        badSnapshot('road');
+      }
       w.roads.set(roadKey(p.idx, p.q), { ...p });
     }
     for (const b of s.buildings) {

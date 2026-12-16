@@ -35,13 +35,13 @@ export function hashWorld(w: World): string {
   const h = new Hasher();
   h.bytes(w.height); h.bytes(w.water); h.bytes(w.flow); h.bytes(w.ground);
   h.bytes(w.resource); h.bytes(w.feature); h.bytes(w.zone); h.bytes(w.buildingAt);
-  h.bytes(w.owned);
+  h.bytes(w.owned); h.bytes(w.reserved);
   const rk = [...w.roads.keys()].sort((x, y) => x - y);
   h.u32(rk.length);
   for (const k of rk) {
     const p = w.roads.get(k)!;
     h.num(k); h.num(p.idx); h.num(p.q); h.str(p.type); h.num(p.conn);
-    h.num(p.ramp); h.num(p.rampDir); h.num(p.flow); h.num(p.ctrl);
+    h.num(p.ramp); h.num(p.rampDir); h.num(p.exits); h.num(p.ctrl);
   }
   const bk = [...w.buildings.keys()].sort((x, y) => x - y);
   h.u32(bk.length);
