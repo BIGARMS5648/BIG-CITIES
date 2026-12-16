@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { boot, hasWebGL2, UNSUPPORTED_NOTICE } from './main';
+
+interface FakeEl {
+  tag: string;
+  id: string;
+  className: string;
+  textContent: string;
+  style: { cssText: string };
+  children: FakeEl[];
+  getContext: (kind: string) => unknown;
+  append: (...kids: FakeEl[]) => void;
+}
+
+function fakeDoc(webgl2: boolean) {
+  const make = (tag: string): FakeEl => {
+    const el: FakeEl = {
+      tag, id: '', className: '', textContent: '', style: { cssText: '' }, children: [],
+      getContext: (kind) => (webgl2 && kind === 'webgl2' ? {} : null),
+      append: (...kids) => { el.children.push(...kids); },
+    };
+    return el;
+  };
+  const body = make('body');
+  const doc = { body, createElement: make };
+  return { doc: doc as unknown as Document, body };
+}
+
+describe('hasWebGL2', () => {
+  it('is true when webgl2 context exists', () => {
+    expect(hasWebGL2({ getContext: () => ({}) } as never)).toBe(true);
+  });
+  it('is false when context is null or getContext throws', () => {
+    expect(hasWebGL2({ getContext: () => null } as never)).toBe(false);
+    expect(hasWebGL2({ getContext: () => { throw new Error('x'); } } as never)).toBe(false);
+  });
+});
+
+describe('boot', () => {
+  it('creates #game and an empty #ui when WebGL2 is available', async () => {
+    const { doc, body } = fakeDoc(true);
+    await boot(doc);
+    const kids = body.children as FakeEl[];
+    expect(kids.map((k) => k.id)).toEqual(['game', 'ui']);
+    expect(kids[1]!.children).toHaveLength(0);
+  });
+  it('shows the bilingual notice in #ui when WebGL2 is missing', async () => {
+    const { doc, body } = fakeDoc(false);
+    await boot(doc);
+    const ui = (body.children as FakeEl[])[1]!;
+    const texts = ui.children[0]!.children.map((p) => p.textContent);
+    expect(texts).toEqual([UNSUPPORTED_NOTICE.ko, UNSUPPORTED_NOTICE.en]);
+  });
+});
