@@ -10,7 +10,7 @@ import { Tabs } from './kit/Tabs';
 import { toast, ToastHost, ToastView, type ToastLevel } from './kit/Toast';
 import { Toggle } from './kit/Toggle';
 import { Tooltip } from './kit/Tooltip';
-import { formatMoney, locale, setLocale, t } from '../content/i18n';
+import { formatGameDate, formatMoney, locale, setLocale, t } from '../content/i18n';
 
 const VARIANTS: readonly ButtonVariant[] = ['primary', 'secondary', 'danger', 'ghost'];
 const SIZES: readonly ButtonSize[] = ['sm', 'md', 'lg'];
@@ -244,7 +244,7 @@ function TopBar() {
           <span class="gal-stat__v gal-stat__v--money">{formatMoney(84200)}</span>
         </div>
         <div class="gal-stat">
-          <span class="gal-stat__v">{locale.value === 'ko' ? '3년 4월 2주' : 'Year 3 · Apr · Week 2'}</span>
+          <span class="gal-stat__v">{formatGameDate(3, 4, 2)}</span>
         </div>
         <div class="gal-speed" role="group" aria-label={t('hud.speed.play')}>
           {speeds.map((s) => (

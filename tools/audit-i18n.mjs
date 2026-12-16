@@ -42,7 +42,7 @@ function main() {
   const usageSources = [];
   for (const file of files) {
     const source = fs.readFileSync(file, 'utf8');
-    if (!file.startsWith(TABLES)) usageSources.push(source);
+    if (file !== path.join(TABLES, 'ko.ts') && file !== path.join(TABLES, 'en.ts')) usageSources.push(source); // the tables themselves do not count as use
     for (const { key, line } of extractTCalls(source)) {
       if (!known.has(key)) failures.push(`${rel(file)}:${line} t('${key}') is not defined in ko.ts`);
     }

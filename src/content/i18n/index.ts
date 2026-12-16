@@ -80,3 +80,18 @@ export function t(key: StringKey, params?: Record<string, string | number>): str
     return typeof v === 'number' ? formatNumber(v) : v;
   });
 }
+
+/** Static list so the i18n audit sees every month key as used. */
+const MONTH_KEYS = ['cal.mon.1', 'cal.mon.2', 'cal.mon.3', 'cal.mon.4', 'cal.mon.5', 'cal.mon.6', 'cal.mon.7', 'cal.mon.8', 'cal.mon.9', 'cal.mon.10', 'cal.mon.11', 'cal.mon.12'] as const;
+
+const clampInt = (v: number, lo: number, hi: number): number => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.trunc(v))) : lo);
+
+/**
+ * Game calendar date for the HUD: 7-day weeks, 4 weeks a month, 12 months a year; year, month and week of the month.
+ * Month (1-12) and week (1-4) are clamped into range; numbers are passed as strings so they never get separators.
+ */
+export function formatGameDate(year: number, month: number, week: number): string {
+  const m = clampInt(month, 1, 12);
+  const y = Number.isFinite(year) ? Math.trunc(year) : 0;
+  return t('hud.date', { y: String(y), m: String(m), mon: t(MONTH_KEYS[m - 1]), w: String(clampInt(week, 1, 4)) });
+}

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { en } from './en';
 import { ko } from './ko';
-import { formatMoney, formatNumber, locale, setLocale, setMissingKeyStrict, t, detectLocale } from './index';
+import { formatGameDate, formatMoney, formatNumber, locale, setLocale, setMissingKeyStrict, t, detectLocale } from './index';
 import type { StringKey } from './ko';
 
 beforeEach(() => setLocale('ko'));
@@ -15,8 +15,8 @@ describe('t', () => {
   });
 
   test('string params are inserted untouched and unknown placeholders are kept', () => {
-    expect(t('hud.date', { y: '3', m: 4, d: 5 })).toBe('3년 4월 5일');
-    expect(t('hud.date', { y: 3 })).toBe('3년 {m}월 {d}일');
+    expect(t('hud.date', { y: '3', m: 4, w: 2, mon: 'x' })).toBe('3년 4월 2주');
+    expect(t('hud.date', { y: 3 })).toBe('3년 {m}월 {w}주');
   });
 
   test('a missing key throws in strict (dev) mode and returns the key otherwise', () => {
@@ -33,7 +33,12 @@ describe('t', () => {
 
   test('placeholders match between ko and en', () => {
     const ph = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
-    for (const k of Object.keys(ko) as StringKey[]) expect(ph(en[k]), k).toEqual(ph(ko[k]));
+    // hud.date: Korean writes the month as a number, so it legitimately omits {mon}.
+    const LOCALE_SPECIFIC = new Set<StringKey>(['hud.date']);
+    for (const k of Object.keys(ko) as StringKey[]) {
+      if (LOCALE_SPECIFIC.has(k)) continue;
+      expect(ph(en[k]), k).toEqual(ph(ko[k]));
+    }
   });
 
   test('every map preset has a name and a description', () => {
@@ -94,5 +99,33 @@ describe('document language', () => {
     expect(root.lang).toBe('en');
     fresh.setLocale('ko');
     expect(root.lang).toBe('ko');
+  });
+});
+
+describe('formatGameDate', () => {
+  test('week-based calendar wording in both locales', () => {
+    expect(formatGameDate(3, 4, 2)).toBe('3년 4월 2주');
+    setLocale('en');
+    expect(formatGameDate(3, 4, 2)).toBe('Year 3 · Apr · Week 2');
+    expect(formatGameDate(1, 12, 4)).toBe('Year 1 · Dec · Week 4');
+  });
+
+  test('out-of-range month and week are clamped, never undefined or a raw key', () => {
+    expect(formatGameDate(2, 0, 0)).toBe('2년 1월 1주');
+    expect(formatGameDate(2, 13, 5)).toBe('2년 12월 4주');
+    setLocale('en');
+    expect(formatGameDate(2, 13, 5)).toBe('Year 2 · Dec · Week 4');
+    expect(formatGameDate(2, 0, 0)).toBe('Year 2 · Jan · Week 1');
+    expect(formatGameDate(2, Number.NaN, Number.NaN)).toBe('Year 2 · Jan · Week 1');
+  });
+
+  test('non-integers are truncated and years get no separator', () => {
+    expect(formatGameDate(1234, 4.7, 2.9)).toBe('1234년 4월 2주');
+    setLocale('en');
+    expect(formatGameDate(12345, 4, 2)).toBe('Year 12345 · Apr · Week 2');
+  });
+
+  test('every month has a name in both tables', () => {
+    for (let m = 1; m <= 12; m++) expect(ko).toHaveProperty(`cal.mon.${m}`);
   });
 });
