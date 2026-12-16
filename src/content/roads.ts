@@ -11,6 +11,13 @@ export interface RoadDef {
   /** Two-way road: lanes per direction is lanes / 2; one-way road: all lanes run one way. */
   lanes: 1 | 2;
   oneWay: boolean;
+  /**
+   * Signed lateral offset of each lane's centre line from the road's centre line, in tiles,
+   * positive = to the RIGHT of the heading (measured from the road models: carriageway
+   * half-width 0.4, lane width 0.29). Two-way roads list the lane of one direction; on a
+   * one-way road lane 0 is the left lane and lane 1 the right lane.
+   */
+  laneOffsets: readonly number[];
   /** Whether zones may be painted along it. */
   zonable: boolean;
   /** Milestone index that unlocks it. */
@@ -18,10 +25,10 @@ export interface RoadDef {
 }
 
 export const ROADS: Record<RoadTypeId, RoadDef> = {
-  dirt: { cost: 10, upkeep: 0.2, speed: 1.6, lanes: 2, oneWay: false, zonable: true, unlock: 0 },
-  street: { cost: 30, upkeep: 0.6, speed: 2.6, lanes: 2, oneWay: false, zonable: true, unlock: 0 },
-  oneway: { cost: 35, upkeep: 0.6, speed: 2.8, lanes: 2, oneWay: true, zonable: true, unlock: 1 },
-  highway: { cost: 90, upkeep: 1.6, speed: 5.0, lanes: 2, oneWay: false, zonable: false, unlock: 3 },
+  dirt: { cost: 10, upkeep: 0.2, speed: 1.6, lanes: 2, oneWay: false, laneOffsets: [0.14], zonable: true, unlock: 0 },
+  street: { cost: 30, upkeep: 0.6, speed: 2.6, lanes: 2, oneWay: false, laneOffsets: [0.155], zonable: true, unlock: 0 },
+  oneway: { cost: 35, upkeep: 0.6, speed: 2.8, lanes: 2, oneWay: true, laneOffsets: [-0.155, 0.155], zonable: true, unlock: 1 },
+  highway: { cost: 90, upkeep: 1.6, speed: 5.0, lanes: 2, oneWay: false, laneOffsets: [0.155], zonable: false, unlock: 3 },
 };
 
 /**
