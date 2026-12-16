@@ -229,3 +229,79 @@ function refineEdges(height: Uint8Array, field: Float32Array, lock: Int16Array):
     }
   }
 }
+
+/**
+ * Breaks every straight terrace edge longer than `maxRun` tiles with a short bump: a few tiles
+ * of the lower side raised to the upper level (or the upper side lowered), so the edge steps
+ * one tile sideways for a while. A bump is kept only if the step and sliver rules still hold
+ * around it; `frozen` tiles never change. Deterministic, no randomness.
+ */
+export function breakStraightEdges(height: Uint8Array, frozen: Uint8Array, maxRun: number): void {
+  const patch: number[] = [];
+  const old: number[] = [];
+  const valid = (): boolean => {
+    for (const t of patch) {
+      const x = t % MAP_W, z = (t / MAP_W) | 0;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, nz = z + dz;
+          if (nx < 0 || nz < 0 || nx >= MAP_W || nz >= MAP_H) continue;
+          const n = nz * MAP_W + nx;
+          if (Math.abs(height[n] - height[t]) > 1) return false;
+          if (isSliver(height, nx, nz)) return false;
+        }
+      }
+    }
+    return true;
+  };
+  /** Tries a bump of `len` tiles from `s` on the run's lower (raise) or upper (lower) side. */
+  const tryBump = (horizontal: boolean, a: number, s: number, len: number, key: number, raise: boolean): boolean => {
+    patch.length = 0; old.length = 0;
+    for (let b = s; b < s + len; b++) {
+      const i = horizontal ? b + a * MAP_W : a + b * MAP_W;
+      const j = horizontal ? i + MAP_W : i + 1;
+      // key > 0: i is the upper tile.
+      const t = raise === key > 0 ? j : i;
+      if (frozen[t]) return false;
+      patch.push(t);
+    }
+    for (const t of patch) { old.push(height[t]); height[t] = raise ? height[t] + 1 : height[t] - 1; }
+    if (patch.every((t) => height[t] <= MAX_LEVEL) && valid()) return true;
+    patch.forEach((t, k) => { height[t] = old[k]; });
+    return false;
+  };
+  const fix = (horizontal: boolean, a: number, b0: number, run: number, key: number): boolean => {
+    const firstLen = 3 + ((a * 7 + b0) % 3);
+    for (const off of [0, -3, 3, -5, 5, -7, 7]) {
+      for (const len of [firstLen, 3, 4]) {
+        const s = b0 + ((run - len) >> 1) + off;
+        if (s < b0 + 2 || s + len > b0 + run - 2) continue;
+        // Alternate which side bulges so a long edge wiggles both ways.
+        const first = ((a + b0 + off) & 1) === 0;
+        if (tryBump(horizontal, a, s, len, key, first) || tryBump(horizontal, a, s, len, key, !first)) return true;
+      }
+    }
+    return false;
+  };
+  for (let pass = 0; pass < 8; pass++) {
+    let changed = false;
+    for (const horizontal of [true, false]) {
+      const lines = horizontal ? MAP_H - 1 : MAP_W - 1, span = horizontal ? MAP_W : MAP_H;
+      for (let a = 0; a < lines; a++) {
+        let run = 0, prev = 0;
+        for (let b = 0; b <= span; b++) {
+          let key = 0;
+          if (b < span) {
+            const i = horizontal ? b + a * MAP_W : a + b * MAP_W;
+            key = height[i] - height[horizontal ? i + MAP_W : i + 1];
+          }
+          if (key !== 0 && key === prev) { run++; continue; }
+          if (run > maxRun && fix(horizontal, a, b - run, run, prev)) changed = true;
+          run = key !== 0 ? 1 : 0;
+          prev = key;
+        }
+      }
+    }
+    if (!changed) break;
+  }
+}

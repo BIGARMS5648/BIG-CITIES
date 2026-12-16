@@ -7,7 +7,7 @@ import { START_HI, START_LO, makeEntry, type MapEntry } from './corridor';
 import * as G from './grid';
 import { clamp, fbm, lerp, noiseField, smoothstep, valueNoise } from './noise';
 import type { MapPresetId } from './presets';
-import type { RiverOptions } from './rivers';
+import type { RiverSpec } from './rivers';
 import type { SurfaceStyle } from './surface';
 import type { LakeSite } from './water';
 
@@ -16,13 +16,24 @@ import type { LakeSite } from './water';
 const { MAP_H, MAP_W, PARCEL } = T;
 const { N_TILES } = G;
 
+/** A river as planned; `throughStart` rivers pass through a side band of the start parcel. */
+export type RiverPlan = Omit<RiverSpec, 'via' | 'required'> & { throughStart?: boolean };
+
 export interface Plan {
   field: Float32Array;
   entry: MapEntry;
   /** Allowed start plateau levels; the natural level of the start parcel is clamped into it. */
   startLevels: [number, number];
+  /** Weight (0..1) of the start plateau blend per tile; default everywhere 1 (e.g. 0 on a seaward band). */
+  startKeep?: (x: number, z: number) => number;
+  /** A lake at the start level touching this side of the start parcel (the start's fresh water). */
+  startLake?: { side: Dir; r: number; along: number };
+  /** Strength of the terrace-edge warp (default 1); small, steep islands want less. */
+  wobble?: number;
+  /** Start parcel sides a `throughStart` river may use; default every side but the corridor's. */
+  startSides?: Dir[];
   lakes: LakeSite[];
-  rivers: Pick<RiverOptions, 'count' | 'minLength' | 'minSourceLevel' | 'hints'>;
+  rivers: RiverPlan[];
   style: SurfaceStyle;
 }
 
@@ -43,7 +54,7 @@ function edgeFrame(edge: Dir, x: number, z: number): [number, number] {
 }
 
 /** Pulls the field toward `level + 0.5` over a disc (lake basins). */
-function basin(field: Float32Array, site: LakeSite, level: number): void {
+export function basin(field: Float32Array, site: LakeSite, level: number): void {
   const R = site.r + 10;
   for (let z = Math.max(0, site.z - R); z <= Math.min(MAP_H - 1, site.z + R); z++) {
     for (let x = Math.max(0, site.x - R); x <= Math.min(MAP_W - 1, site.x + R); x++) {
@@ -74,7 +85,7 @@ export function startLevelOf(field: Float32Array, range: [number, number]): numb
  * Pulls the field toward the start plateau level over a wobbly round footprint that covers
  * the start parcel, so the plateau has a natural outline rather than the parcel's square.
  */
-export function blendStart(field: Float32Array, level: number, seed: number): void {
+export function blendStart(field: Float32Array, level: number, seed: number, keep?: (x: number, z: number) => number): void {
   const c = (START_LO + START_HI - 1) / 2;
   for (let z = 0; z < MAP_H; z++) {
     for (let x = 0; x < MAP_W; x++) {
@@ -84,7 +95,7 @@ export function blendStart(field: Float32Array, level: number, seed: number): vo
       const inside = Math.min(x - START_LO, START_HI - 1 - x, z - START_LO, START_HI - 1 - z);
       const w = out > 0 ? 0.8 * (1 - smoothstep(0, 12, out)) : 0.8 + 0.2 * smoothstep(0, 10, inside);
       const i = z * MAP_W + x;
-      field[i] = lerp(field[i], level + 0.5, w);
+      field[i] = lerp(field[i], level + 0.5, keep ? w * keep(x, z) : w);
     }
   }
 }
@@ -108,6 +119,11 @@ function corridorPoints(e: MapEntry, d: number): { x: number; z: number; d: numb
   for (let i = 0; i < e.length; i += 8) pts.push({ x: x0 + dx * i, z: z0 + dz * i, d });
   return pts;
 }
+
+/** The side of the start parcel the corridor arrives through. */
+export const entrySide = (e: MapEntry): Dir => ((e.dir + 2) & 3) as Dir;
+/** A random start parcel side other than the corridor's. */
+const otherSide = (rng: Rng, e: MapEntry): Dir => ((entrySide(e) + 1 + rng.int(3)) & 3) as Dir;
 
 function plains(rng: Rng): Plan {
   const entryEdge = rng.int(4) as Dir;
@@ -142,7 +158,10 @@ function plains(rng: Rng): Plan {
   for (const l of lakes) basin(field, l, Math.max(1, Math.floor(field[l.z * MAP_W + l.x])));
   return {
     field, entry, startLevels: [1, 2], lakes,
-    rivers: { count: 2, minLength: 45, minSourceLevel: 2 },
+    rivers: [
+      { throughStart: true, minLength: 150, maxLength: 340, minSourceLevel: 2, wide3: 0.5, wide2: 0.2, flare: true },
+      { minLength: 50, maxLength: 170, minSourceLevel: 2, wide3: 0, wide2: 0.35, flare: false },
+    ],
     style: { forest: -0.05, forestHigh: 0, pine: 0.15, palm: 0.05, hillRock: 0.45 },
   };
 }
@@ -178,9 +197,16 @@ function valley(rng: Rng): Plan {
   const across = entry.dir === Dir.N || entry.dir === Dir.S ? entry.idx % MAP_W : (entry.idx / MAP_W) | 0;
   const headV = Math.round(centre(headU) + (across > centre(headU) ? -16 : 16));
   const hint = alongX ? { x: headU, z: headV } : { x: headV, z: headU };
+  // The main river reaches the sea at the valley's mouth; it passes the start parcel along one of
+  // the sides that run down the valley.
+  const mouth = (x: number, z: number) => (mouthLow ? (alongX ? x : z) : MAP_W - 1 - (alongX ? x : z)) < 80;
   return {
     field, entry, startLevels: [1, 1], lakes: [],
-    rivers: { count: 2, minLength: 60, minSourceLevel: 1, hints: [hint] },
+    startSides: alongX ? [Dir.N, Dir.S] : [Dir.W, Dir.E],
+    rivers: [
+      { throughStart: true, hint, mouth, minLength: 150, maxLength: 340, minSourceLevel: 1, wide3: 0.5, wide2: 0.2, flare: true },
+      { minLength: 50, maxLength: 170, minSourceLevel: 2, wide3: 0, wide2: 0.3, flare: false },
+    ],
     style: { forest: -0.02, forestHigh: 0.06, pine: 0.3, palm: 0.03, hillRock: 0.62 },
   };
 }
@@ -191,12 +217,17 @@ function bay(rng: Rng): Plan {
   const entry = entryFromEdge(entryEdge, corridorLine(rng));
   const sCoast = seedOf(rng), sWarp = seedOf(rng);
   const hills = noiseField(seedOf(rng), 1 / 70, 4);
+  const coveAt = 112 + rng.int(17);
   const field = new Float32Array(N_TILES);
   for (let z = 0; z < MAP_H; z++) {
     for (let x = 0; x < MAP_W; x++) {
       const [d, t] = edgeFrame(side, x, z);
-      const coast = 56 + 34 * Math.sin((Math.PI * t) / (MAP_W - 1)) + 16 * (fbm(t, 0, sCoast, 1 / 50, 2) - 0.5);
-      const g = d + 20 * (fbm(x, z, sWarp, 1 / 40, 3) - 0.5) - coast;
+      // Near the start parcel the shore is pinned just inside its seaward edge (a small cove).
+      const near = 1 - smoothstep(24, 44, Math.abs(t - 120));
+      const natural = 56 + 34 * Math.sin((Math.PI * t) / (MAP_W - 1)) + 16 * (fbm(t, 0, sCoast, 1 / 50, 2) - 0.5);
+      const cove = START_LO + 5 * (1 - smoothstep(0, 22, Math.abs(t - coveAt)));
+      const coast = lerp(natural, cove, near);
+      const g = d + 20 * (1 - 0.8 * near) * (fbm(x, z, sWarp, 1 / 40, 3) - 0.5) - coast;
       const i = z * MAP_W + x;
       field[i] = g < 0 ? g / 5 : g < 7 ? g / 7 : 1 + smoothstep(7, 60, g) * (0.3 + 2.4 * hills[i]);
     }
@@ -208,7 +239,10 @@ function bay(rng: Rng): Plan {
     for (let z = 0; z < MAP_H; z++) {
       for (let x = 0; x < MAP_W; x++) {
         const [dd, tt] = edgeFrame(side, x, z);
-        const q = Math.hypot(dd - d, tt - t) / r + 0.5 * (fbm(x, z, sWarp + k, 1 / 8, 2) - 0.5);
+        // Lobed outline: the radius varies with the angle, plus a little fine noise.
+        const th = Math.atan2(dd - d, tt - t);
+        const lobe = 1 + 0.7 * (valueNoise(Math.cos(th) * 1.4 + 11 * k, Math.sin(th) * 1.4 + 5, sCoast) - 0.5);
+        const q = Math.hypot(dd - d, tt - t) / (r * lobe) + 0.5 * (fbm(x, z, sWarp + k, 1 / 8, 2) - 0.5);
         const i = z * MAP_W + x;
         if (q < 2) field[i] = Math.max(field[i], (1 - q) * 3.2 - 0.4);
       }
@@ -216,7 +250,12 @@ function bay(rng: Rng): Plan {
   }
   return {
     field, entry, startLevels: [1, 2], lakes: [],
-    rivers: { count: 2, minLength: 40, minSourceLevel: 2 },
+    // The start plateau leaves the seaward band of the parcel to the shore.
+    startKeep: (x, z) => smoothstep(10, 22, edgeFrame(side, x, z)[0] - START_LO),
+    rivers: [
+      { minLength: 100, maxLength: 280, minSourceLevel: 2, wide3: 0.25, wide2: 0.35, flare: true },
+      { minLength: 45, maxLength: 160, minSourceLevel: 2, wide3: 0, wide2: 0.3, flare: false },
+    ],
     style: { forest: -0.02, forestHigh: 0.04, pine: 0.1, palm: 0.12, hillRock: 0.55 },
   };
 }
@@ -251,7 +290,11 @@ function highlands(rng: Rng): Plan {
   for (const l of lakes) basin(field, l, clamp(Math.floor(field[l.z * MAP_W + l.x]), 1, 3));
   return {
     field, entry, startLevels: [3, 4], lakes,
-    rivers: { count: 2, minLength: 50, minSourceLevel: 4 },
+    startLake: { side: otherSide(rng, entry), r: 11 + rng.int(3), along: rng.int(13) - 6 },
+    rivers: [
+      { minLength: 100, maxLength: 300, minSourceLevel: 4, wide3: 0.25, wide2: 0.35, flare: true },
+      { minLength: 50, maxLength: 170, minSourceLevel: 3, wide3: 0, wide2: 0.3, flare: false },
+    ],
     style: { forest: 0.02, forestHigh: 0.03, pine: 0.55, palm: 0, hillRock: 0.7 },
   };
 }
@@ -262,7 +305,7 @@ function islands(rng: Rng): Plan {
   const hills = noiseField(seedOf(rng), 1 / 45, 3);
   const field = new Float32Array(N_TILES).fill(-2.5);
   const cx = 120 + rng.int(13) - 6, cz = 120 + rng.int(13) - 6;
-  const angle = rng.next() * Math.PI, rx = 88 + rng.int(12), rz = 70 + rng.int(12);
+  const angle = rng.next() * Math.PI, rx = 98 + rng.int(8), rz = 92 + rng.int(8);
   const ca = Math.cos(angle), sa = Math.sin(angle);
   const across = entry.dir === Dir.N || entry.dir === Dir.S ? entry.idx % MAP_W : (entry.idx / MAP_W) | 0;
   const cap = (i: number, top: number) => 1.2 + top * hills[i];
@@ -270,7 +313,8 @@ function islands(rng: Rng): Plan {
     for (let x = 0; x < MAP_W; x++) {
       const i = z * MAP_W + x;
       const wx = x + 44 * (fbm(x, z, sWx, 1 / 55, 3) - 0.5) - cx, wz = z + 44 * (fbm(x, z, sWz, 1 / 55, 3) - 0.5) - cz;
-      const d = Math.hypot((wx * ca + wz * sa) / rx, (-wx * sa + wz * ca) / rz);
+      // A rounded square (superellipse) so the island reaches into most outer parcels.
+      const d = (Math.abs((wx * ca + wz * sa) / rx) ** 2.6 + Math.abs((-wx * sa + wz * ca) / rz) ** 2.6) ** (1 / 2.6);
       let f = Math.min((1 - d) * 9 - 1, cap(i, 2.6));
       // Peninsula along the entry corridor out to the edge: a wobbling neck that always
       // contains the corridor strip (the axis never strays more than hw - 5 from it).
@@ -284,31 +328,124 @@ function islands(rng: Rng): Plan {
       field[i] = Math.max(field[i], f);
     }
   }
-  // Smaller islands, each in the outer parcel that currently has the least land.
-  const count = 4 + rng.int(4);
-  const placed: { x: number; z: number; r: number }[] = [];
-  for (let k = 0; k < count; k++) {
-    let bestP = -1, bestLand = Infinity;
+  // The archipelago: two or three medium islands (one a short bridge away from the main island,
+  // one with a hill), then a few small islets of varied shape, partly in clusters.
+  const corridorAvoid = corridorPoints(entry, 0);
+  const isFree = (x: number, z: number, r: number) => {
+    // The outline may come close to the map edge (corner parcels are the emptiest), not past it.
+    const e = 0.6 * r;
+    if (x - e < 3 || z - e < 3 || x + e > MAP_W - 4 || z + e > MAP_H - 4) return false;
+    if (corridorAvoid.some((q) => Math.hypot(q.x - x, q.z - z) < r + 14)) return false;
+    for (let a = 0; a < 24; a++) {
+      for (const f of [0, 0.5, 1]) {
+        const px = Math.round(x + f * r * Math.cos((a * Math.PI) / 12)), pz = Math.round(z + f * r * Math.sin((a * Math.PI) / 12));
+        if (px < 0 || pz < 0 || px >= MAP_W || pz >= MAP_H) continue;
+        if (field[pz * MAP_W + px] > -1.6) return false;
+      }
+    }
+    return true;
+  };
+  const sIsle = seedOf(rng);
+  let isle = 0;
+  interface Isle { x: number; z: number; r: number; stretch: number; angle: number; hill: boolean; k: number; small: boolean }
+  /** The island's own field at (xx, zz): irregular lobed outline, optional hill. */
+  const isleField = (o: Isle, xx: number, zz: number): number => {
+    const ca2 = Math.cos(o.angle), sa2 = Math.sin(o.angle);
+    const u = (xx - o.x) * ca2 + (zz - o.z) * sa2, v = -(xx - o.x) * sa2 + (zz - o.z) * ca2;
+    const th = Math.atan2(v, u);
+    const lobe = 1 + (o.small ? 0.85 : 0.55) * (valueNoise(Math.cos(th) * 1.6 + 7 * o.k, Math.sin(th) * 1.6 + 3, sIsle) - 0.5);
+    const q = Math.hypot(u / (1 + o.stretch), v / (1 - 0.5 * o.stretch)) / (o.r * lobe) + 0.4 * (fbm(xx, zz, sIsle + 1 + o.k, 1 / 9, 2) - 0.5);
+    let f = Math.min((1 - q) * 3.4 - 0.6, 1.9);
+    if (o.hill) f += 2.6 * (1 - smoothstep(0.1, 1.3, Math.hypot(u / o.r - 0.1, v / o.r)));
+    return f;
+  };
+  const isleBox = (o: Isle, visit: (i: number, f: number) => void) => {
+    const R = 2 * o.r * (1 + o.stretch);
+    for (let zz = Math.max(0, Math.floor(o.z - R)); zz < Math.min(MAP_H, o.z + R); zz++) {
+      for (let xx = Math.max(0, Math.floor(o.x - R)); xx < Math.min(MAP_W, o.x + R); xx++) visit(zz * MAP_W + xx, isleField(o, xx, zz));
+    }
+  };
+  /** Sizes an island at (x, z) to about `area` land tiles and stamps it if its spot is free. */
+  const place = (x: number, z: number, area: number, stretch: number, hill: boolean, room: number): Isle | null => {
+    const o: Isle = { x, z, r: Math.sqrt(area / Math.PI) / 0.8, stretch, angle: rng.next() * Math.PI, hill, k: isle, small: area < 400 };
+    if (!isFree(x, z, o.r * (1 + stretch) + room)) return null;
+    for (let fit = 0; fit < 3; fit++) {
+      let land = 0;
+      isleBox(o, (_i, f) => { if (f >= 0) land++; });
+      if (Math.abs(land - area) < 0.1 * area) break;
+      o.r *= Math.sqrt(area / Math.max(1, land));
+    }
+    isleBox(o, (i, f) => { field[i] = Math.max(field[i], f); });
+    isle++;
+    return o;
+  };
+  const ray = (a: number, t: number) => ({ x: Math.round(cx + t * Math.cos(a)), z: Math.round(cz + t * Math.sin(a)) });
+  /** The main island's shore distance from its centre along angle `a`. */
+  const shoreAt = (a: number) => {
+    for (let t = 10; t < 200; t++) {
+      const p = ray(a, t);
+      if (p.x < 0 || p.z < 0 || p.x >= MAP_W || p.z >= MAP_H) return Infinity;
+      if (field[p.z * MAP_W + p.x] < 0) return t;
+    }
+    return Infinity;
+  };
+  /** The outer parcel with the least land, skipping the `skip % 4` driest ones before it. */
+  const driest = (skip: number): number => {
+    const land: { p: number; n: number }[] = [];
     for (let p = 0; p < 25; p++) {
       const px = p % 5, pz = (p / 5) | 0;
       if (px > 0 && px < 4 && pz > 0 && pz < 4) continue;
-      if (placed.some((s) => ((s.x / PARCEL) | 0) === px && ((s.z / PARCEL) | 0) === pz)) continue;
-      let land = 0;
-      for (let z = pz * PARCEL; z < (pz + 1) * PARCEL; z += 2) for (let x = px * PARCEL; x < (px + 1) * PARCEL; x += 2) if (field[z * MAP_W + x] > -1.5) land++;
-      const score = land + rng.next() * 40;
-      if (score < bestLand) { bestLand = score; bestP = p; }
+      let n = 0;
+      for (let z = pz * PARCEL; z < (pz + 1) * PARCEL; z += 2) for (let x = px * PARCEL; x < (px + 1) * PARCEL; x += 2) if (field[z * MAP_W + x] > -0.2) n++;
+      land.push({ p, n });
     }
-    if (bestP < 0) break;
-    const r = 14 + rng.int(7);
-    const sx = (bestP % 5) * PARCEL + 24 + rng.int(13) - 6, sz = ((bestP / 5) | 0) * PARCEL + 24 + rng.int(13) - 6;
-    placed.push({ x: sx, z: sz, r });
-    for (let z = Math.max(0, sz - 2 * r); z < Math.min(MAP_H, sz + 2 * r); z++) {
-      for (let x = Math.max(0, sx - 2 * r); x < Math.min(MAP_W, sx + 2 * r); x++) {
-        const i = z * MAP_W + x;
-        const q = Math.hypot(x - sx, z - sz) / r + 0.5 * (fbm(x, z, sWx + k, 1 / 10, 2) - 0.5);
-        field[i] = Math.max(field[i], Math.min((1 - q) * 3.4 - 0.6, 1.9));
+    land.sort((a, b) => a.n - b.n || a.p - b.p);
+    return land[skip % 4].p;
+  };
+  const mediums = 2 + rng.int(2), hillAt = rng.int(mediums);
+  for (let k = 0, tries = 0; k < mediums && tries < 400; tries++) {
+    // The hill island is one of the larger ones, so its top survives terracing as a plateau.
+    const area = k === hillAt ? 880 + rng.int(320) : 640 + rng.int(560), reff = Math.sqrt(area / Math.PI);
+    if (k === 0) {
+      // Toward one of the outer parcels with the least land.
+      const p = driest(tries);
+      const a = Math.atan2(((p / 5) | 0) * PARCEL + 24 - cz, (p % 5) * PARCEL + 24 - cx) + (rng.next() - 0.5) * 0.8;
+      const shore = shoreAt(a);
+      if (!Number.isFinite(shore)) continue;
+      // A short bridge away: round-ish, its near shore 5..11 tiles off the main shore along the ray.
+      const gap = 5 + rng.int(7);
+      const c = ray(a, shore + gap + reff * 1.05);
+      const o: Isle = { x: c.x, z: c.z, r: reff / 0.8, stretch: 0, angle: 0, hill: k === hillAt, k: isle, small: false };
+      let near = Infinity;
+      for (let t = shore; t < shore + gap + 2 * reff; t++) {
+        const p = ray(a, t);
+        if (isleField(o, p.x, p.z) >= 0) { near = t - shore; break; }
       }
+      if (near < 4 || near > 12) continue;
+      if (place(c.x, c.z, area, 0, k === hillAt, -gap)) k++;
+    } else {
+      // Farther out, in an outer parcel that has little land so far (few parcels end up all water).
+      const p = driest(tries);
+      const x = (p % 5) * PARCEL + 24 + rng.int(25) - 12, z = ((p / 5) | 0) * PARCEL + 24 + rng.int(25) - 12;
+      if (place(x, z, area, rng.next() * 0.4, k === hillAt, 4)) k++;
     }
+  }
+  // Small islets around one or two cluster centres, plus a loner; away from parcel centres.
+  const smalls = 3 + rng.int(3);
+  const clusters: { x: number; z: number }[] = [];
+  for (let t = 0; t < 60 && clusters.length < 2; t++) {
+    const p = driest(t);
+    const x = (p % 5) * PARCEL + 24 + rng.int(33) - 16, z = ((p / 5) | 0) * PARCEL + 24 + rng.int(33) - 16;
+    if (isFree(x, z, 16)) clusters.push({ x, z });
+  }
+  const offCentre = (x: number, z: number) => Math.abs((x % PARCEL) - 24) > 8 || Math.abs((z % PARCEL) - 24) > 8;
+  for (let k = 0, tries = 0; k < smalls && tries < 600; tries++) {
+    const area = 110 + rng.int(240);
+    const home = k < smalls - 1 && clusters.length > 0 && tries % 3 !== 2 ? clusters[k % clusters.length] : null;
+    const loner = driest(tries + 1);
+    const x = home ? home.x + rng.int(33) - 16 : (loner % 5) * PARCEL + 4 + rng.int(40);
+    const z = home ? home.z + rng.int(33) - 16 : ((loner / 5) | 0) * PARCEL + 4 + rng.int(40);
+    if (offCentre(x, z) && place(x, z, area, rng.next() * 0.7, false, 2)) k++;
   }
   // A peak on the main island, away from the start parcel and the corridor.
   for (let t = 0; t < 30; t++) {
@@ -317,16 +454,13 @@ function islands(rng: Rng): Plan {
     knoll(field, px, pz, 24, 3.4);
     break;
   }
-  // A lake in the main island's interior (the island's fresh water; no room for long rivers).
+  // The main island's fresh water is a lake at the start level, touching the start parcel.
   const lakes: LakeSite[] = [];
-  for (let t = 0; t < 30 && lakes.length === 0; t++) {
-    const s = pickSite(rng, 50, 12, corridorPoints(entry, 24));
-    if (field[s.z * MAP_W + s.x] > 1.3) lakes.push({ ...s, r: 10 + rng.int(3) });
-  }
-  for (const l of lakes) basin(field, l, Math.floor(field[l.z * MAP_W + l.x]));
   return {
     field, entry, startLevels: [1, 2], lakes,
-    rivers: { count: 0, minLength: 30, minSourceLevel: 2 },
+    startLake: { side: otherSide(rng, entry), r: 10 + rng.int(3), along: rng.int(13) - 6 },
+    wobble: 0.5,
+    rivers: [],
     style: { forest: -0.04, forestHigh: 0.04, pine: 0.05, palm: 0.2, hillRock: 0.35 },
   };
 }

@@ -1,23 +1,27 @@
 // Procedural map generation. Pipeline (each stage a pure function over typed arrays):
-//   1. plan      — preset field in level units, entry corridor, start level, lakes, styles (fields.ts)
-//   2. start     — blend the field into a plateau around the start parcel
+//   1. plan      — preset field in level units, entry corridor, start levels, lakes, river specs,
+//                  styles (fields.ts); then a domain warp away from the start parcel
+//   2. start     — blend the field into a plateau around the start parcel (and its lake basin)
 //   3. corridor  — level profile along the entry corridor, pinned as locks
-//   4. terrain   — quantise to terraces under the step and no-sliver rules (terrain.ts)
+//   4. terrain   — quantise to terraces under the step and no-sliver rules, break long straight
+//                  edges (terrain.ts)
 //   5. water     — sea from below-sea-level ground, then lakes (water.ts)
-//   6. rivers    — downhill routes from high ground to standing water (rivers.ts)
-//   7. surface   — ground, features, resources (surface.ts)
-import { MAX_LEVEL, START_PARCEL, parcelOf } from '../types';
+//   6. rivers    — meandering courses carved into the terrain, widening downstream; each one is
+//                  checked against the hard rules and undone if it breaks one (rivers.ts)
+//   7. edges     — break straight edges again, away from water
+//   8. surface   — ground, features, resources (surface.ts)
+import { Dir, START_PARCEL, parcelOf } from '../types';
 import * as T from '../types';
 import { Rng } from '../rng';
 import { START_HI, START_LO, STRIP, corridorMask, corridorProfile, corridorTile, type MapEntry } from './corridor';
-import { PLANNERS, blendStart, startLevelOf } from './fields';
-import { distanceField } from './grid';
+import { PLANNERS, basin, blendStart, entrySide, startLevelOf } from './fields';
 import * as G from './grid';
-import { hash2, noiseField, valueNoise } from './noise';
+import { riverShapeStats, startProblems, terrainWaterProblems } from './inspect';
+import { noiseField, smoothstep } from './noise';
 import type { MapPresetId } from './presets';
-import { layRivers } from './rivers';
+import { layRivers, type RiverSpec } from './rivers';
 import { paintSurface } from './surface';
-import { terraceField } from './terrain';
+import { breakStraightEdges, terraceField } from './terrain';
 import { placeLake, placeSea } from './water';
 
 // Module-local copies of hot constants: some loaders turn imported bindings into getter
@@ -36,6 +40,10 @@ export interface GeneratedMap {
 
 /** Rivers keep this far from the map edge (the rule is 3; one more for margin). */
 const RIVER_EDGE = 4;
+/** Longest run of one flow direction a laid river may have. */
+const MAX_STRAIGHT_RIVER = 10;
+/** Terrace edges longer than this get a sideways bump. */
+const MAX_EDGE_RUN = 11;
 /** Centre of the start parcel along either axis. */
 const START_C = (START_LO + START_HI - 1) / 2;
 
@@ -43,50 +51,109 @@ export function generate(seed: number, preset: MapPresetId): GeneratedMap {
   const rng = new Rng(seed);
   const plan = PLANNERS[preset](rng.fork(`plan:${preset}`));
   const { field, entry } = plan;
+  wobble(field, rng.fork('wobble').int(2 ** 31), plan.wobble ?? 1);
   const startLevel = startLevelOf(field, plan.startLevels);
-  blendStart(field, startLevel, rng.fork('start').int(2 ** 31));
+  blendStart(field, startLevel, rng.fork('start').int(2 ** 31), plan.startKeep);
+  const lakes = [...plan.lakes];
+  if (plan.startLake) {
+    const { side, r, along } = plan.startLake;
+    const out = START_LO - 3, far = START_HI + 2, mid = Math.round(START_C) + along;
+    const site = side === Dir.N ? { x: mid, z: out } : side === Dir.S ? { x: mid, z: far } : side === Dir.W ? { x: out, z: mid } : { x: far, z: mid };
+    lakes.unshift({ ...site, r });
+    basin(field, { ...site, r }, startLevel);
+  }
 
   const lock = corridorLocks(field, entry, startLevel);
   const height = terraceField(field, lock);
+  const frozen = new Uint8Array(N_TILES);
+  for (let i = 0; i < N_TILES; i++) frozen[i] = lock[i] >= 0 ? 1 : 0;
+  breakStraightEdges(height, frozen, MAX_EDGE_RUN);
 
   const water = new Uint8Array(N_TILES);
   placeSea(height, field, corridorMask(entry, STRIP + 1), water);
+  // Lakes keep clear of the corridor and of the start parcel's core (its rim may hold one).
   const lakeBlock = corridorMask(entry, STRIP + 4);
-  for (let i = 0; i < N_TILES; i++) if (parcelOf(i) === START_PARCEL) lakeBlock[i] = 1;
+  for (let z = START_LO + 11; z < START_HI - 11; z++) for (let x = START_LO + 11; x < START_HI - 11; x++) lakeBlock[z * MAP_W + x] = 1;
   const lakeRng = rng.fork('lakes');
-  for (const site of plan.lakes) placeLake(height, water, lakeBlock, site, lakeRng.int(2 ** 31));
+  for (const site of lakes) placeLake(height, water, lakeBlock, site, lakeRng.int(2 ** 31));
 
-  const flow = new Uint8Array(N_TILES);
-  // Rivers stay clear of the corridor and of the start parcel's core (left free to build on).
-  const forbidden = corridorMask(entry, STRIP);
+  // Rivers keep clear of the corridor, the map edge and the start parcel's central 24x24.
+  const forbidden = corridorMask(entry, STRIP + 6);
   const start = new Uint8Array(N_TILES);
-  const riverRng = rng.fork('rivers');
-  const meander = noiseField(riverRng.int(2 ** 31), 1 / 14, 2);
-  const bends = noiseField(riverRng.int(2 ** 31), 1 / 45, 2);
-  const toHigher = distanceToHigher(height);
-  const blobSeed = riverRng.int(2 ** 31), jitterSeed = riverRng.int(2 ** 31);
-  const extraCost = new Float32Array(N_TILES);
   for (let z = 0; z < MAP_H; z++) {
     for (let x = 0; x < MAP_W; x++) {
-      const i = z * MAP_W + x, edge = Math.min(x, z, MAP_W - 1 - x, MAP_H - 1 - z);
+      const i = z * MAP_W + x;
       if (parcelOf(i) === START_PARCEL) start[i] = 1;
-      // The start parcel's core sits inside a keep-out blob with a wobbly round outline, so a
-      // river passing the parcel bends around it instead of tracing a straight edge.
-      const a = Math.atan2(z - START_C, x - START_C);
-      const blob = 28 + 16 * valueNoise(Math.cos(a) * 2 + 3, Math.sin(a) * 2 + 3, blobSeed);
-      if (edge < RIVER_EDGE || Math.hypot(x - START_C, z - START_C) < blob) forbidden[i] = 1;
-      // Meander noise (small and broad bends), per-tile jitter (diagonal runs become even
-      // staircases instead of L-shapes), descend early, run down the middle of low
-      // ground, keep away from the map edge (fading slowly, so there is no line to trace).
-      extraCost[i] = 24 * meander[i] ** 3 + 6 * bends[i] ** 3 + 1.5 * hash2(x, z, jitterSeed) + 0.3 * height[i]
-        + 3 / (1 + 0.4 * toHigher[i]) + 20 / (2 + edge);
+      if (Math.min(x, z, MAP_W - 1 - x, MAP_H - 1 - z) < RIVER_EDGE) forbidden[i] = 1;
+      if (x >= START_LO + 12 && x < START_HI - 12 && z >= START_LO + 12 && z < START_HI - 12) forbidden[i] = 1;
     }
   }
-  layRivers(height, water, flow, { ...plan.rivers, extraCost, forbidden, sourceMargin: 16 });
+  const flow = new Uint8Array(N_TILES);
+  const probe: GeneratedMap = {
+    height, water, flow, ground: new Uint8Array(N_TILES), resource: new Uint8Array(N_TILES), feature: new Uint8Array(N_TILES), entry,
+  };
+  const check = (required: boolean) => {
+    const out = [...terrainWaterProblems(probe), ...startProblems(probe, preset, required)];
+    if (out.length === 0 && riverShapeStats(probe).longestStraightRun > MAX_STRAIGHT_RIVER) out.push('river runs straight too long');
+    return out;
+  };
+  const specs: RiverSpec[] = plan.rivers.map(({ throughStart, ...r }) => ({
+    ...r, required: throughStart, via: throughStart ? startVias(plan.startSides ?? [0, 1, 2, 3].filter((d) => d !== entrySide(entry))) : undefined,
+  }));
+  layRivers({ height, water, flow, lock, forbidden, check }, specs, rng.fork('rivers'));
+
+  // Rivers and shores leave new straight edges; break those too, never touching water or its banks.
+  for (let i = 0; i < N_TILES; i++) {
+    if (water[i] === 0) continue;
+    const x = i % MAP_W, z = (i / MAP_W) | 0;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, nz = z + dz;
+      if (nx >= 0 && nz >= 0 && nx < MAP_W && nz < MAP_H) frozen[nz * MAP_W + nx] = 1;
+    }
+  }
+  breakStraightEdges(height, frozen, MAX_EDGE_RUN);
 
   const clear = corridorMask(entry, STRIP);
   const { ground, feature, resource } = paintSurface({ height, water, clear, start }, rng.fork('surface'), plan.style);
   return { height, water, flow, ground, resource, feature, entry: { ...entry } };
+}
+
+/** Points in the side bands of the start parcel, 5 tiles in from each given side. */
+function startVias(sides: Dir[]): { x: number; z: number }[] {
+  const out: { x: number; z: number }[] = [];
+  const c = Math.round(START_C);
+  for (const side of sides) {
+    for (const t of [c - 10, c, c + 10]) {
+      if (side === Dir.N) out.push({ x: t, z: START_LO + 5 });
+      else if (side === Dir.S) out.push({ x: t, z: START_HI - 6 });
+      else if (side === Dir.W) out.push({ x: START_LO + 5, z: t });
+      else out.push({ x: START_HI - 6, z: t });
+    }
+  }
+  return out;
+}
+
+/**
+ * Warps the field by a few tiles (low-frequency noise offsets) and adds a small bump away from
+ * the start parcel, so terrace edges wobble instead of following the broad noise's long, gentle
+ * contours.
+ */
+function wobble(field: Float32Array, seed: number, strength: number): void {
+  const wx = noiseField(seed, 1 / 15, 2), wz = noiseField(seed + 7, 1 / 15, 2), bump = noiseField(seed + 2, 1 / 16, 2);
+  const lx = noiseField(seed + 3, 1 / 34, 2), lz = noiseField(seed + 4, 1 / 34, 2);
+  const src = field.slice();
+  const at = (x: number, z: number) => src[Math.min(MAP_H - 1, Math.max(0, z)) * MAP_W + Math.min(MAP_W - 1, Math.max(0, x))];
+  for (let z = 0; z < MAP_H; z++) {
+    for (let x = 0; x < MAP_W; x++) {
+      const out = Math.max(START_LO - x, x - START_HI + 1, START_LO - z, z - START_HI + 1);
+      const i = z * MAP_W + x, a = strength * smoothstep(0, 12, out);
+      const fx = x + a * (6 * (wx[i] - 0.5) + 16 * (lx[i] - 0.5)), fz = z + a * (6 * (wz[i] - 0.5) + 16 * (lz[i] - 0.5));
+      const x0 = Math.floor(fx), z0 = Math.floor(fz), tx = fx - x0, tz = fz - z0;
+      // Plus a small bump, which moves the contours of nearly flat ground a long way.
+      field[i] = (at(x0, z0) * (1 - tx) + at(x0 + 1, z0) * tx) * (1 - tz) + (at(x0, z0 + 1) * (1 - tx) + at(x0 + 1, z0 + 1) * tx) * tz
+        + a * 0.5 * (bump[i] - 0.5);
+    }
+  }
 }
 
 /**
@@ -117,17 +184,4 @@ function corridorLocks(field: Float32Array, entry: MapEntry, startLevel: number)
     }
   }
   return lock;
-}
-
-/** Chebyshev distance from each tile to the nearest tile on a higher level (255 if none). */
-function distanceToHigher(height: Uint8Array): Uint8Array {
-  const out = new Uint8Array(N_TILES).fill(255);
-  for (let level = 0; level < MAX_LEVEL; level++) {
-    let present = false;
-    for (let i = 0; i < N_TILES && !present; i++) present = height[i] === level;
-    if (!present) continue;
-    const { dist } = distanceField((i) => height[i] > level);
-    for (let i = 0; i < N_TILES; i++) if (height[i] === level) out[i] = dist[i];
-  }
-  return out;
 }

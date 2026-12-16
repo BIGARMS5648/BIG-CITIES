@@ -7,8 +7,9 @@ import { DX, DZ, Feature, Ground, MAP_H, MAP_W, PARCEL, Resource, Water } from '
 import { generate, type GeneratedMap } from '../src/sim/mapgen/generate';
 import { corridorTile, STRIP } from '../src/sim/mapgen/corridor';
 import {
-  flatShareOfStartParcel, hardRuleViolations, landmassSizes, levelHistogram, parcelWaterShares,
-  resourceCounts, riverStats, waterShare,
+  START_CONNECTED_MIN, START_SHORE_MIN, START_WATER_MAX, flatShareOfStartParcel, hardRuleViolations,
+  landmassSizes, levelHistogram, longestStraightEdge, outerIslands, parcelWaterShares, resourceCounts,
+  riverShapeStats, riverStats, startWaterAccess, waterShare,
 } from '../src/sim/mapgen/inspect';
 import { PRESETS, PRESET_IDS, type MapPresetId } from '../src/sim/mapgen/presets';
 
@@ -101,6 +102,18 @@ function stats(p: MapPresetId, seed: number, m: GeneratedMap, ms: number): strin
     `  rivers=${rs.rivers} tiles=${rs.tiles} longest=${rs.longest} drops=${rs.drops} flatStart=${flatShareOfStartParcel(m).toFixed(3)} drowned=${drowned}`,
     `  resources fertile=${rc[Resource.Fertile]} forest=${rc[Resource.Forest]} ore=${rc[Resource.Ore]} fish=${rc[Resource.Fish]} landmasses=${landmassSizes(m).filter((s) => s >= 60).length}`,
   ];
+  const sh = riverShapeStats(m);
+  if (sh.courses.length) {
+    const course = sh.courses.map((c) => {
+      const w = [1, 2, 3].map((k) => c.widths.filter((x) => (k === 3 ? x >= 3 : x === k)).length);
+      return `${c.tiles.length}(w1=${w[0]} w2=${w[1]} w3+=${w[2]})`;
+    });
+    lines.push(`  courses ${course.join(' ')} straight=${sh.longestStraightRun} turns=${sh.turnShare.toFixed(2)}`);
+  }
+  const a = startWaterAccess(m);
+  lines.push(`  start shore=${a.shoreTiles} (min ${START_SHORE_MIN}) water=${(100 * a.waterShare).toFixed(1)}% (max ${Math.round(100 * START_WATER_MAX)}%)`
+    + ` connected=${(100 * a.connectedLandShare).toFixed(1)}% (min ${Math.round(100 * START_CONNECTED_MIN)}%) straightEdge=${longestStraightEdge(m)}`);
+  if (p === 'islands') lines.push(`  outer islands ${outerIslands(m).map((o) => `${o.size}t/gap${o.gap}/L${o.maxLevel}`).join(' ')}`);
   const v = hardRuleViolations(m, p);
   if (v.length) lines.push(`  VIOLATIONS: ${v.join('; ')}`);
   return lines.join('\n');

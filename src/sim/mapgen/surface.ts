@@ -9,6 +9,8 @@ import { noiseField, smoothstep } from './noise';
 // Module-local copies of hot constants: some loaders turn imported bindings into getter
 // calls, which is far too slow inside per-tile loops.
 const { MAP_H, MAP_W } = T;
+/** Water kinds as plain numbers (enum members can be slow getters under some loaders). */
+const NONE = Water.None, SEA = Water.Sea, RIVER = Water.River, LAKE = Water.Lake;
 const { DX8, DZ8, N_TILES } = G;
 
 export interface SurfaceStyle {
@@ -50,10 +52,19 @@ export function paintSurface(inp: SurfaceInput, rng: Rng, style: SurfaceStyle): 
   const oreN = noiseField(rng.int(2 ** 31), 1 / 14, 3);
   const pick = rng.fork('features');
 
-  const standing = (i: number) => water[i] === Water.Sea || water[i] === Water.Lake;
+  const standing = (i: number) => water[i] === SEA || water[i] === LAKE;
   const toStanding = distanceField(standing);
-  const toFresh = distanceField((i) => water[i] === Water.River || water[i] === Water.Lake).dist;
-  const toLand = distanceField((i) => water[i] === Water.None).dist;
+  // Fertile land follows lakes and the wider rivers (tiles in a 2x2 block of river); a
+  // one-tile brook alone does not make farmland.
+  const wide = new Uint8Array(N_TILES);
+  for (let i = 0; i < N_TILES - MAP_W - 1; i++) {
+    if (i % MAP_W === MAP_W - 1) continue;
+    if (water[i] === RIVER && water[i + 1] === RIVER && water[i + MAP_W] === RIVER && water[i + MAP_W + 1] === RIVER) {
+      wide[i] = wide[i + 1] = wide[i + MAP_W] = wide[i + MAP_W + 1] = 1;
+    }
+  }
+  const toFresh = distanceField((i) => wide[i] === 1 || water[i] === LAKE).dist;
+  const toLand = distanceField((i) => water[i] === NONE).dist;
 
   const lowerAround = (x: number, z: number, h: number, step: number) => {
     for (let k = 0; k < 8; k += step) {
@@ -72,7 +83,7 @@ export function paintSurface(inp: SurfaceInput, rng: Rng, style: SurfaceStyle): 
 
   for (let i = 0; i < N_TILES; i++) {
     const x = i % MAP_W, z = (i / MAP_W) | 0, h = height[i];
-    if (water[i] !== Water.None) { ground[i] = Ground.Sand; continue; }
+    if (water[i] !== NONE) { ground[i] = Ground.Sand; continue; }
     const shore = toStanding.dist[i] <= (sandN[i] > 0.5 ? 2 : 1) && height[toStanding.from[i]] === h;
     if (h === 0 || shore) ground[i] = Ground.Sand;
     else if (h >= 5) ground[i] = Ground.Rock;
@@ -86,7 +97,7 @@ export function paintSurface(inp: SurfaceInput, rng: Rng, style: SurfaceStyle): 
   for (let i = 0; i < N_TILES; i++) {
     const r = pick.next(), r2 = pick.next();
     if (inp.start[i]) startTiles++;
-    if (water[i] !== Water.None || inp.clear[i]) continue;
+    if (water[i] !== NONE || inp.clear[i]) continue;
     const x = i % MAP_W, z = (i / MAP_W) | 0, h = height[i];
     const scale = inp.start[i] ? 0.15 : 1;
     let f: number = Feature.None;
@@ -114,7 +125,7 @@ export function paintSurface(inp: SurfaceInput, rng: Rng, style: SurfaceStyle): 
 
   // Ore sits in the noise's highest blobs over rock at level 3+: the top quarter of those
   // tiles, but at least ORE_MIN of them when there are that many (rock-poor maps).
-  const oreLand = (i: number) => water[i] === Water.None && ground[i] === Ground.Rock && height[i] >= 3;
+  const oreLand = (i: number) => water[i] === NONE && ground[i] === Ground.Rock && height[i] >= 3;
   const oreVals: number[] = [];
   for (let i = 0; i < N_TILES; i++) if (oreLand(i)) oreVals.push(oreN[i]);
   oreVals.sort((a, b) => b - a);
@@ -127,10 +138,10 @@ export function paintSurface(inp: SurfaceInput, rng: Rng, style: SurfaceStyle): 
       if (toLand[i] <= 6) resource[i] = Resource.Fish;
       continue;
     }
-    if (water[i] !== Water.None) continue;
+    if (water[i] !== NONE) continue;
     if (oreLand(i) && oreN[i] >= oreCut) resource[i] = Resource.Ore;
     else if (ground[i] !== Ground.Grass) continue;
-    else if (h <= 3 && toFresh[i] <= 5 && isFlat(height, i)) resource[i] = Resource.Fertile;
+    else if (h <= 3 && toFresh[i] <= 6 && isFlat(height, i)) resource[i] = Resource.Fertile;
     else if (density(i) >= 0.62) resource[i] = Resource.Forest;
   }
   return { ground, feature, resource };

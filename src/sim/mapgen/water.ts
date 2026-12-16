@@ -6,6 +6,8 @@ import { valueNoise } from './noise';
 // Module-local copies of hot constants: some loaders turn imported bindings into getter
 // calls, which is far too slow inside per-tile loops.
 const { MAP_H, MAP_W } = T;
+/** Water kinds as plain numbers (enum members can be slow getters under some loaders). */
+const NONE = Water.None, SEA = Water.Sea, RIVER = Water.River, LAKE = Water.Lake;
 
 const N = MAP_W * MAP_H;
 const DX4 = [0, 1, 0, -1], DZ4 = [-1, 0, 1, 0];
@@ -59,27 +61,27 @@ export function placeSea(height: Uint8Array, field: Float32Array, blocked: Uint8
       const x = i % MAP_W, z = (i / MAP_W) | 0;
       return x === 0 || z === 0 || x === MAP_W - 1 || z === MAP_H - 1;
     });
-    const kind = touchesEdge || tiles.length >= 1500 ? Water.Sea : tiles.length >= 30 ? Water.Lake : Water.None;
+    const kind = touchesEdge || tiles.length >= 1500 ? SEA : tiles.length >= 30 ? LAKE : NONE;
     for (const i of tiles) water[i] = kind;
   }
   // Tiny level-0 land specks inside water join the water around them.
   seen.fill(0);
   for (let s = 0; s < N; s++) {
-    if (seen[s] || water[s] !== Water.None || height[s] !== 0 || blocked[s]) continue;
-    const tiles = component(s, (j) => water[j] === Water.None && height[j] === 0 && !blocked[j], seen, stack);
+    if (seen[s] || water[s] !== NONE || height[s] !== 0 || blocked[s]) continue;
+    const tiles = component(s, (j) => water[j] === NONE && height[j] === 0 && !blocked[j], seen, stack);
     if (tiles.length >= 10) continue;
-    let kind: number = Water.None, enclosed = true;
+    let kind: number = NONE, enclosed = true;
     for (const i of tiles) {
       const x = i % MAP_W, z = (i / MAP_W) | 0;
       for (let d = 0; d < 4; d++) {
         const nx = x + DX4[d], nz = z + DZ4[d];
         if (nx < 0 || nz < 0 || nx >= MAP_W || nz >= MAP_H) { enclosed = false; continue; }
         const j = nz * MAP_W + nx;
-        if (water[j] !== Water.None) kind = water[j];
+        if (water[j] !== NONE) kind = water[j];
         else if (height[j] !== 0 || blocked[j]) enclosed = false;
       }
     }
-    if (enclosed && kind !== Water.None) for (const i of tiles) water[i] = kind;
+    if (enclosed && kind !== NONE) for (const i of tiles) water[i] = kind;
   }
 }
 
@@ -98,7 +100,7 @@ export function placeLake(height: Uint8Array, water: Uint8Array, blocked: Uint8A
   for (let z = Math.max(1, site.z - 2 * r); z < Math.min(MAP_H - 1, site.z + 2 * r); z++) {
     for (let x = Math.max(1, site.x - 2 * r); x < Math.min(MAP_W - 1, site.x + 2 * r); x++) {
       const i = z * MAP_W + x;
-      if (height[i] !== level || blocked[i] || water[i] !== Water.None) continue;
+      if (height[i] !== level || blocked[i] || water[i] !== NONE) continue;
       const d = Math.hypot(x - site.x, z - site.z) / r + 0.6 * (valueNoise(x / 9, z / 9, seed) - 0.5);
       if (d >= 1) continue;
       let rim = true;
@@ -108,6 +110,6 @@ export function placeLake(height: Uint8Array, water: Uint8Array, blocked: Uint8A
   }
   if (!ok[c]) return 0;
   const tiles = component(c, (j) => ok[j] === 1, new Uint8Array(N), new Int32Array(N));
-  for (const i of tiles) water[i] = Water.Lake;
+  for (const i of tiles) water[i] = LAKE;
   return tiles.length;
 }

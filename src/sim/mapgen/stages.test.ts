@@ -3,6 +3,7 @@ import { Dir, Feature, MAP_H, MAP_W, Water, tileIdx } from '../types';
 import { corridorProfile, corridorTile, makeEntry } from './corridor';
 import type { GeneratedMap } from './generate';
 import { entryProblems, maxNeighborStep, riverProblems, sliverCount, sliverTiles } from './inspect';
+import { Rng } from '../rng';
 import { noiseField } from './noise';
 import { layRivers } from './rivers';
 import { enforceSteps, terraceField } from './terrain';
@@ -131,13 +132,17 @@ describe('water', () => {
     }
     const forbidden = new Uint8Array(N);
     for (let z = 0; z < MAP_H; z++) for (let x = 110; x < 130; x++) forbidden[tileIdx(x, z)] = 1;
-    const laid = layRivers(height, water, flow, {
-      count: 2, minLength: 40, minSourceLevel: 3, extraCost: noiseField(3, 1 / 14, 2), forbidden, sourceMargin: 16,
-    });
-    expect(laid).toBeGreaterThanOrEqual(1);
     const m = { ...flatMap(), height, water, flow, entry: makeEntry(Dir.S, 120) };
     // The corridor here crosses the sea strip, so only the river rules are of interest.
-    expect(riverProblems(m).filter((p) => !p.includes('corridor'))).toEqual([]);
+    const check = () => riverProblems(m).filter((p) => !p.includes('corridor'));
+    const laid = layRivers({ height, water, flow, lock: new Int16Array(N).fill(-1), forbidden, check }, [
+      { minLength: 60, maxLength: 220, minSourceLevel: 3, wide3: 0.4, wide2: 0.3, flare: true },
+      { minLength: 40, maxLength: 220, minSourceLevel: 3, wide3: 0, wide2: 0.3, flare: false },
+    ], new Rng(3));
+    expect(laid).toBeGreaterThanOrEqual(1);
+    expect(check()).toEqual([]);
+    expect(maxNeighborStep(m)).toBeLessThanOrEqual(1);
+    expect(sliverCount(m)).toBe(0);
     for (let i = 0; i < N; i++) if (forbidden[i]) expect(water[i]).not.toBe(Water.River);
   });
 });
