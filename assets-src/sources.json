@@ -1,0 +1,284 @@
+{
+  "sources": [
+    {
+      "slug": "blaster-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/blaster-kit",
+      "sha256": "91e3093e95427d59625e7e2ce2d0399b861600160fd0b4ada7714796b67cea8c",
+      "license": "CC0-1.0",
+      "version": "2.1"
+    },
+    {
+      "slug": "brick-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/brick-kit",
+      "sha256": "b303d293c278fab713eed28395829b18513b171d2562f7f518c3355c2896861a",
+      "license": "CC0-1.0",
+      "version": "1.0"
+    },
+    {
+      "slug": "building-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/building-kit",
+      "sha256": "2740ef5772fb5fb3d7aab881db22d129f6b68afe711b1a79e6d5e9e19cf3eec6",
+      "license": "CC0-1.0",
+      "version": "1.0"
+    },
+    {
+      "slug": "car-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/car-kit",
+      "sha256": "fac7dacac5c7874348cf19729af3ef205f3d366493edaf0a827d93f4fdf3d0c4",
+      "license": "CC0-1.0",
+      "version": "3.1"
+    },
+    {
+      "slug": "castle-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/castle-kit",
+      "sha256": "921f3f73927bb23106cae34bc21d5ab4b033a9fc120475e96f714a406e3169df",
+      "license": "CC0-1.0",
+      "version": "2.0"
+    },
+    {
+      "slug": "city-kit-commercial",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/city-kit-commercial",
+      "sha256": "f8b09b081c2bb88bcc126e2dec1cb40fd0dad7e7e591b6c26aaefe96fb35276b",
+      "license": "CC0-1.0",
+      "version": "2.1"
+    },
+    {
+      "slug": "city-kit-industrial",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/city-kit-industrial",
+      "sha256": "5b381164e5760f3830a2dbee43b972deee38b2a695d091b56e238ab2910c96d2",
+      "license": "CC0-1.0",
+      "version": "2.0"
+    },
+    {
+      "slug": "city-kit-roads",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/city-kit-roads",
+      "sha256": "374a4552115cbd11b4ec5c930ee31a533562dc78a09af249a655d03f7ea3b959",
+      "license": "CC0-1.0",
+      "version": "2.2"
+    },
+    {
+      "slug": "city-kit-suburban",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/city-kit-suburban",
+      "sha256": "5869c35cf30b1c87bdb2d197b6d325eebadd2ef08ea27f04797e8e08d77a9a39",
+      "license": "CC0-1.0",
+      "version": "2.0"
+    },
+    {
+      "slug": "coaster-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/coaster-kit",
+      "sha256": "7723d02e3ea822371e12e14722e72d572fdb0384c1379c1469e0598a371f5c7a",
+      "license": "CC0-1.0",
+      "version": "1.0"
+    },
+    {
+      "slug": "factory-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/factory-kit",
+      "sha256": "7e31fb2308e90304672bd15cd18fa9d9f02c03731a8cbc57a8e3e1c181dfb0a7",
+      "license": "CC0-1.0",
+      "version": "3.0"
+    },
+    {
+      "slug": "fantasy-town-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/fantasy-town-kit",
+      "sha256": "1a7530c09f4d2fa2cdee259876f089334f8b1f27fa86a0c4f54ef86cdd8676ef",
+      "license": "CC0-1.0",
+      "version": "2.0"
+    },
+    {
+      "slug": "food-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/food-kit",
+      "sha256": "cdad90853682499b94c9fda2f87678b24bfd8f3264e0ed323f6b6a27fd7c6f6f",
+      "license": "CC0-1.0",
+      "version": "2.0"
+    },
+    {
+      "slug": "furniture-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/furniture-kit",
+      "sha256": "e67652d0932cee41683f74711c03d3e192a2af9979ef8e6b237711f5482d46b0",
+      "license": "CC0-1.0",
+      "version": "2.0"
+    },
+    {
+      "slug": "graveyard-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/graveyard-kit",
+      "sha256": "1a93613f2e5675f3310acf49ec9ef13ae7adeb756ac3b205bfb6cc9311a81062",
+      "license": "CC0-1.0",
+      "version": "5.0"
+    },
+    {
+      "slug": "hexagon-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/hexagon-kit",
+      "sha256": "d14f7643852c4dd854c7530de8514c9eb77314fe9963636077f0de1da8901236",
+      "license": "CC0-1.0",
+      "version": "2.0"
+    },
+    {
+      "slug": "holiday-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/holiday-kit",
+      "sha256": "fde4d514d7297388d98058e8933ff614e071886f7ce57f9aea4b00d7698dd769",
+      "license": "CC0-1.0",
+      "version": "2.0"
+    },
+    {
+      "slug": "marble-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/marble-kit",
+      "sha256": "4a289fe77fa4e71b943fb9a0df828a7987e62f665083ea9237d0bd9acd0b6dcb",
+      "license": "CC0-1.0",
+      "version": "2.0"
+    },
+    {
+      "slug": "minigolf-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/minigolf-kit",
+      "sha256": "74b7bf5cf82bf8a5225319ade1284600c64f9482ae66f0ccf1f22d2212d5a952",
+      "license": "CC0-1.0",
+      "version": "3.1"
+    },
+    {
+      "slug": "modular-cave-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/modular-cave-kit",
+      "sha256": "48f37a6d4f241124cd7da17da1c6d4ed1bf1820bb149dcb233fbd5ebdd8ba996",
+      "license": "CC0-1.0",
+      "version": "1.0"
+    },
+    {
+      "slug": "modular-dungeon-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/modular-dungeon-kit",
+      "sha256": "dd0aa6776db8912283cdca60161dee6a8839bbda3558eba2ea501419eb5b4623",
+      "license": "CC0-1.0",
+      "version": "2.1"
+    },
+    {
+      "slug": "modular-space-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/modular-space-kit",
+      "sha256": "f394f7fd9eaf29c9de7e090e55b69926f699841af33b0b116f5cc0088de8a4dc",
+      "license": "CC0-1.0",
+      "version": "1.0"
+    },
+    {
+      "slug": "nature-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/nature-kit",
+      "sha256": "fa7974a0d342bfe63c38664ba9f8ec1a4aab8ea25f099bdc56870e33588c4d9d",
+      "license": "CC0-1.0",
+      "version": "2.1"
+    },
+    {
+      "slug": "pirate-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/pirate-kit",
+      "sha256": "667ed2caf92954ddb98f7b7cede831fe99ab75063c26b25e23d32715bee9c943",
+      "license": "CC0-1.0",
+      "version": "2.1"
+    },
+    {
+      "slug": "platformer-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/platformer-kit",
+      "sha256": "899605d237367688c6b42e41fff2206c0fb8d626163158294556353f7baa7c1b",
+      "license": "CC0-1.0",
+      "version": "4.1"
+    },
+    {
+      "slug": "prototype-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/prototype-kit",
+      "sha256": "213b522fb12bcc9b9ac66c4f7581f7c74623293272212e40a70c39936ad3da95",
+      "license": "CC0-1.0",
+      "version": "1.0"
+    },
+    {
+      "slug": "racing-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/racing-kit",
+      "sha256": "8a71ea16219315a01d00d5a90c4f6b5c090faddbc56d80ecf727e2b3b853c6c0",
+      "license": "CC0-1.0",
+      "version": "2.0"
+    },
+    {
+      "slug": "road-block-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/road-block-kit",
+      "sha256": "b71a26facc25ca5477dce40acd4091a9c98da16a11ab524ee1dd8418b9c58a79",
+      "license": "CC0-1.0",
+      "version": "2.0"
+    },
+    {
+      "slug": "space-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/space-kit",
+      "sha256": "d5d7cdf2635ed5a43a9187deaf409b6f47484e402321128341d3c3698e9ef4d9",
+      "license": "CC0-1.0",
+      "version": "2.0"
+    },
+    {
+      "slug": "space-station-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/space-station-kit",
+      "sha256": "215e79bd5415cff93665183390f0343ed9acf87780306331013b78520170c6d8",
+      "license": "CC0-1.0",
+      "version": "1.0"
+    },
+    {
+      "slug": "survival-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/survival-kit",
+      "sha256": "c3586341b5932c87eb43d75d915434f47daed168b17ed36a03e8ca9977c7443e",
+      "license": "CC0-1.0",
+      "version": "2.0"
+    },
+    {
+      "slug": "tower-defense-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/tower-defense-kit",
+      "sha256": "d4c887680b709218315e4e1c17ae18c160635dcdfc4199763eeba97c02c77f00",
+      "license": "CC0-1.0",
+      "version": "2.1"
+    },
+    {
+      "slug": "toy-car-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/toy-car-kit",
+      "sha256": "26c11bbb77102b8dd00cdaf7b2c7ab692416d750dd064de886d809acec346782",
+      "license": "CC0-1.0",
+      "version": "1.2"
+    },
+    {
+      "slug": "train-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/train-kit",
+      "sha256": "cf50d77e8cbacbf38dd50826d4bce5392db8e4f67373d3c4e583b0ed0e474475",
+      "license": "CC0-1.0",
+      "version": "1.1"
+    },
+    {
+      "slug": "watercraft-kit",
+      "kind": "kit",
+      "page": "https://kenney.nl/assets/watercraft-kit",
+      "sha256": "cd1470c1cf441c7f46d0944ae6d0d897242365dc97677c5079b3238965d659f3",
+      "license": "CC0-1.0",
+      "version": "2.1"
+    }
+  ]
+}
