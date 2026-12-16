@@ -1,7 +1,7 @@
 // The contract between the simulation and everything else: commands in, results, events,
 // frames and stats out, plus typed queries. Pure types and constants (no platform APIs).
 import type { MapPresetId } from './mapgen/generate';
-import type { SaveData } from './save/serialize';
+import type { SaveData } from './save/format';
 import type { Ctrl, Dir, RoadTypeId, TileIndex, Zone } from './types';
 
 /** Simulation ticks per real second at 1x. */

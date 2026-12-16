@@ -1,15 +1,15 @@
-// Save format: the version, the slot-list metadata and the simulation state.
-// The next task adds migration of older versions and the storage slots.
-import type { MapPresetId } from '../mapgen/generate';
+// The simulation state of a save: `serializeSim` (Sim → plain structured-clone data) and
+// `deserializeSim` (validated plain data → Sim). The version, metadata and storage live in
+// format.ts, migrate.ts and src/save/.
 import type { SpeedIndex } from '../protocol';
 import { Rng } from '../rng';
-import { Sim } from '../sim';
+import { START_SPEED, Sim } from '../sim';
 import { World, type WorldSnapshot } from '../world';
+import { SAVE_VERSION, type SaveData, type SaveMeta } from './format';
+import { SaveError } from './migrate';
+import { validateSimState } from './validate';
 
-export const SAVE_VERSION = 1;
-
-export interface SaveMeta { name: string; population: number; day: number; savedAt: number; preset: MapPresetId; thumb?: string }
-export interface SaveData { version: number; meta: SaveMeta; state: unknown }
+export { SAVE_VERSION, type SaveData, type SaveMeta };
 
 /**
  * Simulation state of save version 1. Structured-clone friendly (typed arrays inside the
@@ -37,25 +37,34 @@ export function serializeSim(sim: Sim): unknown {
   return state;
 }
 
-function corrupt(what: string): never {
-  throw new Error(`Corrupt save state: ${what}`);
+/**
+ * Optional sections of the state and their new-game defaults: a save that lacks one loads with the
+ * default (so development saves survive a field being added); a present but malformed one is corrupt.
+ * Add a field here when a task extends the state before the first public release.
+ */
+export const OPTIONAL_DEFAULTS: { [K in keyof SimStateV1]?: () => SimStateV1[K] } = {
+  speed: () => START_SPEED,
+};
+
+export function withDefaults(state: unknown, defaults: Record<string, () => unknown> = OPTIONAL_DEFAULTS): unknown {
+  if (typeof state !== 'object' || state === null || Array.isArray(state)) return state;
+  const out: Record<string, unknown> = { ...state };
+  for (const [k, make] of Object.entries(defaults)) if (out[k] === undefined) out[k] = make();
+  return out;
 }
 
-const isUint32 = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 0xffffffff;
-
-/** Rebuilds a Sim from `serializeSim` output; throws an Error on malformed state. */
+/** Rebuilds a Sim from `serializeSim` output; throws SaveError('corrupt') on malformed state, never a half-built Sim. */
 export function deserializeSim(state: unknown): Sim {
-  if (typeof state !== 'object' || state === null) corrupt('not an object');
-  const s = state as Partial<SimStateV1>;
-  if (!Number.isSafeInteger(s.tick) || s.tick! < 0) corrupt('tick');
-  if (!Array.isArray(s.rng) || s.rng.length !== 4 || !s.rng.every(isUint32)) corrupt('rng');
-  if (s.speed !== 0 && s.speed !== 1 && s.speed !== 2 && s.speed !== 3) corrupt('speed');
-  if (typeof s.sandbox !== 'boolean') corrupt('sandbox');
-  if (typeof s.money !== 'number' || !Number.isFinite(s.money)) corrupt('money');
-  if (typeof s.world !== 'object' || s.world === null) corrupt('world');
-  const world = World.fromSnapshot(s.world);
-  return new Sim(
-    { seed: world.seed, preset: world.preset, sandbox: s.sandbox },
-    { world, tick: s.tick!, rng: Rng.from(s.rng), speed: s.speed, money: s.money },
-  );
+  try {
+    const s = withDefaults(state) as SimStateV1;
+    validateSimState(s);
+    const world = World.fromSnapshot(s.world);
+    return new Sim(
+      { seed: world.seed, preset: world.preset, sandbox: s.sandbox },
+      { world, tick: s.tick, rng: Rng.from(s.rng), speed: s.speed, money: s.money },
+    );
+  } catch (e) {
+    if (e instanceof SaveError) throw e;
+    throw new SaveError('corrupt', `Corrupt save state: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+  }
 }

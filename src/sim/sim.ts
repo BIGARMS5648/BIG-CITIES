@@ -16,7 +16,9 @@ import {
   type StatsSnapshot,
 } from './protocol';
 import { Rng } from './rng';
-import { SAVE_VERSION, deserializeSim, serializeSim, type SaveData } from './save/serialize';
+import { SAVE_VERSION, type SaveData } from './save/format';
+import { migrate } from './save/migrate';
+import { deserializeSim, serializeSim } from './save/serialize';
 import { World } from './world';
 
 export const STARTING_MONEY = 70_000;
@@ -110,11 +112,9 @@ export class Sim {
     this.rec = new DeltaRecorder(this.world);
   }
 
-  /** Restores a save of the current version (older versions are migrated before this, by the caller). */
+  /** Restores a save of any supported version; throws SaveError ('corrupt' | 'too-new') on bad input. */
   static load(data: SaveData): Sim {
-    if (typeof data !== 'object' || data === null) throw new Error('Corrupt save: not an object');
-    if (data.version !== SAVE_VERSION) throw new Error(`Unsupported save version ${String(data.version)} (expected ${SAVE_VERSION})`);
-    return deserializeSim(data.state);
+    return deserializeSim(migrate(data).state);
   }
 
   apply(cmd: Command): CommandResult {
