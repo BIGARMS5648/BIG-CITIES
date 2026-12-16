@@ -28,6 +28,16 @@ describe('auditCredits', () => {
   });
 });
 
+describe('auditCredits with malformed files', () => {
+  test('a non-array or non-string files value is reported, not thrown', () => {
+    const bad = ledger([entry({ files: 'ui/**' as unknown as string[] }), entry({ id: 'c', files: [3 as unknown as string] })]);
+    const r = auditCredits(bad, ['ui/a.png']);
+    expect(r.ok).toBe(false);
+    expect(r.problems.join('\n')).toMatch(/"files" must be a non-empty list/);
+    expect(r.uncovered).toEqual(['ui/a.png']);
+  });
+});
+
 describe('renderCreditsMd', () => {
   test('groups by licence and sorts by title', () => {
     const md = renderCreditsMd(ledger([
@@ -38,5 +48,12 @@ describe('renderCreditsMd', () => {
     expect(md.indexOf('## CC0-1.0')).toBeLessThan(md.indexOf('## OFL-1.1'));
     expect(md.indexOf('Alpha')).toBeLessThan(md.indexOf('Beta'));
     expect(md).toContain('- **Alpha** by Au ([source](https://x)), downloaded 2026-12-16');
+  });
+});
+
+describe('renderCreditsMd OFL note', () => {
+  test('states where the OFL licence text is shipped', () => {
+    expect(renderCreditsMd(ledger([entry({ license: 'OFL-1.1' })]))).toMatch(/licence text.*shipped next to it/);
+    expect(renderCreditsMd(ledger())).not.toMatch(/shipped next to it/);
   });
 });

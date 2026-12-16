@@ -71,13 +71,16 @@ export function createAssetStore(baseUrl: string, deps: AssetStoreDeps = {}): As
   const waiting: Array<() => void> = [];
 
   async function slot<T>(work: () => Promise<T>): Promise<T> {
+    // A finishing job hands its slot straight to the next waiter, so `running` never dips
+    // below the limit while someone waits (a newcomer cannot slip in between).
     if (running >= MAX_PARALLEL) await new Promise<void>((r) => waiting.push(r));
-    running++;
+    else running++;
     try {
       return await work();
     } finally {
-      running--;
-      waiting.shift()?.();
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
     }
   }
 
@@ -113,8 +116,23 @@ export function createAssetStore(baseUrl: string, deps: AssetStoreDeps = {}): As
     return p;
   }
 
+  const has = (id: string) => manifest?.models.has(id) ?? false;
+  const info = (id: string): ModelInfo => {
+    const found = manifest?.models.get(id);
+    if (!found) throw new Error(`unknown model "${id}"`);
+    return found;
+  };
+  const geometry = (id: string, lod = 0): BufferGeometry => {
+    const g = (lod > 0 ? geometries.get(`${id}@1`) : undefined) ?? geometries.get(id);
+    if (!g) throw new Error(has(id) ? `model "${id}" is not loaded (load its kit first)` : `unknown model "${id}"`);
+    return g;
+  };
+
   return {
     material,
+    geometry,
+    info,
+    has,
     async load(kits, onProgress) {
       const m = await getManifest();
       const unknown = kits.filter((k) => !m.kits[k]);
@@ -129,19 +147,6 @@ export function createAssetStore(baseUrl: string, deps: AssetStoreDeps = {}): As
         clearInterval(timer);
       }
       report();
-    },
-    geometry(id, lod = 0) {
-      const g = (lod > 0 ? geometries.get(`${id}@1`) : undefined) ?? geometries.get(id);
-      if (!g) throw new Error(this.has(id) ? `model "${id}" is not loaded (load its kit first)` : `unknown model "${id}"`);
-      return g;
-    },
-    info(id) {
-      const info = manifest?.models.get(id);
-      if (!info) throw new Error(`unknown model "${id}"`);
-      return info;
-    },
-    has(id) {
-      return manifest?.models.has(id) ?? false;
     },
   };
 }

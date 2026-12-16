@@ -59,3 +59,5 @@ This file is generated from `assets-src/credits.json` by `npm run audit:credits 
 ## OFL-1.1
 
 - **Pretendard** by Kil Hyung-jin (orioncactus) ([source](https://github.com/orioncactus/pretendard)), downloaded 2026-12-16
+
+The licence text and copyright notice for each OFL-1.1 font are shipped next to it in `public/assets/fonts/` (Pretendard: `pretendard-license.txt`).

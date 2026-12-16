@@ -124,6 +124,48 @@ describe('createAssetStore', () => {
     expect(peak).toBe(4);
   });
 
+  test('concurrency stays at 4 when new load() calls are issued from inside loader completions', async () => {
+    const m = { version: 'v', kits: {} as Record<string, unknown> };
+    const names: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      names.push(`k${i}`);
+      m.kits[`k${i}`] = { file: `models/k${i}.glb`, bytes: 10, models: [model(`k${i}`, 'm')] };
+    }
+    let running = 0, peak = 0, next = 8;
+    const pending: Promise<void>[] = [];
+    // eslint-disable-next-line prefer-const
+    let store: ReturnType<typeof createAssetStore>;
+    const loadKit: KitLoader = async (_u, kit, onBytes) => {
+      running++; peak = Math.max(peak, running);
+      await new Promise((r) => setTimeout(r, 1));
+      running--;
+      // Right as this job finishes, other callers ask for more kits at several microtask depths.
+      for (let depth = 0; depth < 8 && next < names.length; depth++) {
+        const name = names[next++];
+        let p: Promise<unknown> = Promise.resolve();
+        for (let d = 0; d < depth; d++) p = p.then(() => undefined);
+        pending.push(p.then(() => store.load([name])));
+      }
+      onBytes(kit.bytes);
+      return new Map([['m', new BufferGeometry()]]);
+    };
+    store = createAssetStore('./a/', { loadKit, fetchManifest: async () => m });
+    await store.load(names.slice(0, 8));
+    while (pending.length) await pending.shift();
+    expect(peak).toBeLessThanOrEqual(4);
+    expect(peak).toBe(4);
+  });
+
+  test('methods can be destructured', async () => {
+    const { store } = await loaded(['a']);
+    const { geometry, info, has } = store;
+    expect(has('a/one')).toBe(true);
+    expect(info('a/one').id).toBe('a/one');
+    expect(geometry('a/one')).toBeInstanceOf(BufferGeometry);
+    expect(() => geometry('b/three')).toThrow(/b\/three.*not loaded/);
+    expect(() => geometry('zz/none')).toThrow(/unknown model "zz\/none"/);
+  });
+
   test('one shared vertex-colour material', async () => {
     const { store } = await loaded();
     const mat = store.material as import('three').MeshStandardMaterial;
