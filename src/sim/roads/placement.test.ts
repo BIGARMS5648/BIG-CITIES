@@ -370,6 +370,66 @@ describe('one-way roads and type changes', () => {
   });
 });
 
+describe('re-typing along a road with junctions', () => {
+  // A W–E street on row 2 with a crossing (N–S street) or a tee (street to the north) at x = 3.
+  const withJunction = (kind: 'crossing' | 'tee') => {
+    const m = testWorld('.......\n.......\n.......\n.......\n.......');
+    expect(build(m, [0, 2], [6, 2]).ok).toBe(true);
+    expect(build(m, [3, 0], kind === 'crossing' ? [3, 4] : [3, 2]).ok).toBe(true);
+    return m;
+  };
+  const retype = (to: RoadTypeId, from: RoadTypeId = 'street') =>
+    Math.max(0, ROADS[to].cost - 0.5 * ROADS[from].cost);
+  const row = (m: TestMap) => [0, 1, 2, 3, 4, 5, 6].map((x) => at(m, x, 2, 0)!.type);
+
+  test.each(['crossing', 'tee'] as const)('a highway along a street with a %s re-types every tile, the junction included', (kind) => {
+    const m = withJunction(kind);
+    const plan = build(m, [0, 2], [6, 2], 'highway');
+    expect(plan).toMatchObject({ ok: true, cost: 7 * retype('highway') });
+    expect(row(m)).toEqual(Array(7).fill('highway'));
+    expect(at(m, 3, 2, 0)!.conn).toBe(kind === 'crossing' ? N | E | S | W : N | E | W);
+    expect(at(m, 3, 1, 0)!.type).toBe('street');
+  });
+
+  test.each(['crossing', 'tee'] as const)('one-way both ways along a street with a %s re-types the junction and turns its exits', (kind) => {
+    const branches = kind === 'crossing' ? N | S : N;
+    const east = withJunction(kind);
+    expect(build(east, [0, 2], [6, 2], 'oneway')).toMatchObject({ ok: true, cost: 7 * retype('oneway') });
+    expect(row(east)).toEqual(Array(7).fill('oneway'));
+    expect(at(east, 3, 2, 0)!.exits).toBe(branches | E);
+    const west = withJunction(kind);
+    expect(build(west, [6, 2], [0, 2], 'oneway').ok).toBe(true);
+    expect(row(west)).toEqual(Array(7).fill('oneway'));
+    expect(at(west, 3, 2, 0)!.exits).toBe(branches | W);
+  });
+
+  test('a path that turns at an existing crossing (in from the west, out to the south) re-types the crossing', () => {
+    const m = withJunction('crossing');
+    const plan = build(m, [0, 2], [3, 4], 'highway', 'auto', [3, 2]);
+    expect(plan).toMatchObject({ ok: true, cost: 6 * retype('highway') });
+    expect([0, 1, 2, 3].map((x) => at(m, x, 2, 0)!.type)).toEqual(Array(4).fill('highway'));
+    expect([at(m, 3, 3, 0)!.type, at(m, 3, 4, 0)!.type]).toEqual(['highway', 'highway']);
+    expect([at(m, 4, 2, 0)!.type, at(m, 3, 1, 0)!.type]).toEqual(['street', 'street']);
+  });
+
+  test('a path that ends on an existing junction leaves the junction type alone', () => {
+    for (const kind of ['crossing', 'tee'] as const) {
+      const m = withJunction(kind);
+      const plan = build(m, [0, 2], [3, 2], 'highway');
+      expect(plan).toMatchObject({ ok: true, cost: 3 * retype('highway') });
+      expect(row(m)).toEqual(['highway', 'highway', 'highway', 'street', 'street', 'street', 'street']);
+    }
+  });
+
+  test('re-drawing the same type through the junction costs nothing and changes nothing', () => {
+    const m = withJunction('crossing');
+    const h = hashWorld(m.w);
+    expect(build(m, [0, 2], [6, 2])).toMatchObject({ ok: true, cost: 0, pieces: [] });
+    expect(build(m, [0, 2], [3, 4], 'street', 'auto', [3, 2])).toMatchObject({ ok: true, cost: 0, pieces: [] });
+    expect(hashWorld(m.w)).toBe(h);
+  });
+});
+
 describe('re-drawing over ramps and bridges', () => {
   // A one-level climb with a gentle ramp pair, and a bridge with approach ramps on its low bank.
   const cases: [string, string][] = [['gentle ramp pair', '00000111'], ['bridge with approach ramps', '0000~~~11']];

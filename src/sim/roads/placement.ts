@@ -311,7 +311,7 @@ export function planRoad(w: World, cmd: RoadBuildSpec, opts: PlanOptions = {}): 
     let cost = 0;
     const unit = (t: RoadTypeId) => ROADS[t].cost * costMult(w, probe, kind);
     if (!merge) cost = unit(type);
-    else if (runsAlong(merge.conn, sides, i, n, dir) && merge.type !== type) {
+    else if (merge.type !== type && !onRing(w, merge) && runsAlong(merge.conn, sides, i, n, dir)) {
       // Running along an existing piece with another type replaces it.
       p.type = type;
       cost = Math.max(0, unit(type) - 0.5 * unit(merge.type));
@@ -322,8 +322,7 @@ export function planRoad(w: World, cmd: RoadBuildSpec, opts: PlanOptions = {}): 
 
     const structure = tile.ramp !== 0 || kind !== 'ground';
     if (structure && (!straight(i) || !isStraightMask(p.conn))) r.push('err.road.rampJunction');
-    const centre = roundaboutCentreOf(w, idx);
-    if (merge && centre >= 0 && merge.q === ringQ(w, centre)) {
+    if (merge && onRing(w, merge)) {
       // A ring piece only accepts an arm at an edge middle: nothing else about it may change.
       const outward = ringOutward(w, idx);
       const allowed = outward === -1 ? 0 : bit(outward);
@@ -370,19 +369,29 @@ export function planRoad(w: World, cmd: RoadBuildSpec, opts: PlanOptions = {}): 
 }
 
 /**
- * Whether the path runs ALONG an existing piece (so its type is replaced) rather than crossing or
- * ending on it: the path enters and leaves through sides the piece already connects, and the piece
- * connects nothing else. At a path end the straight continuation beyond the end also counts as the
- * path's (ending in the middle of a straight road upgrades that tile; ending at a junction does not).
- * A lone tile replaces an end or a straight piece, not a junction or a bend.
+ * Whether the path runs ALONG an existing piece (so its type is replaced) rather than ending on it.
+ * - Inside the path: the path enters and leaves through sides the piece already connects (straight
+ *   or turning); any other branches of the piece (a crossing, a tee) do not matter.
+ * - At a path end: the piece connects nothing but the path side and the straight continuation beyond
+ *   the end (ending in the middle of a straight road upgrades that tile; ending at a junction or a
+ *   bend only adds the connection).
+ * - A lone tile replaces an end or a straight piece, not a junction or a bend.
+ * Roundabout ring pieces are never re-typed (the caller checks).
  */
 function runsAlong(conn: number, sides: number, i: number, n: number, dir: Dir[]): boolean {
   if (n === 1) return conn === 0 || sideCount(conn) === 1 || isStraightMask(conn);
   if ((sides & ~conn) !== 0) return false;
+  if (i > 0 && i < n - 1) return true;
   let span = sides;
   if (i === 0) span |= bit(opposite(dir[0]));
   if (i === n - 1) span |= bit(dir[n - 2]);
   return (conn & ~span) === 0;
+}
+
+/** Whether a piece is a roundabout ring piece. */
+function onRing(w: World, p: RoadPiece): boolean {
+  const centre = roundaboutCentreOf(w, p.idx);
+  return centre >= 0 && p.q === ringQ(w, centre);
 }
 
 /** Cost multiplier of a planned piece (ROAD_COST_MULT). */
