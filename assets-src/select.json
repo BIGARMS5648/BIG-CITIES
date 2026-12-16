@@ -1,0 +1,155 @@
+{
+  "2d": [
+    {
+      "pack": "ui-pack",
+      "from": "PNG/Blue/Double/*.png",
+      "to": "ui/blue",
+      "rename": "kebab"
+    },
+    {
+      "pack": "ui-pack",
+      "from": "PNG/Green/Double/*.png",
+      "to": "ui/green",
+      "rename": "kebab"
+    },
+    {
+      "pack": "ui-pack",
+      "from": "PNG/Grey/Double/*.png",
+      "to": "ui/grey",
+      "rename": "kebab"
+    },
+    {
+      "pack": "ui-pack",
+      "from": "PNG/Red/Double/*.png",
+      "to": "ui/red",
+      "rename": "kebab"
+    },
+    {
+      "pack": "ui-pack",
+      "from": "PNG/Yellow/Double/*.png",
+      "to": "ui/yellow",
+      "rename": "kebab"
+    },
+    {
+      "pack": "ui-pack",
+      "from": "PNG/Extra/Double/*.png",
+      "to": "ui/extra",
+      "rename": "kebab"
+    },
+    {
+      "pack": "ui-pack-adventure",
+      "from": "PNG/Double/*.png",
+      "to": "ui/adventure",
+      "rename": "kebab"
+    },
+    {
+      "pack": "game-icons",
+      "from": "PNG/White/2x/*.png",
+      "to": "icons/game",
+      "rename": "kebab"
+    },
+    {
+      "pack": "game-icons-expansion",
+      "from": "PNG/White/2x/*.png",
+      "to": "icons/game-x",
+      "rename": "kebab"
+    },
+    {
+      "pack": "board-game-icons",
+      "from": "PNG/Double (128px)/*.png",
+      "to": "icons/board",
+      "rename": "kebab"
+    },
+    {
+      "pack": "cursor-pack",
+      "from": "PNG/Outline/Default/*.png",
+      "to": "cursors",
+      "rename": "kebab"
+    },
+    {
+      "pack": "cursor-pack",
+      "from": "PNG/Outline/Double/*.png",
+      "to": "cursors/2x",
+      "rename": "kebab"
+    },
+    {
+      "pack": "particle-pack",
+      "from": "PNG (Transparent)/*.png",
+      "to": "particles",
+      "rename": "kebab"
+    },
+    {
+      "pack": "smoke-particles",
+      "from": "PNG/White puff/*.png",
+      "to": "particles/smoke",
+      "rename": "kebab"
+    },
+    {
+      "pack": "smoke-particles",
+      "from": "PNG/Black smoke/*.png",
+      "to": "particles/smoke",
+      "rename": "kebab"
+    },
+    {
+      "pack": "smoke-particles",
+      "from": "PNG/Flash/*.png",
+      "to": "particles/flash",
+      "rename": "kebab"
+    },
+    {
+      "pack": "smoke-particles",
+      "from": "PNG/Explosion/*.png",
+      "to": "particles/explosion",
+      "rename": "kebab"
+    },
+    {
+      "pack": "kenney-fonts",
+      "from": "Fonts/Kenney Future.ttf",
+      "to": "fonts",
+      "rename": "kebab"
+    },
+    {
+      "pack": "kenney-fonts",
+      "from": "Fonts/Kenney Future Narrow.ttf",
+      "to": "fonts",
+      "rename": "kebab"
+    }
+  ],
+  "audio": [
+    {
+      "pack": "interface-sounds",
+      "from": "**/*.ogg",
+      "to": "audio/sfx/interface-sounds"
+    },
+    {
+      "pack": "ui-audio",
+      "from": "**/*.ogg",
+      "to": "audio/sfx/ui-audio"
+    },
+    {
+      "pack": "impact-sounds",
+      "from": "**/*.ogg",
+      "to": "audio/sfx/impact-sounds"
+    },
+    {
+      "pack": "digital-audio",
+      "from": "**/*.ogg",
+      "to": "audio/sfx/digital-audio"
+    },
+    {
+      "pack": "casino-audio",
+      "from": "**/*.ogg",
+      "to": "audio/sfx/casino-audio"
+    },
+    {
+      "pack": "music-jingles",
+      "from": "**/*.ogg",
+      "to": "audio/sfx/music-jingles"
+    },
+    {
+      "pack": "ui-pack",
+      "from": "Sounds/*.ogg",
+      "to": "audio/sfx/ui-pack"
+    }
+  ]
+}

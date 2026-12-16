@@ -279,6 +279,127 @@
       "sha256": "cd1470c1cf441c7f46d0944ae6d0d897242365dc97677c5079b3238965d659f3",
       "license": "CC0-1.0",
       "version": "2.1"
+    },
+    {
+      "slug": "ui-pack",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/ui-pack",
+      "license": "CC0-1.0",
+      "sha256": "a8a14a234911eb648c062622915c93e79e94e97cb7f9f375a70f6617f1174318",
+      "version": "2.0"
+    },
+    {
+      "slug": "ui-pack-adventure",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/ui-pack-adventure",
+      "license": "CC0-1.0",
+      "sha256": "982e8ab66842509ee9214f9c2038e594cbe029f19d1dc177fecaad3b41a67ed3",
+      "version": "1.1"
+    },
+    {
+      "slug": "ui-pack-sci-fi",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/ui-pack-sci-fi",
+      "license": "CC0-1.0",
+      "sha256": "4ae5a4949b71ba6c08bfb4d4708b3880915782f7deae7bc5872e1d56f0a668af",
+      "version": "2.0"
+    },
+    {
+      "slug": "game-icons",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/game-icons",
+      "license": "CC0-1.0",
+      "sha256": "7a86d8d58e0b851e22004b3c70bf90b003632bbf9ac633424daa3bb17d9e7e4e"
+    },
+    {
+      "slug": "game-icons-expansion",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/game-icons-expansion",
+      "license": "CC0-1.0",
+      "sha256": "477471e820b9d8443878da0193d99506419da76ad897031531cdcca240f5672f"
+    },
+    {
+      "slug": "board-game-icons",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/board-game-icons",
+      "license": "CC0-1.0",
+      "sha256": "05f4358381d8b16b303b2f056393b76ce3f6a58228599e88caa2eab11d4c2946",
+      "version": "1.1"
+    },
+    {
+      "slug": "cursor-pack",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/cursor-pack",
+      "license": "CC0-1.0",
+      "sha256": "baa87634f3cfd294b0c83e70222053aab2f56d19f78eca4067b9b38a555269cc",
+      "version": "1.1"
+    },
+    {
+      "slug": "particle-pack",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/particle-pack",
+      "license": "CC0-1.0",
+      "sha256": "b631d4b07f7002549fdcf155f01141ad482f79f3440e4e301eed49ce5f1d8958",
+      "version": "1.1"
+    },
+    {
+      "slug": "smoke-particles",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/smoke-particles",
+      "license": "CC0-1.0",
+      "sha256": "97a1d09c66e4fd6c247c8ea87f84c0cc59caaeceae19414c995afb1616a1e1c9"
+    },
+    {
+      "slug": "kenney-fonts",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/kenney-fonts",
+      "license": "CC0-1.0",
+      "sha256": "4e69a86eef3cd47e9d8207413868cd08bcddeb2dae4047dbd10362e2a7a16bac"
+    },
+    {
+      "slug": "interface-sounds",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/interface-sounds",
+      "license": "CC0-1.0",
+      "sha256": "f2193d072726d6758a5f7871b2dcc54dcce0d5c35c6f0a62f92549b327c81232",
+      "version": "1.0"
+    },
+    {
+      "slug": "ui-audio",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/ui-audio",
+      "license": "CC0-1.0",
+      "sha256": "946fc23a63d535d693eb31b2eabb80c8c28d6351e2186b344ceb71b2cb1d5eb6"
+    },
+    {
+      "slug": "impact-sounds",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/impact-sounds",
+      "license": "CC0-1.0",
+      "sha256": "029d734af1582474edf3a694d1b0cebc97c1c152f2f39fa34d4c2bafc5de77f8",
+      "version": "1.0"
+    },
+    {
+      "slug": "digital-audio",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/digital-audio",
+      "license": "CC0-1.0",
+      "sha256": "24e6ce28b76a6d8c89cff4d331e0965ff5c3de8a73c612028e9d363cc64e4f06"
+    },
+    {
+      "slug": "casino-audio",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/casino-audio",
+      "license": "CC0-1.0",
+      "sha256": "f36250766ac5bc378c13708ddf12a23a8e54a3251f8d482c7536e51b5dbafa18",
+      "version": "1.1"
+    },
+    {
+      "slug": "music-jingles",
+      "kind": "support",
+      "page": "https://kenney.nl/assets/music-jingles",
+      "license": "CC0-1.0",
+      "sha256": "b729ba57959bd58793d2c5cafa348aaf2655d354f3da35ec4729e03ec77197b8"
     }
   ]
 }

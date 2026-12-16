@@ -1,0 +1,578 @@
+{
+  "entries": [
+    {
+      "id": "blaster-kit",
+      "title": "Blaster Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/blaster-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/blaster-kit.glb"
+      ]
+    },
+    {
+      "id": "brick-kit",
+      "title": "Brick Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/brick-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/brick-kit.glb"
+      ]
+    },
+    {
+      "id": "building-kit",
+      "title": "Building Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/building-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/building-kit.glb"
+      ]
+    },
+    {
+      "id": "car-kit",
+      "title": "Car Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/car-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/car-kit.glb"
+      ]
+    },
+    {
+      "id": "castle-kit",
+      "title": "Castle Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/castle-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/castle-kit.glb"
+      ]
+    },
+    {
+      "id": "city-kit-commercial",
+      "title": "City Kit Commercial",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/city-kit-commercial",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/city-kit-commercial.glb"
+      ]
+    },
+    {
+      "id": "city-kit-industrial",
+      "title": "City Kit Industrial",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/city-kit-industrial",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/city-kit-industrial.glb"
+      ]
+    },
+    {
+      "id": "city-kit-roads",
+      "title": "City Kit Roads",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/city-kit-roads",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/city-kit-roads.glb"
+      ]
+    },
+    {
+      "id": "city-kit-suburban",
+      "title": "City Kit Suburban",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/city-kit-suburban",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/city-kit-suburban.glb"
+      ]
+    },
+    {
+      "id": "coaster-kit",
+      "title": "Coaster Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/coaster-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/coaster-kit.glb"
+      ]
+    },
+    {
+      "id": "factory-kit",
+      "title": "Factory Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/factory-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/factory-kit.glb"
+      ]
+    },
+    {
+      "id": "fantasy-town-kit",
+      "title": "Fantasy Town Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/fantasy-town-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/fantasy-town-kit.glb"
+      ]
+    },
+    {
+      "id": "food-kit",
+      "title": "Food Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/food-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/food-kit.glb"
+      ]
+    },
+    {
+      "id": "furniture-kit",
+      "title": "Furniture Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/furniture-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/furniture-kit.glb"
+      ]
+    },
+    {
+      "id": "graveyard-kit",
+      "title": "Graveyard Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/graveyard-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/graveyard-kit.glb"
+      ]
+    },
+    {
+      "id": "hexagon-kit",
+      "title": "Hexagon Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/hexagon-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/hexagon-kit.glb"
+      ]
+    },
+    {
+      "id": "holiday-kit",
+      "title": "Holiday Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/holiday-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/holiday-kit.glb"
+      ]
+    },
+    {
+      "id": "marble-kit",
+      "title": "Marble Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/marble-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/marble-kit.glb"
+      ]
+    },
+    {
+      "id": "minigolf-kit",
+      "title": "Minigolf Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/minigolf-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/minigolf-kit.glb"
+      ]
+    },
+    {
+      "id": "modular-cave-kit",
+      "title": "Modular Cave Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/modular-cave-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/modular-cave-kit.glb"
+      ]
+    },
+    {
+      "id": "modular-dungeon-kit",
+      "title": "Modular Dungeon Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/modular-dungeon-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/modular-dungeon-kit.glb"
+      ]
+    },
+    {
+      "id": "modular-space-kit",
+      "title": "Modular Space Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/modular-space-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/modular-space-kit.glb"
+      ]
+    },
+    {
+      "id": "nature-kit",
+      "title": "Nature Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/nature-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/nature-kit.glb"
+      ]
+    },
+    {
+      "id": "pirate-kit",
+      "title": "Pirate Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/pirate-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/pirate-kit.glb"
+      ]
+    },
+    {
+      "id": "platformer-kit",
+      "title": "Platformer Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/platformer-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/platformer-kit.glb"
+      ]
+    },
+    {
+      "id": "prototype-kit",
+      "title": "Prototype Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/prototype-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/prototype-kit.glb"
+      ]
+    },
+    {
+      "id": "racing-kit",
+      "title": "Racing Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/racing-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/racing-kit.glb"
+      ]
+    },
+    {
+      "id": "road-block-kit",
+      "title": "Road Block Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/road-block-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/road-block-kit.glb"
+      ]
+    },
+    {
+      "id": "space-kit",
+      "title": "Space Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/space-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/space-kit.glb"
+      ]
+    },
+    {
+      "id": "space-station-kit",
+      "title": "Space Station Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/space-station-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/space-station-kit.glb"
+      ]
+    },
+    {
+      "id": "survival-kit",
+      "title": "Survival Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/survival-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/survival-kit.glb"
+      ]
+    },
+    {
+      "id": "tower-defense-kit",
+      "title": "Tower Defense Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/tower-defense-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/tower-defense-kit.glb"
+      ]
+    },
+    {
+      "id": "toy-car-kit",
+      "title": "Toy Car Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/toy-car-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/toy-car-kit.glb"
+      ]
+    },
+    {
+      "id": "train-kit",
+      "title": "Train Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/train-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/train-kit.glb"
+      ]
+    },
+    {
+      "id": "watercraft-kit",
+      "title": "Watercraft Kit",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/watercraft-kit",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "models/watercraft-kit.glb"
+      ]
+    },
+    {
+      "id": "ui-pack",
+      "title": "UI Pack",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/ui-pack",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "ui/blue/**",
+        "ui/green/**",
+        "ui/grey/**",
+        "ui/red/**",
+        "ui/yellow/**",
+        "ui/extra/**",
+        "audio/sfx/ui-pack/**"
+      ]
+    },
+    {
+      "id": "ui-pack-adventure",
+      "title": "UI Pack Adventure",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/ui-pack-adventure",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "ui/adventure/**"
+      ]
+    },
+    {
+      "id": "game-icons",
+      "title": "Game Icons",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/game-icons",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "icons/game/**"
+      ]
+    },
+    {
+      "id": "game-icons-expansion",
+      "title": "Game Icons Expansion",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/game-icons-expansion",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "icons/game-x/**"
+      ]
+    },
+    {
+      "id": "board-game-icons",
+      "title": "Board Game Icons",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/board-game-icons",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "icons/board/**"
+      ]
+    },
+    {
+      "id": "cursor-pack",
+      "title": "Cursor Pack",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/cursor-pack",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "cursors/**"
+      ]
+    },
+    {
+      "id": "particle-pack",
+      "title": "Particle Pack",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/particle-pack",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "particles/*.png"
+      ]
+    },
+    {
+      "id": "smoke-particles",
+      "title": "Smoke Particles",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/smoke-particles",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "particles/smoke/**",
+        "particles/flash/**",
+        "particles/explosion/**"
+      ]
+    },
+    {
+      "id": "kenney-fonts",
+      "title": "Kenney Fonts",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/kenney-fonts",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "fonts/kenney-future.ttf",
+        "fonts/kenney-future-narrow.ttf"
+      ]
+    },
+    {
+      "id": "interface-sounds",
+      "title": "Interface Sounds",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/interface-sounds",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "audio/sfx/interface-sounds/**"
+      ]
+    },
+    {
+      "id": "ui-audio",
+      "title": "UI Audio",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/ui-audio",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "audio/sfx/ui-audio/**"
+      ]
+    },
+    {
+      "id": "impact-sounds",
+      "title": "Impact Sounds",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/impact-sounds",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "audio/sfx/impact-sounds/**"
+      ]
+    },
+    {
+      "id": "digital-audio",
+      "title": "Digital Audio",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/digital-audio",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "audio/sfx/digital-audio/**"
+      ]
+    },
+    {
+      "id": "casino-audio",
+      "title": "Casino Audio",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/casino-audio",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "audio/sfx/casino-audio/**"
+      ]
+    },
+    {
+      "id": "music-jingles",
+      "title": "Music Jingles",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/music-jingles",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "audio/sfx/music-jingles/**"
+      ]
+    },
+    {
+      "id": "pretendard",
+      "title": "Pretendard",
+      "author": "Kil Hyung-jin (orioncactus)",
+      "source": "https://github.com/orioncactus/pretendard",
+      "license": "OFL-1.1",
+      "date": "2026-12-16",
+      "files": [
+        "fonts/pretendard-variable.woff2"
+      ]
+    }
+  ],
+  "generated": [
+    "manifest.json",
+    "fonts/fonts.css"
+  ]
+}

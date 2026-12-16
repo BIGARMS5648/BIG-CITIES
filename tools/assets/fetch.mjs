@@ -27,7 +27,11 @@ const SOURCES = path.join(ROOT, 'assets-src/sources.json');
 const RAW = path.join(ROOT, '.cache/raw');
 const EXTRACTED = path.join(ROOT, '.cache/extracted');
 const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const KEEP = (/** @type {string} */ name) => name === 'License.txt' || /^Models\/(GLB|GLTF) format\/.*\.(glb|png)$/i.test(name);
+/** Which archive entries to extract: model kits keep GLB/PNG models, support packs keep 2D art, fonts and audio. */
+const KEEP = {
+  kit: (/** @type {string} */ name) => name === 'License.txt' || /^Models\/(GLB|GLTF) format\/.*\.(glb|png)$/i.test(name),
+  support: (/** @type {string} */ name) => /^license\.txt$/i.test(name) || /\.(png|ttf|ogg)$/i.test(name),
+};
 
 const sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
 const sha256 = (/** @type {Uint8Array} */ bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -60,8 +64,10 @@ async function download(source) {
 
 /** "City Kit Roads (2.2)" on the licence's title line → "2.2". */
 function readLicence(dir) {
-  const text = fs.readFileSync(path.join(dir, 'License.txt'), 'latin1');
-  if (!/Creative Commons Zero, CC0/.test(text)) throw new Error(`${dir}: License.txt is not CC0`);
+  const file = fs.readdirSync(dir).find((n) => /^license\.txt$/i.test(n));
+  if (!file) throw new Error(`${dir}: no licence file`);
+  const text = fs.readFileSync(path.join(dir, file), 'latin1');
+  if (!/Creative Commons Zero|CC0/.test(text)) throw new Error(`${dir}: licence file is not CC0`);
   return text.match(/^\s*[^\n(]+\((\d+(?:\.\d+)*)\)\s*$/m)?.[1];
 }
 
@@ -105,7 +111,7 @@ async function main() {
     const marker = path.join(dir, '.sha256');
     if (!fs.existsSync(marker) || fs.readFileSync(marker, 'utf8') !== hash) {
       fs.rmSync(dir, { recursive: true, force: true });
-      const n = extractZip(bytes, dir, KEEP);
+      const n = extractZip(bytes, dir, KEEP[source.kind] ?? KEEP.kit);
       fs.writeFileSync(marker, hash);
       state += `, extracted ${n} files`;
     }
