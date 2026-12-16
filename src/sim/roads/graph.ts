@@ -12,13 +12,19 @@
 //   end (one conn bit), so no route ever drives into a one-way end against its flow;
 // - a U-turn (d = opposite(heading)) only on a dead end; at a trip start every exit is allowed.
 //
-// Move cost in seconds at free flow: laneLength(type, heading, d, 0) / ROADS[type].speed of the
-// piece being left, × 1.15 on gentle and × 1.4 on steep ramps (× 2 again for trucks on steep ramps),
-// × (1 + congestion[slot × 4 + d]) with congestion clamped to [0, 4] (service vehicles ignore it).
+// Move cost in seconds, by the piece being LEFT (type, speed = ROADS[type].speed, ramp):
+//   free-flow time: straight move or trip start: 1 / speed; turn of kind k (right, left, U-turn):
+//     max(1 / speed, laneLength(type, heading, d, lane) / min(speed, TURN_SPEED[k])) + TURN_PENALTY_S[k]
+//     with the lane on the turn's side (one-way roads: left lane for left turns, right lane otherwise;
+//     two-way roads: their single lane per direction),
+//     (turn caps and penalties are data in content/roads.ts, shared with the vehicle simulation),
+//     so every turn costs more than a straight tile and routes do not zigzag to cut corners;
+//   × 1.15 on gentle and × 1.4 on steep ramps (× 2 again for trucks on steep ramps);
+//   × (1 + congestion[slot × 4 + d]) with congestion clamped to [0, 4] (service vehicles ignore it).
 import type { World } from '../world';
 import * as T from '../types';
 import { roadKey, tileIdx, tileX, tileZ, type Dir, type RoadTypeId } from '../types';
-import { ROADS } from '../../content/roads';
+import { ROADS, TURN_PENALTY_S, TURN_SPEED } from '../../content/roads';
 import { laneLength } from '../traffic/lanes';
 import { canExit, roadNeighbour } from './network';
 
@@ -41,27 +47,37 @@ export const MAX_CONGESTION = 4;
 /** Entry-heading row of a trip start (no heading yet): every exit counts as a straight move. */
 export const START_ROW = 4;
 
+/** Free-flow time in seconds of a flat move through a `type` tile; entry START_ROW = trip start. */
+function freeMoveTime(type: RoadTypeId, entry: number, exit: Dir): number {
+  const speed = ROADS[type].speed;
+  const turn = entry === START_ROW ? 0 : (exit - entry) & 3; // 0 straight, 1 right, 2 U-turn, 3 left
+  if (turn === 0) return 1 / speed;
+  const kind = turn === 1 ? 'right' : turn === 3 ? 'left' : 'uturn';
+  // On the lane on the turn's side: the left lane (0) for left turns, the right (last) lane for right
+  // turns and U-turns. Two-way roads have one lane per direction, so this is lane 0 for them.
+  const lane = kind === 'left' ? 0 : ROADS[type].laneOffsets.length - 1;
+  const len = laneLength(type, entry as Dir, exit, lane);
+  return Math.max(1 / speed, len / Math.min(speed, TURN_SPEED[kind])) + TURN_PENALTY_S[kind];
+}
+
 /**
- * MOVE_LEN[(typeIndex × 5 + entry) × 4 + exit]: lane-0 length of a move through a tile of that
- * type, entry = heading 0..3 or START_ROW (trip start: length 1).
+ * MOVE_TIME[(typeIndex × 5 + entry) × 4 + exit]: free-flow seconds of a flat move through a tile of
+ * that type, entry = heading 0..3 or START_ROW (trip start). The one place move times come from.
  */
-export const MOVE_LEN = new Float64Array(GRAPH_TYPES.length * 5 * 4);
-const INV_SPEED = new Float64Array(GRAPH_TYPES.length);
+export const MOVE_TIME = new Float64Array(GRAPH_TYPES.length * 5 * 4);
 let minStep = Infinity;
 GRAPH_TYPES.forEach((type, t) => {
-  INV_SPEED[t] = 1 / ROADS[type].speed;
   for (let e = 0; e < 5; e++) {
     for (let d = 0; d < 4; d++) {
-      const len = e === START_ROW ? 1 : laneLength(type, e as Dir, d as Dir, 0);
-      MOVE_LEN[(t * 5 + e) * 4 + d] = len;
-      minStep = Math.min(minStep, len * INV_SPEED[t]);
+      const time = freeMoveTime(type, e, d as Dir);
+      MOVE_TIME[(t * 5 + e) * 4 + d] = time;
+      minStep = Math.min(minStep, time);
     }
   }
 });
 /**
- * The cheapest possible cost of one move (to an adjacent tile) anywhere: the fastest road's
- * shortest move with no ramp and no congestion. Manhattan distance × this is an admissible A*
- * heuristic.
+ * The cheapest possible cost of one move (to an adjacent tile) anywhere, the minimum of MOVE_TIME
+ * (multipliers are ≥ 1). Manhattan distance × this is an admissible, consistent A* heuristic.
  */
 export const MIN_STEP_COST = minStep;
 
@@ -95,9 +111,9 @@ export class RoadGraph {
   typeIx = new Uint8Array(0);
   /** 1 when the piece has exactly one conn bit (a dead end: U-turns allowed). */
   dead = new Uint8Array(0);
-  /** Seconds per tile of move length for cars/service and for trucks (speed and ramp). */
-  invCar = new Float64Array(0);
-  invTruck = new Float64Array(0);
+  /** Ramp multiplier of each slot's move times, for cars/service and for trucks. */
+  rampCar = new Float64Array(0);
+  rampTruck = new Float64Array(0);
   /** next[slot × 4 + d]: slot reached by leaving through d, or −1 when that move is not allowed. */
   next = new Int32Array(0);
   /** link[slot × 4 + d]: slot connected through side d regardless of direction (roadNeighbour), or −1. */
@@ -132,9 +148,11 @@ export class RoadGraph {
   }
 
   /**
-   * Full rebuild without arguments (slots in ascending key order); with the keys a delta set or
-   * deleted, re-derives those pieces and every piece on the four tiles beside them. Slots of
-   * pieces that still exist do not change; new pieces take the lowest free slots, in key order.
+   * Without arguments: a full rebuild that RE-ASSIGNS every slot (ascending key order), so per-slot
+   * data kept elsewhere (congestion, vehicles' slots) must be re-mapped by key or reset afterwards.
+   * With the keys a delta set or deleted: re-derives those pieces and every piece on the four tiles
+   * beside them; slots of pieces that still exist do not change and new pieces take the lowest free
+   * slots, in key order.
    */
   rebuild(changedKeys?: readonly number[]): void {
     if (changedKeys) this.rebuildSome(changedKeys);
@@ -217,8 +235,8 @@ export class RoadGraph {
     this.sz[s] = tileZ(p.idx);
     this.typeIx[s] = t;
     this.dead[s] = popcount4(p.conn) === 1 ? 1 : 0;
-    this.invCar[s] = INV_SPEED[t] * RAMP_MULT[p.ramp];
-    this.invTruck[s] = this.invCar[s] * (p.ramp === 2 ? TRUCK_STEEP_MULT : 1);
+    this.rampCar[s] = RAMP_MULT[p.ramp];
+    this.rampTruck[s] = RAMP_MULT[p.ramp] * (p.ramp === 2 ? TRUCK_STEEP_MULT : 1);
     for (let d = 0; d < 4; d++) {
       const nk = roadNeighbour(w, key, d as Dir);
       const ns = nk < 0 ? -1 : this.slotOfKey[nk];
@@ -256,8 +274,8 @@ export class RoadGraph {
     this.sz = grow(this.sz, (l) => new Int16Array(l), 1);
     this.typeIx = grow(this.typeIx, (l) => new Uint8Array(l), 1);
     this.dead = grow(this.dead, (l) => new Uint8Array(l), 1);
-    this.invCar = grow(this.invCar, (l) => new Float64Array(l), 1);
-    this.invTruck = grow(this.invTruck, (l) => new Float64Array(l), 1);
+    this.rampCar = grow(this.rampCar, (l) => new Float64Array(l), 1);
+    this.rampTruck = grow(this.rampTruck, (l) => new Float64Array(l), 1);
     this.next = grow(this.next, (l) => new Int32Array(l), 4, -1);
     this.link = grow(this.link, (l) => new Int32Array(l), 4, -1);
     this.only = grow(this.only, (l) => new Int8Array(l), 4, ONLY_NONE);
@@ -274,8 +292,8 @@ export class RoadGraph {
 
   /** Cost in seconds of leaving `slot` with heading `d` after entering it with heading `from` (−1: trip start). */
   moveCost(slot: number, from: Dir | -1, d: Dir, vehicle: VehicleClass, congestion?: Float32Array | null): number {
-    const len = MOVE_LEN[(this.typeIx[slot] * 5 + (from < 0 ? START_ROW : from)) * 4 + d];
-    let c = len * (vehicle === 'truck' ? this.invTruck[slot] : this.invCar[slot]);
+    const time = MOVE_TIME[(this.typeIx[slot] * 5 + (from < 0 ? START_ROW : from)) * 4 + d];
+    let c = time * (vehicle === 'truck' ? this.rampTruck[slot] : this.rampCar[slot]);
     if (congestion && vehicle !== 'service') {
       const x = congestion[slot * 4 + d];
       c *= 1 + (x > 0 ? (x < MAX_CONGESTION ? x : MAX_CONGESTION) : 0);

@@ -9,7 +9,7 @@
 // Ties: lower f, then lower h, then lower state index. Deterministic for equal inputs.
 import type { World } from '../world';
 import { type Dir } from '../types';
-import { MAX_CONGESTION, MIN_STEP_COST, MOVE_LEN, ONLY_MANY, ONLY_NONE, START_ROW, type RoadGraph, type VehicleClass } from './graph';
+import { MAX_CONGESTION, MIN_STEP_COST, MOVE_TIME, ONLY_MANY, ONLY_NONE, START_ROW, type RoadGraph, type VehicleClass } from './graph';
 import { roadNeighbour } from './network';
 
 export interface PathOptions {
@@ -27,7 +27,7 @@ const START = -2;
 const H_STEP = MIN_STEP_COST;
 const MAX_C = MAX_CONGESTION;
 const ROW = START_ROW;
-const LEN = MOVE_LEN;
+const TIME = MOVE_TIME;
 
 let gen = 0;
 /** Per state: gen when g/parent are valid for this search, and when the state is closed. */
@@ -109,7 +109,7 @@ export function findPath(g: RoadGraph, from: number, to: number, opts: PathOptio
   const stamp = gen;
   heapN = 0;
   const next = g.next, dead = g.dead, only = g.only, typeIx = g.typeIx, sx = g.sx, sz = g.sz;
-  const inv = opts.vehicle === 'truck' ? g.invTruck : g.invCar;
+  const ramp = opts.vehicle === 'truck' ? g.rampTruck : g.rampCar;
   const cong = opts.vehicle === 'service' ? null : opts.congestion ?? null;
   const tx = sx[ts], tz = sz[ts];
   let best = Infinity, bestState = -1;
@@ -126,7 +126,7 @@ export function findPath(g: RoadGraph, from: number, to: number, opts: PathOptio
       let ws = s, we = e, wd = d, wg = base, wpar = cur;
       for (;;) {
         const ns = next[ws * 4 + wd];
-        let c = LEN[(typeIx[ws] * 5 + we) * 4 + wd] * inv[ws];
+        let c = TIME[(typeIx[ws] * 5 + we) * 4 + wd] * ramp[ws];
         if (cong) {
           const x = cong[ws * 4 + wd];
           c *= 1 + (x > 0 ? (x < MAX_C ? x : MAX_C) : 0);

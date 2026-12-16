@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { DeltaRecorder } from '../delta';
 import { Rng } from '../rng';
 import { Dir, PARCEL_COUNT, roadKey, tileIdx, type RoadTypeId } from '../types';
-import { ROADS } from '../../content/roads';
+import { ROADS, TURN_PENALTY_S, TURN_SPEED } from '../../content/roads';
 import { laneLength } from '../traffic/lanes';
 import { RoadGraph, type VehicleClass } from './graph';
 import { findPath, pathCost, pathHeadings, type PathOptions } from './path';
@@ -21,6 +21,18 @@ function build(m: TestMap, from: XZ, to: XZ, type: RoadTypeId = 'street', mode: 
 const key = (m: TestMap, x: number, z: number, q = 0) => roadKey(m.idx(x, z), q);
 const keys = (m: TestMap, tiles: XZ[]) => tiles.map(([x, z]) => key(m, x, z));
 const CAR: PathOptions = { vehicle: 'car' };
+
+type TurnKind = 'right' | 'left' | 'uturn';
+/**
+ * The ruled free-flow time of a turn through a `type` tile (independent of the graph's table), on
+ * the lane on the turn's side: the left lane (0) for left turns, the right (last) lane otherwise.
+ */
+function turnTime(type: RoadTypeId, kind: TurnKind): number {
+  const speed = ROADS[type].speed;
+  const out = kind === 'right' ? Dir.S : kind === 'left' ? Dir.N : Dir.W; // entering heading E
+  const lane = kind === 'left' ? 0 : ROADS[type].laneOffsets.length - 1;
+  return Math.max(1 / speed, laneLength(type, Dir.E, out, lane) / Math.min(speed, TURN_SPEED[kind])) + TURN_PENALTY_S[kind];
+}
 
 /** Plain Dijkstra over (key, heading) states through g.neighbors: the reference for findPath's cost. */
 function referenceCost(g: RoadGraph, from: number, to: number, vehicle: VehicleClass, startHeading?: Dir): number | null {
@@ -50,28 +62,29 @@ function referenceCost(g: RoadGraph, from: number, to: number, vehicle: VehicleC
 }
 
 describe('findPath', () => {
-  test('shortest path on a grid: a shortest tile route, and the cheapest of them (right turns cut corners)', () => {
+  test('shortest path on a grid: a shortest tile route with a single (right) turn, cheaper than a zigzag', () => {
     const m = testWorld('.........\n'.repeat(9));
     for (const z of [0, 4, 8]) build(m, [0, z], [8, z]);
     for (const x of [0, 4, 8]) build(m, [x, 0], [x, 8]);
     const g = new RoadGraph(m.w);
     const path = findPath(g, key(m, 0, 0), key(m, 8, 8), CAR)!;
     expect(path).toHaveLength(17); // Manhattan distance 16
-    // Every monotone route has 16 moves; a right turn (radius 0.345) is shorter than a straight
-    // move and a left turn (radius 0.655) longer, so right–left–right beats one right turn.
+    const heads = pathHeadings(m.w, path);
+    expect(heads.filter((h, i) => i > 0 && h !== heads[i - 1])).toHaveLength(1);
+    // East first, then a right turn south (a right turn is cheaper than a left one).
     const expected: XZ[] = [];
-    for (let x = 0; x <= 4; x++) expected.push([x, 0]);
-    for (let z = 1; z <= 4; z++) expected.push([4, z]);
-    for (let x = 5; x <= 8; x++) expected.push([x, 4]);
-    for (let z = 5; z <= 8; z++) expected.push([8, z]);
+    for (let x = 0; x <= 8; x++) expected.push([x, 0]);
+    for (let z = 1; z <= 8; z++) expected.push([8, z]);
     expect(path).toEqual(keys(m, expected));
     const s = ROADS.street.speed;
-    const right = laneLength('street', Dir.E, Dir.S, 0), left = laneLength('street', Dir.S, Dir.E, 0);
-    expect(pathCost(g, path, CAR)).toBeCloseTo((13 + 2 * right + left) / s, 9);
-    const oneTurn = keys(m, [...Array.from({ length: 9 }, (_, x) => [x, 0] as XZ), ...Array.from({ length: 8 }, (_, z) => [8, z + 1] as XZ)]);
-    expect(pathCost(g, oneTurn, CAR)).toBeCloseTo((15 + right) / s, 9);
-    expect(pathCost(g, path, CAR)).toBeLessThan(pathCost(g, oneTurn, CAR));
-    expect(pathHeadings(m.w, path)).toEqual([Dir.E, Dir.E, Dir.E, Dir.E, Dir.S, Dir.S, Dir.S, Dir.S, Dir.E, Dir.E, Dir.E, Dir.E, Dir.S, Dir.S, Dir.S, Dir.S]);
+    expect(pathCost(g, path, CAR)).toBeCloseTo(15 / s + turnTime('street', 'right'), 9);
+    const zigzag: XZ[] = [];
+    for (let x = 0; x <= 4; x++) zigzag.push([x, 0]);
+    for (let z = 1; z <= 4; z++) zigzag.push([4, z]);
+    for (let x = 5; x <= 8; x++) zigzag.push([x, 4]);
+    for (let z = 5; z <= 8; z++) zigzag.push([8, z]);
+    expect(pathCost(g, path, CAR)).toBeLessThan(pathCost(g, keys(m, zigzag), CAR));
+    expect(heads).toEqual([...Array(8).fill(Dir.E), ...Array(8).fill(Dir.S)]);
     // The same query again, and on a fresh graph, gives the same answer.
     expect(findPath(g, key(m, 0, 0), key(m, 8, 8), CAR)).toEqual(path);
     expect(findPath(new RoadGraph(m.w), key(m, 0, 0), key(m, 8, 8), CAR)).toEqual(path);
@@ -136,7 +149,7 @@ describe('findPath', () => {
     const direct = keys(m, Array.from({ length: 9 }, (_, x) => [x, 0] as XZ));
     expect(findPath(g, key(m, 1, 0), key(m, 7, 0), CAR)).toEqual(direct.slice(1, 8));
     const cong = new Float32Array(g.capacity * 4);
-    for (let x = 2; x <= 6; x++) cong[g.slot(key(m, x, 0)) * 4 + Dir.E] = 3;
+    for (let x = 1; x <= 6; x++) cong[g.slot(key(m, x, 0)) * 4 + Dir.E] = 3;
     const detour = findPath(g, key(m, 1, 0), key(m, 7, 0), { vehicle: 'car', congestion: cong })!;
     expect(detour).toContain(key(m, 4, 2));
     expect(detour[0]).toBe(key(m, 1, 0));
@@ -153,8 +166,7 @@ describe('findPath', () => {
     const moving = findPath(g, key(m, 2, 0), key(m, 0, 0), { vehicle: 'car', startHeading: Dir.E })!;
     expect(moving).toEqual(keys(m, [[2, 0], [3, 0], [4, 0], [3, 0], [2, 0], [1, 0], [0, 0]]));
     expect(pathHeadings(m.w, moving)).toEqual([Dir.E, Dir.E, Dir.W, Dir.W, Dir.W, Dir.W]);
-    const u = laneLength('street', Dir.E, Dir.W, 0);
-    expect(pathCost(g, moving, { vehicle: 'car', startHeading: Dir.E })).toBeCloseTo((5 + u) / ROADS.street.speed, 9);
+    expect(pathCost(g, moving, { vehicle: 'car', startHeading: Dir.E })).toBeCloseTo(5 / ROADS.street.speed + turnTime('street', 'uturn'), 9);
   });
 
   test('entry rule: never into a one-way end against its flow; dead ends stay reachable and leavable', () => {
@@ -190,6 +202,53 @@ describe('findPath', () => {
     expect(pathCost(g, path, { vehicle: 'car' })).toBeCloseTo((3 + 1.4) / s, 6);
     expect(pathCost(g, path, { vehicle: 'truck' })).toBeCloseTo((3 + 2.8) / s, 6);
   });
+
+  test.each(['dirt', 'street', 'oneway', 'highway'] as const)(
+    '%s: of two routes with the same tiles count, the one whose turns are a subset of the other\'s never costs more',
+    (type) => {
+      // A 5×5 lattice of roads every 2 tiles (one-way: rows eastbound, columns southbound), and every
+      // monotone (east/south) route between (0,0) and (8,8): 70 routes of 17 tiles.
+      // The roads run one tile past the far corner so that, on one-way roads, it has a way on
+      // (the entry rule gives destinations no exemption).
+      const m = testWorld('..........\n'.repeat(10));
+      for (const z of [0, 2, 4, 6, 8]) build(m, [0, z], [9, z], type);
+      for (const x of [0, 2, 4, 6, 8]) build(m, [x, 0], [x, 9], type);
+      const g = new RoadGraph(m.w);
+      const routes: XZ[][] = [];
+      const walk = (x: number, z: number, acc: XZ[]) => {
+        const here = [...acc, [x, z] as XZ];
+        if (x === 8 && z === 8) { routes.push(here); return; }
+        if (x < 8 && (z % 2 === 0)) walk(x + 1, z, here);
+        if (z < 8 && (x % 2 === 0)) walk(x, z + 1, here);
+      };
+      walk(0, 0, []);
+      expect(routes).toHaveLength(70);
+      // Turns of a route: the multiset of turn kinds (rights, lefts).
+      const info = routes.map((r) => {
+        const path = keys(m, r);
+        const h = pathHeadings(m.w, path);
+        let rights = 0, lefts = 0;
+        for (let i = 1; i < h.length; i++) {
+          if (h[i] === ((h[i - 1] + 1) & 3)) rights++;
+          else if (h[i] !== h[i - 1]) lefts++;
+        }
+        return { rights, lefts, cost: pathCost(g, path, CAR) };
+      });
+      let compared = 0;
+      for (const a of info) {
+        expect(a.cost).toBeLessThan(Infinity);
+        for (const b of info) {
+          if (a.rights <= b.rights && a.lefts <= b.lefts) {
+            expect(a.cost).toBeLessThanOrEqual(b.cost + 1e-9);
+            compared++;
+          }
+        }
+      }
+      expect(compared).toBeGreaterThan(70);
+      const best = findPath(g, key(m, 0, 0), key(m, 8, 8), CAR)!;
+      expect(pathCost(g, best, CAR)).toBeCloseTo(Math.min(...info.map((i) => i.cost)), 9);
+    },
+  );
 
   test('random networks: findPath cost equals a plain Dijkstra over neighbors()', () => {
     const { w } = testWorld('', { x0: 0, z0: 0, owned: Array.from({ length: PARCEL_COUNT }, (_, i) => i) });

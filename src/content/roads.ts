@@ -32,6 +32,15 @@ export const ROADS: Record<RoadTypeId, RoadDef> = {
 };
 
 /**
+ * Speed cap inside a turn, in tiles per second, by turn kind (a U-turn is the dead-end turn round).
+ * The path cost and the vehicle simulation read the same numbers.
+ */
+export const TURN_SPEED = { right: 1.4, left: 1.8, uturn: 0.8 } as const;
+
+/** Seconds lost braking into and accelerating out of a turn, by turn kind (added to the turn's time). */
+export const TURN_PENALTY_S = { right: 0.3, left: 0.5, uturn: 1.5 } as const;
+
+/**
  * Cost multipliers per tile. `bridge`: over water; `elevated`: above dry ground (elevated mode);
  * `tunnel`: below ground; ramps by steepness. Flat ground tiles cost ×1.
  */

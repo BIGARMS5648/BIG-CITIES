@@ -3,7 +3,7 @@ import { DeltaRecorder } from '../delta';
 import { Rng } from '../rng';
 import { Dir, PARCEL_COUNT, leftOf, opposite, rightOf, roadKey, tileIdx, type RoadTypeId } from '../types';
 import type { World } from '../world';
-import { ROADS } from '../../content/roads';
+import { ROADS, TURN_PENALTY_S, TURN_SPEED } from '../../content/roads';
 import { laneLength } from '../traffic/lanes';
 import { RoadGraph } from './graph';
 import { bulldozeRect } from './pieces';
@@ -13,6 +13,18 @@ import { testWorld, type TestMap } from './testWorld';
 
 type XZ = [number, number];
 const HEADINGS = [Dir.N, Dir.E, Dir.S, Dir.W];
+
+type TurnKind = 'right' | 'left' | 'uturn';
+/**
+ * The ruled free-flow time of a turn through a `type` tile (independent of the graph's table), on
+ * the lane on the turn's side: the left lane (0) for left turns, the right (last) lane otherwise.
+ */
+function turnTime(type: RoadTypeId, kind: TurnKind): number {
+  const speed = ROADS[type].speed;
+  const out = kind === 'right' ? Dir.S : kind === 'left' ? Dir.N : Dir.W; // entering heading E
+  const lane = kind === 'left' ? 0 : ROADS[type].laneOffsets.length - 1;
+  return Math.max(1 / speed, laneLength(type, Dir.E, out, lane) / Math.min(speed, TURN_SPEED[kind])) + TURN_PENALTY_S[kind];
+}
 
 function build(m: TestMap, from: XZ, to: XZ, type: RoadTypeId = 'street', mode: 'auto' | 'elevated' = 'auto'): void {
   const plan = planRoad(m.w, { type, from: m.idx(...from), to: m.idx(...to), mode });
@@ -56,12 +68,12 @@ describe('RoadGraph neighbours', () => {
       { key: key(m, 3, 0), dir: Dir.E, cost: c }, { key: key(m, 1, 0), dir: Dir.W, cost: c },
     ]);
     // The dead end at x = 4: the only way on is back (a U-turn).
-    const u = laneLength('street', Dir.E, Dir.W, 0) * c;
+    const u = turnTime('street', 'uturn');
     expect(g.neighbors(key(m, 4, 0), Dir.E)).toEqual([{ key: key(m, 3, 0), dir: Dir.W, cost: u }]);
     expect(g.neighbors(key(m, 9, 0), -1)).toEqual([]);
   });
 
-  test('turns cost the lane-0 quarter circle, at the speed of the piece being left', () => {
+  test('turns cost their capped-speed lane-0 arc plus a penalty, at the speed of the piece being left', () => {
     const m = testWorld('.....\n.....\n.....\n.....\n.....');
     build(m, [0, 2], [4, 2], 'street');
     build(m, [2, 0], [2, 4], 'dirt'); // crossing a road does not re-type it: the centre stays street
@@ -71,9 +83,9 @@ describe('RoadGraph neighbours', () => {
     const s = ROADS.street.speed;
     const list = g.neighbors(centre, Dir.E);
     expect(list.map((n) => n.dir)).toEqual([Dir.N, Dir.E, Dir.S]);
-    expect(list[0].cost).toBeCloseTo(laneLength('street', Dir.E, Dir.N, 0) / s, 12);
+    expect(list[0].cost).toBeCloseTo(turnTime('street', 'left'), 12);
     expect(list[1].cost).toBeCloseTo(1 / s, 12);
-    expect(list[2].cost).toBeCloseTo(laneLength('street', Dir.E, Dir.S, 0) / s, 12);
+    expect(list[2].cost).toBeCloseTo(turnTime('street', 'right'), 12);
     // Each move uses the speed of the piece being left: dirt arm, then the street centre.
     expect(g.neighbors(key(m, 2, 1), Dir.S)[0].cost).toBeCloseTo(1 / ROADS.dirt.speed, 12);
     expect(g.neighbors(key(m, 2, 2), Dir.S).find((n) => n.dir === Dir.S)!.cost).toBeCloseTo(1 / s, 12);
@@ -199,6 +211,29 @@ describe('RoadGraph slots, versions and incremental rebuild', () => {
     expect(removed).toBeGreaterThan(20);
     expect(snapshot(g, w)).toEqual(snapshot(new RoadGraph(w), w));
     expect(components(g, w)).toEqual(components(new RoadGraph(w), w));
+  });
+});
+
+describe('RoadGraph turn times', () => {
+  test.each(['dirt', 'street', 'oneway', 'highway'] as const)('%s: straight < right < left < U-turn, all from the ruled formula', (type) => {
+    // A crossing and a dead end of this type (one-way: eastbound row and southbound column).
+    const m = testWorld('.....\n.....\n.....\n.....\n.....');
+    build(m, [0, 2], [4, 2], type);
+    build(m, [2, 0], [2, 4], type);
+    const g = new RoadGraph(m.w);
+    const c = g.slot(key(m, 2, 2));
+    const straight = g.moveCost(c, Dir.E, Dir.E, 'car');
+    const right = g.moveCost(c, Dir.E, Dir.S, 'car');
+    const left = g.moveCost(c, Dir.E, Dir.N, 'car');
+    const uturn = g.moveCost(c, Dir.E, Dir.W, 'car'); // the cost model, whether or not the move is legal here
+    expect(straight).toBeCloseTo(1 / ROADS[type].speed, 12);
+    expect(g.moveCost(c, -1, Dir.S, 'car')).toBeCloseTo(straight, 12); // a trip start counts as straight
+    expect(right).toBeCloseTo(turnTime(type, 'right'), 12);
+    expect(left).toBeCloseTo(turnTime(type, 'left'), 12);
+    expect(uturn).toBeCloseTo(turnTime(type, 'uturn'), 12);
+    expect(right).toBeGreaterThan(straight);
+    expect(left).toBeGreaterThan(right);
+    expect(uturn).toBeGreaterThan(left);
   });
 });
 
