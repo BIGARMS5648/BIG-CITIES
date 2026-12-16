@@ -1,4 +1,5 @@
 import { generate, type MapPresetId } from './mapgen/generate';
+import { PRESET_IDS } from './mapgen/presets';
 import {
   Dir, LEVEL_H, MAP_H, MAP_W, PARCEL_COUNT, START_PARCEL, parcelOf, roadKey,
   type Building, type LayerName, type RoadPiece, type TileIndex,
@@ -6,6 +7,35 @@ import {
 import type { WorldDelta } from './delta';
 
 const N = MAP_W * MAP_H;
+
+/** Uint8 tile layers copied by snapshots (buildingAt is the Int32 one). */
+const U8_LAYERS = ['height', 'water', 'flow', 'ground', 'resource', 'feature', 'zone'] as const;
+
+/**
+ * A full, independent copy of a world: the payload of the worker's `ready` message (the
+ * main-thread mirror is built from it) and the world part of a save. Structured-clone friendly.
+ * Map entries keep the world's insertion order so iteration stays deterministic after a load.
+ */
+export interface WorldSnapshot {
+  seed: number;
+  preset: MapPresetId;
+  entry: { idx: TileIndex; dir: Dir; length: number };
+  height: Uint8Array; water: Uint8Array; flow: Uint8Array; ground: Uint8Array;
+  resource: Uint8Array; feature: Uint8Array; zone: Uint8Array;
+  buildingAt: Int32Array;
+  owned: Uint8Array;
+  roads: RoadPiece[];
+  buildings: Building[];
+}
+
+/** Buffers of a snapshot's layers, for a zero-copy postMessage. */
+export function snapshotTransferables(s: WorldSnapshot): ArrayBuffer[] {
+  return [...U8_LAYERS.map((n) => s[n].buffer as ArrayBuffer), s.buildingAt.buffer as ArrayBuffer, s.owned.buffer as ArrayBuffer];
+}
+
+function badSnapshot(what: string): never {
+  throw new Error(`Corrupt world snapshot: ${what}`);
+}
 
 export class World {
   /** 지형 층 0..MAX_LEVEL. 땅 윗면의 월드 Y = height * LEVEL_H. */
@@ -51,6 +81,51 @@ export class World {
   /** 모든 층이 0이고 아무것도 소유하지 않은 빈 세계(테스트용 지도·저장 불러오기). */
   static empty(): World {
     return new World(0, 'plains');
+  }
+
+  /** Deep copy of the whole world (see WorldSnapshot). */
+  snapshot(): WorldSnapshot {
+    return {
+      seed: this.seed,
+      preset: this.preset,
+      entry: { ...this.entry },
+      height: this.height.slice(), water: this.water.slice(), flow: this.flow.slice(), ground: this.ground.slice(),
+      resource: this.resource.slice(), feature: this.feature.slice(), zone: this.zone.slice(),
+      buildingAt: this.buildingAt.slice(),
+      owned: this.owned.slice(),
+      roads: [...this.roads.values()].map((p) => ({ ...p })),
+      buildings: [...this.buildings.values()].map((b) => ({ ...b })),
+    };
+  }
+
+  /** Builds an independent world from a snapshot; throws on a malformed one (e.g. a damaged save). */
+  static fromSnapshot(s: WorldSnapshot): World {
+    if (typeof s !== 'object' || s === null) badSnapshot('not an object');
+    if (typeof s.seed !== 'number' || !Number.isFinite(s.seed)) badSnapshot('seed');
+    if (!PRESET_IDS.includes(s.preset)) badSnapshot('preset');
+    const e = s.entry;
+    if (typeof e !== 'object' || e === null || typeof e.idx !== 'number' || typeof e.dir !== 'number' || typeof e.length !== 'number') {
+      badSnapshot('entry');
+    }
+    for (const n of U8_LAYERS) if (!(s[n] instanceof Uint8Array) || s[n].length !== N) badSnapshot(n);
+    if (!(s.buildingAt instanceof Int32Array) || s.buildingAt.length !== N) badSnapshot('buildingAt');
+    if (!(s.owned instanceof Uint8Array) || s.owned.length !== PARCEL_COUNT) badSnapshot('owned');
+    if (!Array.isArray(s.roads)) badSnapshot('roads');
+    if (!Array.isArray(s.buildings)) badSnapshot('buildings');
+
+    const w = new World(s.seed, s.preset, { idx: e.idx, dir: e.dir, length: e.length });
+    for (const n of U8_LAYERS) w[n].set(s[n]);
+    w.buildingAt.set(s.buildingAt);
+    w.owned.set(s.owned);
+    for (const p of s.roads) {
+      if (typeof p !== 'object' || p === null || typeof p.idx !== 'number' || typeof p.q !== 'number') badSnapshot('road');
+      w.roads.set(roadKey(p.idx, p.q), { ...p });
+    }
+    for (const b of s.buildings) {
+      if (typeof b !== 'object' || b === null || typeof b.id !== 'number') badSnapshot('building');
+      w.buildings.set(b.id, { ...b });
+    }
+    return w;
   }
 
   isOwned(idx: TileIndex): boolean {

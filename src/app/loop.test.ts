@@ -1,0 +1,109 @@
+import { describe, expect, test } from 'vitest';
+import { FixedStepper, FrameInterp, SNAP_GAP_MS } from './loop';
+
+describe('FixedStepper', () => {
+  test('FixedStepper caps catch-up and drops the backlog', () => {
+    const f = new FixedStepper(20, 5);
+    expect(f.advance(10_000, 1).steps).toBe(5); // tab hidden for 10 s
+    expect(f.advance(50, 1).steps).toBe(1); // the backlog was dropped
+    expect(f.advance(50, 0).steps).toBe(0); // paused
+  });
+
+  test('accumulates partial steps and reports alpha', () => {
+    const f = new FixedStepper(20, 8);
+    let r = f.advance(20, 1);
+    expect(r.steps).toBe(0);
+    expect(r.alpha).toBeCloseTo(0.4);
+    r = f.advance(40, 1);
+    expect(r.steps).toBe(1);
+    expect(r.alpha).toBeCloseTo(0.2);
+  });
+
+  test('speed multiplier scales steps per real second', () => {
+    const count = (mul: number) => {
+      const f = new FixedStepper(20, 8);
+      let n = 0;
+      for (let i = 0; i < 100; i++) n += f.advance(10, mul).steps; // 1 s of 10 ms frames
+      return n;
+    };
+    expect(count(1)).toBe(20);
+    expect(count(2)).toBe(40);
+    expect(count(4)).toBe(80);
+    expect(count(0)).toBe(0);
+  });
+
+  test('pausing keeps the accumulator and bad dt values are ignored', () => {
+    const f = new FixedStepper(20, 8);
+    f.advance(30, 1);
+    expect(f.advance(1000, 0)).toEqual({ steps: 0, alpha: expect.closeTo(0.6) });
+    expect(f.advance(Number.NaN, 1).steps).toBe(0);
+    expect(f.advance(-500, 1).steps).toBe(0);
+    expect(f.advance(Number.POSITIVE_INFINITY, 1).steps).toBe(0);
+    expect(f.advance(20, 1).steps).toBe(1);
+  });
+
+  test('rejects invalid construction', () => {
+    expect(() => new FixedStepper(0, 5)).toThrow(RangeError);
+    expect(() => new FixedStepper(20, 0)).toThrow(RangeError);
+  });
+});
+
+describe('FrameInterp', () => {
+  const fr = (tick: number) => ({ tick });
+
+  test('alpha is 1 until two frames exist', () => {
+    const fi = new FrameInterp<{ tick: number }>(20);
+    expect(fi.alpha(0)).toBe(1);
+    fi.push(fr(1), 100, 1);
+    expect(fi.alpha(100)).toBe(1);
+    expect(fi.cur?.tick).toBe(1);
+    expect(fi.prev).toBeNull();
+  });
+
+  test('interpolates from prev to cur over one tick interval after cur arrives', () => {
+    const fi = new FrameInterp<{ tick: number }>(20);
+    fi.push(fr(1), 1000, 1);
+    fi.push(fr(2), 1050, 1);
+    expect(fi.alpha(1050)).toBe(0);
+    expect(fi.alpha(1075)).toBeCloseTo(0.5);
+    expect(fi.alpha(1100)).toBe(1);
+    expect(fi.alpha(5000)).toBe(1);
+    expect(fi.alpha(900)).toBe(0);
+  });
+
+  test('the interval follows the speed multiplier and the tick gap', () => {
+    const fi = new FrameInterp<{ tick: number }>(20);
+    fi.push(fr(1), 1000, 4);
+    fi.push(fr(3), 1025, 4); // two ticks at 4x = 25 ms
+    expect(fi.alpha(1025 + 12.5)).toBeCloseTo(0.5);
+  });
+
+  test('snaps after a stall instead of interpolating across the gap', () => {
+    const fi = new FrameInterp<{ tick: number }>(20);
+    fi.push(fr(1), 1000, 1);
+    fi.push(fr(2), 1000 + SNAP_GAP_MS + 1, 1);
+    expect(fi.alpha(1000 + SNAP_GAP_MS + 1)).toBe(1);
+    // The next regular frame interpolates again.
+    fi.push(fr(3), 1000 + SNAP_GAP_MS + 51, 1);
+    expect(fi.alpha(1000 + SNAP_GAP_MS + 51)).toBe(0);
+  });
+
+  test('paused or non-advancing frames show the newest frame', () => {
+    const fi = new FrameInterp<{ tick: number }>(20);
+    fi.push(fr(5), 1000, 1);
+    fi.push(fr(5), 1050, 1);
+    expect(fi.alpha(1050)).toBe(1);
+    fi.push(fr(6), 1100, 0);
+    expect(fi.alpha(1100)).toBe(1);
+  });
+
+  test('push returns the frame that dropped out so its buffer can be recycled', () => {
+    const fi = new FrameInterp<{ tick: number }>(20);
+    const a = fr(1), b = fr(2), c = fr(3);
+    expect(fi.push(a, 0, 1)).toBeNull();
+    expect(fi.push(b, 50, 1)).toBeNull();
+    expect(fi.push(c, 100, 1)).toBe(a);
+    expect(fi.prev).toBe(b);
+    expect(fi.cur).toBe(c);
+  });
+});
