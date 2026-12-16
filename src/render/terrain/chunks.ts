@@ -497,7 +497,7 @@ function appendStep(
 
 interface Chunk {
   terrain: BufferGeometry | null;
-  /** This chunk's share of the water; all shares are merged into one map-wide water mesh. */
+  /** This chunk's water; merged per region like the terrain. */
   water: BufferGeometry | null;
 }
 
@@ -507,9 +507,9 @@ export class TerrainLayer {
   readonly waterMaterial: Material;
   private readonly chunks: Chunk[] = [];
   private readonly dirty = new Set<number>();
-  /** One transparent mesh for all water: a single draw call however many chunks hold water. */
-  private waterMesh: Mesh | null = null;
+  /** Per-region terrain and water meshes (see REGION_CHUNKS). */
   private readonly regions: (Mesh | null)[] = new Array(REGIONS_X * REGIONS_Z).fill(null);
+  private readonly waterRegions: (Mesh | null)[] = new Array(REGIONS_X * REGIONS_Z).fill(null);
 
   constructor(
     private readonly world: World,
@@ -556,57 +556,42 @@ export class TerrainLayer {
     }
     this.dirty.clear();
     for (const ri of regions) this.rebuildRegion(ri);
-    this.rebuildWaterMesh();
     return n;
   }
 
+  /** Re-merges region ri's cached chunk geometries into its terrain mesh and its water mesh. */
   private rebuildRegion(ri: number): void {
-    const old = this.regions[ri];
+    const rx = ri % REGIONS_X, rz = (ri - rx) / REGIONS_X;
+    const land: BufferGeometry[] = [], wet: BufferGeometry[] = [];
+    for (let cz = rz * REGION_CHUNKS; cz < Math.min(CHUNKS_Z, (rz + 1) * REGION_CHUNKS); cz++)
+      for (let cx = rx * REGION_CHUNKS; cx < Math.min(CHUNKS_X, (rx + 1) * REGION_CHUNKS); cx++) {
+        const ch = this.chunks[cz * CHUNKS_X + cx];
+        if (ch.terrain) land.push(ch.terrain);
+        if (ch.water) wet.push(ch.water);
+      }
+    this.regions[ri] = this.replaceMesh(this.regions[ri], land, this.material, `terrain-${rx}-${rz}`, true);
+    // Water is transparent with depthWrite off: drawn after the opaque terrain (renderOrder 1).
+    this.waterRegions[ri] = this.replaceMesh(this.waterRegions[ri], wet, this.waterMaterial, `water-${rx}-${rz}`, false);
+  }
+
+  private replaceMesh(old: Mesh | null, parts: BufferGeometry[], material: Material, name: string, opaque: boolean): Mesh | null {
     if (old) {
       old.geometry.dispose();
       this.object.remove(old);
-      this.regions[ri] = null;
     }
-    const rx = ri % REGIONS_X, rz = (ri - rx) / REGIONS_X;
-    const parts: BufferGeometry[] = [];
-    for (let cz = rz * REGION_CHUNKS; cz < Math.min(CHUNKS_Z, (rz + 1) * REGION_CHUNKS); cz++)
-      for (let cx = rx * REGION_CHUNKS; cx < Math.min(CHUNKS_X, (rx + 1) * REGION_CHUNKS); cx++) {
-        const g = this.chunks[cz * CHUNKS_X + cx].terrain;
-        if (g) parts.push(g);
-      }
-    if (parts.length === 0) return;
+    if (parts.length === 0) return null;
     const g = mergeGeometries(parts, false);
-    if (!g) return;
+    if (!g) return null;
     g.computeBoundingSphere();
     g.computeBoundingBox();
-    const m = new Mesh(g, this.material);
-    m.name = `terrain-${rx}-${rz}`;
-    m.castShadow = true;
+    const m = new Mesh(g, material);
+    m.name = name;
+    m.castShadow = opaque;
     m.receiveShadow = true;
+    if (!opaque) m.renderOrder = 1;
     m.matrixAutoUpdate = false;
-    this.regions[ri] = m;
     this.object.add(m);
-  }
-
-  private rebuildWaterMesh(): void {
-    if (this.waterMesh) {
-      this.waterMesh.geometry.dispose();
-      this.object.remove(this.waterMesh);
-      this.waterMesh = null;
-    }
-    const parts: BufferGeometry[] = [];
-    for (const ch of this.chunks) if (ch.water) parts.push(ch.water);
-    if (parts.length === 0) return;
-    const g = mergeGeometries(parts, false);
-    if (!g) return;
-    g.computeBoundingSphere();
-    const m = new Mesh(g, this.waterMaterial);
-    m.name = 'water';
-    m.receiveShadow = true;
-    m.renderOrder = 1;
-    m.matrixAutoUpdate = false;
-    this.waterMesh = m;
-    this.object.add(m);
+    return m;
   }
 
   private rebuild(ci: number): void {
@@ -625,7 +610,7 @@ export class TerrainLayer {
       ch.water?.dispose();
     }
     for (const r of this.regions) r?.geometry.dispose();
-    this.waterMesh?.geometry.dispose();
+    for (const r of this.waterRegions) r?.geometry.dispose();
     this.waterMaterial.dispose();
     this.object.clear();
   }
