@@ -56,6 +56,48 @@ describe('audio engine: unlock', () => {
     expect(fetched.sort()).toEqual(uiFiles.map((f) => `./assets/audio/sfx/${f}`).sort());
   });
 
+  it('sets the master compressor to gentle limiter values', async () => {
+    const { ctx, engine } = setup();
+    await engine.unlock();
+    const c = ctx.compressors[0];
+    expect([c.threshold.value, c.knee.value, c.ratio.value, c.attack.value]).toEqual([-3, 6, 4, 0.003]);
+    expect(c.release.value).toBeGreaterThan(0.1);
+  });
+
+  it('retries resume on a later unlock when the first was not in a gesture', async () => {
+    const { ctx, engine } = setup();
+    let attempts = 0;
+    ctx.resume = async () => {
+      attempts++;
+      if (attempts === 1) return; // suspended: autoplay policy
+      ctx.state = 'running';
+    };
+    await engine.unlock();
+    expect(ctx.state).toBe('suspended');
+    await engine.unlock();
+    expect(ctx.state).toBe('running');
+    const n = attempts;
+    await engine.unlock(); // already running: no more resume calls
+    expect(attempts).toBe(n);
+  });
+
+  it('does not retry resume while the page is hidden', async () => {
+    let hidden = false;
+    const visibility: VisibilitySource = {
+      get hidden() { return hidden; },
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+    const { ctx, engine } = setup({ visibility });
+    ctx.resume = async () => undefined;
+    await engine.unlock();
+    ctx.calls.length = 0;
+    hidden = true;
+    const resume = vi.spyOn(ctx, 'resume');
+    await engine.unlock();
+    expect(resume).not.toHaveBeenCalled();
+  });
+
   it('wires master <- buses and a compressor before the destination', async () => {
     const { ctx, engine } = setup();
     await engine.unlock();
@@ -177,14 +219,16 @@ describe('audio engine: sfx', () => {
     await engine.unlock();
     await flush();
     warn.mockClear();
-    engine.sfx('milestone', { });
-    advance(1000);
-    engine.sfx('milestone');
-    await flush();
-    expect(warn.mock.calls.length).toBeLessThanOrEqual(3); // one per distinct milestone file at most
-    expect(warn.mock.calls.length).toBeGreaterThanOrEqual(1);
+    for (let i = 0; i < 3; i++) {
+      engine.sfx('milestone');
+      advance(1000);
+      await flush();
+    }
+    // random() = 0.5 picks file 1, then file 2 (no immediate repeat), then file 1 again (cached).
     const urls = warn.mock.calls.map((c) => String(c[0]));
-    expect(new Set(urls).size).toBe(urls.length);
+    expect(urls).toHaveLength(2);
+    expect(urls.every((u) => u.includes('/sfx/music-jingles/'))).toBe(true);
+    expect(new Set(urls).size).toBe(2);
   });
 });
 

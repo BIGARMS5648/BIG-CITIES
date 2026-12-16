@@ -2,6 +2,7 @@
 import type {
   BufferLike,
   ContextLike,
+  CompressorNodeLike,
   GainNodeLike,
   NodeLike,
   ParamLike,
@@ -28,6 +29,7 @@ export class FakeParam implements ParamLike {
   setValueCurveAtTime(curve: Float32Array, t: number, d: number): void {
     this.calls.push(['curve', curve[0], curve[curve.length - 1], t, d]);
   }
+  cancelAndHoldAtTime?: (t: number) => void;
   cancelScheduledValues(t: number): void {
     this.calls.push(['cancel', t]);
   }
@@ -44,6 +46,13 @@ export class FakeNode implements NodeLike {
   }
 }
 
+export class FakeCompressor extends FakeNode implements CompressorNodeLike {
+  readonly threshold = new FakeParam(-24);
+  readonly knee = new FakeParam(30);
+  readonly ratio = new FakeParam(12);
+  readonly attack = new FakeParam(0.003);
+  readonly release = new FakeParam(0.25);
+}
 export class FakeGain extends FakeNode implements GainNodeLike {
   readonly gain = new FakeParam(1);
 }
@@ -76,7 +85,7 @@ export class FakeContext implements ContextLike {
   gains: FakeGain[] = [];
   panners: FakePanner[] = [];
   sources: FakeSource[] = [];
-  compressors: FakeNode[] = [];
+  compressors: FakeCompressor[] = [];
   decoded: ArrayBuffer[] = [];
   /** Decoding throws for byte arrays that start with 0xff. */
   calls: string[] = [];
@@ -95,8 +104,8 @@ export class FakeContext implements ContextLike {
     this.sources.push(s);
     return s;
   }
-  createDynamicsCompressor(): NodeLike {
-    const c = new FakeNode();
+  createDynamicsCompressor(): CompressorNodeLike {
+    const c = new FakeCompressor();
     this.compressors.push(c);
     return c;
   }

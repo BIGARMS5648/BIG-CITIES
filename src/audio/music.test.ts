@@ -151,18 +151,107 @@ describe('music player', () => {
     expect(player.current).not.toBeNull();
   });
 
-  it('pause fades out and play resumes with a new track', async () => {
+  it('pause fades out and play resumes the same track at the same offset', async () => {
     const { player, ctx } = setup([track('a'), track('b')]);
     player.play();
     await flush();
+    const id = player.current!.id;
+    player.update(12.5);
     player.pause();
     expect(player.current).toBeNull();
     expect(ctx.sources[0].stopArgs).not.toBeNull();
-    player.update(100);
+    player.update(100); // ignored while paused
     await flush();
     expect(ctx.sources).toHaveLength(1);
     player.play();
     await flush();
     expect(ctx.sources).toHaveLength(2);
+    expect(player.current!.id).toBe(id);
+    expect(ctx.sources[1].startArgs).toEqual([0, 12.5]);
+    const fade = ctx.gains[1].gain.calls.find((c) => c[0] === 'curve')!;
+    expect(fade[4]).toBeLessThan(CROSSFADE_SECONDS); // short fade-in
+    // Resume then continues the timeline from the offset.
+    player.update(14); // 26.5 s: not yet within 2 s of the 30 s end
+    await flush();
+    expect(ctx.sources).toHaveLength(2);
+    player.update(1.6); // 28.1 s: crossfade to the next track begins
+    await flush();
+    expect(ctx.sources).toHaveLength(3);
+  });
+
+  it('next() after pause skips instead of resuming', async () => {
+    const { player, ctx } = setup([track('a'), track('b')]);
+    player.play();
+    await flush();
+    const id = player.current!.id;
+    player.pause();
+    player.next();
+    await flush();
+    expect(player.current!.id).not.toBe(id);
+    expect(ctx.sources[1].startArgs).toEqual([0, 0]);
+  });
+
+  it('skips a track that fails to load, and stops once every track failed', async () => {
+    const ctx = new FakeContext();
+    const loads: string[] = [];
+    const bad = new Set(['a.mp3']);
+    const player = createMusicPlayer({
+      host: () => ({ ctx, out: ctx.destination }),
+      tracks: [track('a'), track('b'), track('c')],
+      load: async (f) => (loads.push(f), bad.has(f) ? null : { duration: 30 }),
+      random: seeded(3),
+    });
+    for (let i = 0; i < 4; i++) {
+      player.next();
+      await flush();
+      expect(player.current).not.toBeNull(); // a bad pick falls through to a good one
+    }
+    expect(ctx.sources.length).toBe(4);
+
+    // All broken: tries each track once and stops (no spin).
+    const ctx2 = new FakeContext();
+    const loads2: string[] = [];
+    const p2 = createMusicPlayer({
+      host: () => ({ ctx: ctx2, out: ctx2.destination }),
+      tracks: [track('a'), track('b'), track('c')],
+      load: async (f) => (loads2.push(f), null),
+      random: seeded(3),
+    });
+    p2.play();
+    await flush();
+    expect(loads2).toHaveLength(3);
+    expect(new Set(loads2).size).toBe(3);
+    expect(p2.current).toBeNull();
+    expect(ctx2.sources).toHaveLength(0);
+  });
+
+  it('anchors the gain before fading out, so a fade-in cut short does not jump', async () => {
+    const { player, ctx } = setup([track('a'), track('b')]);
+    player.play();
+    await flush();
+    ctx.currentTime = 0.5;
+    ctx.gains[0].gain.value = 0.4; // level reached mid fade-in
+    player.next();
+    await flush();
+    const names = ctx.gains[0].gain.calls.map((c) => c[0]);
+    expect(names.slice(-3)).toEqual(['cancel', 'set', 'curve']);
+    const set = ctx.gains[0].gain.calls.filter((c) => c[0] === 'set').pop()!;
+    expect(set.slice(1)).toEqual([0.4, 0.5]);
+    const curve = ctx.gains[0].gain.calls.filter((c) => c[0] === 'curve').pop()!;
+    expect(curve[1]).toBeCloseTo(0.4, 6); // fade-out starts from the current level
+    expect(curve[2]).toBe(0);
+  });
+
+  it('uses cancelAndHoldAtTime when the param supports it', async () => {
+    const { player, ctx } = setup([track('a'), track('b')]);
+    player.play();
+    await flush();
+    const param = ctx.gains[0].gain;
+    param.cancelAndHoldAtTime = (t: number) => void param.calls.push(['hold', t]);
+    player.next();
+    await flush();
+    const names = param.calls.map((c) => c[0]);
+    expect(names.slice(-2)).toEqual(['hold', 'curve']);
+    expect(names.filter((n) => n === 'cancel')).toHaveLength(0);
   });
 });

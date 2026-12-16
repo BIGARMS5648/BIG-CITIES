@@ -213,12 +213,29 @@ export function createAudioEngine(baseUrl: string, options: EngineOptions = {}):
     ambience,
     unlock() {
       if (disposed) return Promise.resolve();
-      unlockPromise ??= (async () => {
+      if (unlockPromise) {
+        // A first attempt outside a real gesture can leave the context suspended: retry.
+        return unlockPromise.then(async () => {
+          if (!ctx || disposed || ctx.state === 'running' || visibility?.hidden) return;
+          try {
+            await ctx.resume();
+          } catch (err) {
+            console.warn('audio: cannot start the audio context', err);
+          }
+        });
+      }
+      unlockPromise = (async () => {
         const c = createContext();
         ctx = c;
         const master = c.createGain();
         master.gain.value = sliderToGain(volumes.master);
+        // Safety limiter only: assets sit near -3 dBFS, so it must stay out of the way until peaks.
         const limiter = c.createDynamicsCompressor();
+        limiter.threshold.value = -3;
+        limiter.knee.value = 6;
+        limiter.ratio.value = 4;
+        limiter.attack.value = 0.003;
+        limiter.release.value = 0.25;
         master.connect(limiter);
         limiter.connect(c.destination);
         buses.set('master', master);

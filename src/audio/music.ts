@@ -2,7 +2,7 @@ import type { MusicMood, MusicTrack } from '../content/music';
 import type { BufferLike, ContextLike, GainNodeLike, NodeLike, SourceNodeLike } from './webaudio';
 
 export interface MusicPlayer {
-  /** Starts (or restarts after `pause`) the shuffled playlist. */
+  /** Starts the shuffled playlist, or continues the paused track where it stopped. */
   play(): void;
   pause(): void;
   /** Skips to the next track with a crossfade. */
@@ -13,6 +13,7 @@ export interface MusicPlayer {
 }
 
 export const CROSSFADE_SECONDS = 2;
+const RESUME_FADE_SECONDS = 0.3;
 
 /** Shuffled order of `tracks` that never starts with `avoidFirst` (when there is a choice). */
 export function shufflePlaylist<T extends { id: string }>(
@@ -48,15 +49,17 @@ interface Playing {
   src: SourceNodeLike;
   gain: GainNodeLike;
   duration: number;
+  /** Real buffer length (`duration` is set to Infinity once the next track was requested). */
+  length: number;
   elapsed: number;
 }
 
-function equalPowerCurve(fadeIn: boolean): Float32Array {
+function equalPowerCurve(fadeIn: boolean, scale = 1): Float32Array {
   const n = 64;
   const c = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const t = i / (n - 1);
-    c[i] = fadeIn ? Math.sin((t * Math.PI) / 2) : Math.cos((t * Math.PI) / 2);
+    c[i] = scale * (fadeIn ? Math.sin((t * Math.PI) / 2) : Math.cos((t * Math.PI) / 2));
   }
   c[fadeIn ? 0 : n - 1] = 0; // exact silence at the quiet end
   return c;
@@ -89,8 +92,16 @@ export function createMusicPlayer(deps: MusicDeps): MusicController {
   const fadeOut = (p: Playing, ctx: ContextLike, seconds: number): void => {
     const now = ctx.currentTime;
     p.src.onended = null;
-    p.gain.gain.cancelScheduledValues(now);
-    p.gain.gain.setValueCurveAtTime(equalPowerCurve(false), now, seconds);
+    // Anchor at the level reached so far, so cutting a fade-in short does not jump.
+    const param = p.gain.gain;
+    const level = param.value;
+    if (param.cancelAndHoldAtTime) {
+      param.cancelAndHoldAtTime(now);
+    } else {
+      param.cancelScheduledValues(now);
+      param.setValueAtTime(level, now);
+    }
+    param.setValueCurveAtTime(equalPowerCurve(false, level), now, seconds);
     p.src.stop(now + seconds + 0.05);
     p.src.onended = () => {
       p.src.disconnect();
@@ -98,24 +109,33 @@ export function createMusicPlayer(deps: MusicDeps): MusicController {
     };
   };
 
-  const start = (track: MusicTrack): void => {
+  let failures = 0; // consecutive tracks that failed to load
+  let resumeAt: { track: MusicTrack; offset: number } | null = null;
+
+  const start = (track: MusicTrack, offset = 0, fadeSeconds = CROSSFADE_SECONDS): void => {
     const my = ++token;
     void deps.load(track.file).then((buffer) => {
       const host = deps.host();
-      if (my !== token || !buffer || !host || !wanted) return;
+      if (my !== token || !host || !wanted) return;
+      if (!buffer) {
+        // Skip a broken track, but give up once every track has failed in a row.
+        if (++failures < deps.tracks.length) advance();
+        return;
+      }
+      failures = 0;
       const { ctx, out } = host;
       const gain = ctx.createGain();
-      gain.gain.setValueCurveAtTime(equalPowerCurve(true), ctx.currentTime, CROSSFADE_SECONDS);
+      gain.gain.setValueCurveAtTime(equalPowerCurve(true), ctx.currentTime, fadeSeconds);
       gain.connect(out);
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       src.connect(gain);
-      const p: Playing = { track, src, gain, duration: buffer.duration, elapsed: 0 };
+      const p: Playing = { track, src, gain, duration: buffer.duration, length: buffer.duration, elapsed: offset };
       src.onended = () => {
         if (playing === p) advance();
       };
       if (playing) fadeOut(playing, ctx, CROSSFADE_SECONDS);
-      src.start();
+      src.start(0, offset);
       playing = p;
     });
   };
@@ -126,23 +146,40 @@ export function createMusicPlayer(deps: MusicDeps): MusicController {
     if (t) start(t);
   };
 
+  const begin = (): void => {
+    if (playing || !deps.host()) return;
+    if (resumeAt) {
+      const r = resumeAt;
+      resumeAt = null;
+      start(r.track, r.offset, RESUME_FADE_SECONDS);
+    } else {
+      advance();
+    }
+  };
+
   return {
     get current() {
       return playing?.track ?? null;
     },
     play() {
       wanted = true;
-      if (!playing) advance();
+      failures = 0;
+      begin();
     },
     pause() {
       wanted = false;
       token++;
       const host = deps.host();
-      if (playing && host) fadeOut(playing, host.ctx, 0.3);
+      if (playing && host) {
+        fadeOut(playing, host.ctx, RESUME_FADE_SECONDS);
+        resumeAt = { track: playing.track, offset: Math.min(playing.elapsed, Math.max(0, playing.length - 0.1)) };
+      }
       playing = null;
     },
     next() {
       wanted = true;
+      resumeAt = null;
+      failures = 0;
       advance();
     },
     setMood(m) {
@@ -160,7 +197,7 @@ export function createMusicPlayer(deps: MusicDeps): MusicController {
       }
     },
     attach() {
-      if (wanted && !playing) advance();
+      if (wanted) begin();
     },
   };
 }

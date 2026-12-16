@@ -8,6 +8,8 @@ export interface ParamLike {
   linearRampToValueAtTime(v: number, t: number): unknown;
   setValueCurveAtTime(curve: Float32Array, t: number, duration: number): unknown;
   cancelScheduledValues(t: number): unknown;
+  /** Where supported: cancels scheduled changes but keeps the value reached at `t`. */
+  cancelAndHoldAtTime?(t: number): unknown;
 }
 export interface NodeLike {
   connect(dest: NodeLike): unknown;
@@ -15,6 +17,13 @@ export interface NodeLike {
 }
 export interface GainNodeLike extends NodeLike {
   readonly gain: ParamLike;
+}
+export interface CompressorNodeLike extends NodeLike {
+  readonly threshold: ParamLike;
+  readonly knee: ParamLike;
+  readonly ratio: ParamLike;
+  readonly attack: ParamLike;
+  readonly release: ParamLike;
 }
 export interface PannerNodeLike extends NodeLike {
   readonly pan: ParamLike;
@@ -37,7 +46,7 @@ export interface ContextLike {
   createGain(): GainNodeLike;
   createStereoPanner(): PannerNodeLike;
   createBufferSource(): SourceNodeLike;
-  createDynamicsCompressor(): NodeLike;
+  createDynamicsCompressor(): CompressorNodeLike;
   decodeAudioData(data: ArrayBuffer): Promise<BufferLike>;
   resume(): Promise<void>;
   suspend(): Promise<void>;
