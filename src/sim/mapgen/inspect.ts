@@ -546,8 +546,23 @@ export function startProblems(m: GeneratedMap, preset: MapPresetId, shore = true
 }
 
 /** Every hard rule from the generator's contract; empty when the map is valid. */
+/** A parcel counts as drowned when more than this share of it is water. */
+export const DROWNED_SHARE = 0.85;
+
+/** How many parcels besides the start parcel may be drowned: some on bay and islands, none elsewhere. */
+export function maxDrownedParcels(preset: MapPresetId): number {
+  return preset === 'bay' || preset === 'islands' ? 6 : 0;
+}
+
+/** Parcels other than the start parcel that are more than `DROWNED_SHARE` water. */
+export function drownedParcels(m: GeneratedMap): number {
+  return parcelWaterShares(m).filter((s, i) => i !== START_PARCEL && s > DROWNED_SHARE).length;
+}
+
 export function hardRuleViolations(m: GeneratedMap, preset: MapPresetId): string[] {
   const v = [...startProblems(m, preset), ...entryProblems(m).slice(0, 5), ...terrainWaterProblems(m)];
+  const drowned = drownedParcels(m);
+  if (drowned > maxDrownedParcels(preset)) v.push(`${drowned} drowned parcels (max ${maxDrownedParcels(preset)})`);
   for (let i = 0; i < N; i++) {
     if (m.water[i] !== NONE && m.feature[i] !== Feature.None) { v.push(`feature on water at ${tileX(i)},${tileZ(i)}`); break; }
   }

@@ -7,7 +7,7 @@ import { DX, DZ, Feature, Ground, MAP_H, MAP_W, PARCEL, Resource, Water } from '
 import { generate, type GeneratedMap } from '../src/sim/mapgen/generate';
 import { corridorTile, STRIP } from '../src/sim/mapgen/corridor';
 import {
-  START_CONNECTED_MIN, START_SHORE_MIN, START_WATER_MAX, flatShareOfStartParcel, hardRuleViolations,
+  START_CONNECTED_MIN, START_SHORE_MIN, START_WATER_MAX, flatShareOfStartParcel, hardRuleViolations, hashGenerated,
   landmassSizes, levelHistogram, longestStraightEdge, outerIslands, parcelWaterShares, resourceCounts,
   riverShapeStats, riverStats, startWaterAccess, waterShare,
 } from '../src/sim/mapgen/inspect';
@@ -97,7 +97,7 @@ function stats(p: MapPresetId, seed: number, m: GeneratedMap, ms: number): strin
   const edge = ['N', 'E', 'S', 'W'][m.entry.dir];
   const ex = m.entry.idx % MAP_W, ez = (m.entry.idx / MAP_W) | 0;
   const lines = [
-    `${p} seed=${seed} ${ms.toFixed(0)}ms entry=(${ex},${ez}) dir=${edge} len=${m.entry.length}`,
+    `${p} seed=${seed} attempt=${m.attempt} hash=${hashGenerated(m)} ${ms.toFixed(0)}ms entry=(${ex},${ez}) dir=${edge} len=${m.entry.length}`,
     `  levels=${levelHistogram(m).join(',')} sea=${(100 * waterShare(m, Water.Sea)).toFixed(1)}% lake=${(100 * waterShare(m, Water.Lake)).toFixed(1)}%`,
     `  rivers=${rs.rivers} tiles=${rs.tiles} longest=${rs.longest} drops=${rs.drops} flatStart=${flatShareOfStartParcel(m).toFixed(3)} drowned=${drowned}`,
     `  resources fertile=${rc[Resource.Fertile]} forest=${rc[Resource.Forest]} ore=${rc[Resource.Ore]} fish=${rc[Resource.Fish]} landmasses=${landmassSizes(m).filter((s) => s >= 60).length}`,

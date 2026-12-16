@@ -16,7 +16,7 @@ import { Rng } from '../rng';
 import { START_HI, START_LO, STRIP, corridorMask, corridorProfile, corridorTile, type MapEntry } from './corridor';
 import { PLANNERS, basin, blendStart, entrySide, startLevelOf } from './fields';
 import * as G from './grid';
-import { riverShapeStats, startProblems, terrainWaterProblems } from './inspect';
+import { hardRuleViolations, riverShapeStats, startProblems, terrainWaterProblems } from './inspect';
 import { noiseField, smoothstep } from './noise';
 import type { MapPresetId } from './presets';
 import { layRivers, type RiverSpec } from './rivers';
@@ -36,6 +36,51 @@ export interface GeneratedMap {
   height: Uint8Array; water: Uint8Array; flow: Uint8Array; ground: Uint8Array;
   resource: Uint8Array; feature: Uint8Array;
   entry: MapEntry;
+  /** The seed that was asked for (also on a re-rolled map). */
+  seed: number;
+  /** 0 for a first-try map; k when the k-th re-roll was the first to keep every hard rule. */
+  attempt: number;
+}
+
+/** Attempts per map: the requested seed, then re-rolls with seeds derived from it. */
+export const MAX_ATTEMPTS = 6;
+
+/** No attempt for this seed and preset kept every hard rule. */
+export class MapGenError extends Error {
+  constructor(readonly seed: number, readonly preset: MapPresetId, readonly violations: string[]) {
+    super(`map generation failed for ${preset} seed ${seed} after ${MAX_ATTEMPTS} attempts: ${violations.slice(0, 5).join('; ')}`);
+    this.name = 'MapGenError';
+  }
+}
+
+/** One build of a map from a seed; `missed` lists required rivers that could not be laid. */
+export interface BuiltMap { map: GeneratedMap; missed: number[] }
+export type BuildAttempt = (seed: number, preset: MapPresetId) => BuiltMap;
+
+/** Seed of attempt `attempt` (attempt 0 is the requested seed itself). */
+export function attemptSeed(seed: number, attempt: number): number {
+  return attempt === 0 ? seed : Math.floor(new Rng(seed).fork(`reroll:${attempt}`).next() * 2 ** 32) >>> 0;
+}
+
+/**
+ * A map for (seed, preset) that keeps every hard rule. Attempt 0 builds from the seed itself;
+ * when it misses a required river or breaks a hard rule, the map is rebuilt from seeds derived
+ * from (seed, attempt), deterministically, up to `MAX_ATTEMPTS` in all; then `MapGenError`.
+ */
+export function generate(seed: number, preset: MapPresetId): GeneratedMap {
+  return generateWith(seed, preset, buildMap);
+}
+
+/** `generate` with the build step injected (tests drive the re-roll path with it). */
+export function generateWith(seed: number, preset: MapPresetId, build: BuildAttempt): GeneratedMap {
+  let last: string[] = [];
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const { map, missed } = build(attemptSeed(seed, attempt), preset);
+    const problems = [...missed.map((n) => `required river ${n} not laid`), ...hardRuleViolations(map, preset)];
+    if (problems.length === 0) return { ...map, seed, attempt };
+    last = problems;
+  }
+  throw new MapGenError(seed, preset, last);
 }
 
 /** Rivers keep this far from the map edge (the rule is 3; one more for margin). */
@@ -47,7 +92,8 @@ const MAX_EDGE_RUN = 11;
 /** Centre of the start parcel along either axis. */
 const START_C = (START_LO + START_HI - 1) / 2;
 
-export function generate(seed: number, preset: MapPresetId): GeneratedMap {
+/** One attempt: the whole pipeline from one seed, unchecked. */
+export function buildMap(seed: number, preset: MapPresetId): BuiltMap {
   const rng = new Rng(seed);
   const plan = PLANNERS[preset](rng.fork(`plan:${preset}`));
   const { field, entry } = plan;
@@ -90,7 +136,7 @@ export function generate(seed: number, preset: MapPresetId): GeneratedMap {
   }
   const flow = new Uint8Array(N_TILES);
   const probe: GeneratedMap = {
-    height, water, flow, ground: new Uint8Array(N_TILES), resource: new Uint8Array(N_TILES), feature: new Uint8Array(N_TILES), entry,
+    height, water, flow, ground: new Uint8Array(N_TILES), resource: new Uint8Array(N_TILES), feature: new Uint8Array(N_TILES), entry, seed, attempt: 0,
   };
   const check = (required: boolean) => {
     const out = [...terrainWaterProblems(probe), ...startProblems(probe, preset, required)];
@@ -100,7 +146,7 @@ export function generate(seed: number, preset: MapPresetId): GeneratedMap {
   const specs: RiverSpec[] = plan.rivers.map(({ throughStart, ...r }) => ({
     ...r, required: throughStart, via: throughStart ? startVias(plan.startSides ?? [0, 1, 2, 3].filter((d) => d !== entrySide(entry))) : undefined,
   }));
-  layRivers({ height, water, flow, lock, forbidden, check }, specs, rng.fork('rivers'));
+  const { missed } = layRivers({ height, water, flow, lock, forbidden, check }, specs, rng.fork('rivers'));
 
   // Rivers and shores leave new straight edges; break those too, never touching water or its banks.
   for (let i = 0; i < N_TILES; i++) {
@@ -115,7 +161,7 @@ export function generate(seed: number, preset: MapPresetId): GeneratedMap {
 
   const clear = corridorMask(entry, STRIP);
   const { ground, feature, resource } = paintSurface({ height, water, clear, start }, rng.fork('surface'), plan.style);
-  return { height, water, flow, ground, resource, feature, entry: { ...entry } };
+  return { map: { height, water, flow, ground, resource, feature, entry: { ...entry }, seed, attempt: 0 }, missed };
 }
 
 /** Points in the side bands of the start parcel, 5 tiles in from each given side. */

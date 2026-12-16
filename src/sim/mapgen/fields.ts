@@ -13,7 +13,9 @@ import type { LakeSite } from './water';
 
 // Module-local copies of hot constants: some loaders turn imported bindings into getter
 // calls, which is far too slow inside per-tile loops.
-const { MAP_H, MAP_W, PARCEL } = T;
+const { MAP_H, MAP_W, PARCEL, START_PARCEL } = T;
+/** Tile at the start parcel's centre. */
+const START_C_TILE = ((START_LO + START_HI) >> 1) * T.MAP_W + ((START_LO + START_HI) >> 1);
 const { N_TILES } = G;
 
 /** A river as planned; `throughStart` rivers pass through a side band of the start parcel. */
@@ -66,6 +68,86 @@ export function basin(field: Float32Array, site: LakeSite, level: number): void 
 }
 
 /** Raises a rounded hill of `rise` levels over radius `r` (rocky knolls, island peaks). */
+/** Share of each parcel whose field is land (>= 0), sampled every other tile. */
+function landShares(field: Float32Array): number[] {
+  const out: number[] = [];
+  for (let p = 0; p < 25; p++) {
+    const px = p % 5, pz = (p / 5) | 0;
+    let n = 0, t = 0;
+    for (let z = pz * PARCEL; z < (pz + 1) * PARCEL; z += 2) {
+      for (let x = px * PARCEL; x < (px + 1) * PARCEL; x += 2) { t++; if (field[z * MAP_W + x] >= 0) n++; }
+    }
+    out.push(n / t);
+  }
+  return out;
+}
+
+/** Parcels the drowned-parcel rule cannot spare: below this land share in the field they end up drowned. */
+const AFLOAT_SHARE = 0.15;
+/** A headland stops growing a parcel once it reaches this land share (margin over AFLOAT_SHARE). */
+const AFLOAT_TARGET = 0.27;
+
+/**
+ * Keeps all but `maxDrowned` outer parcels afloat by construction: while too many parcels hold
+ * less than AFLOAT_SHARE land, the main landmass (the one under the start parcel) grows a lobed
+ * headland toward the cheapest such parcel. The start parcel and its four neighbours are never
+ * targets and start-parcel tiles never change (bay coves and start lakes stay). Uses `rng` only
+ * when a headland is needed, so maps that already comply are unchanged.
+ */
+function keepParcelsAfloat(field: Float32Array, maxDrowned: number, rng: Rng): void {
+  const near = new Set([START_PARCEL, START_PARCEL - 1, START_PARCEL + 1, START_PARCEL - 5, START_PARCEL + 5]);
+  const tried = new Set<number>();
+  let sub: Rng | null = null;
+  for (let round = 0; round < 8; round++) {
+    const shares = landShares(field);
+    const risky = shares.map((s, p) => ({ s, p })).filter(({ s, p }) => p !== START_PARCEL && s < AFLOAT_SHARE);
+    if (risky.length <= maxDrowned) return;
+    const cands = risky.filter(({ p }) => !near.has(p) && !tried.has(p)).sort((a, b) => b.s - a.s || a.p - b.p);
+    if (cands.length === 0) return;
+    const target = cands[0].p;
+    tried.add(target);
+    sub ??= rng.fork('afloat');
+    // The main landmass: land 4-connected to the start parcel's centre.
+    const main = new Uint8Array(N_TILES), stack: number[] = [START_C_TILE];
+    main[START_C_TILE] = 1;
+    while (stack.length) {
+      const i = stack.pop()!, x = i % MAP_W, z = (i / MAP_W) | 0;
+      for (const j of [x > 0 ? i - 1 : -1, x < MAP_W - 1 ? i + 1 : -1, z > 0 ? i - MAP_W : -1, z < MAP_H - 1 ? i + MAP_W : -1]) {
+        if (j >= 0 && !main[j] && field[j] >= 0.3) { main[j] = 1; stack.push(j); }
+      }
+    }
+    const cx = (target % 5) * PARCEL + 24, cz = ((target / 5) | 0) * PARCEL + 24;
+    let ax = -1, az = -1, best = Infinity;
+    for (let i = 0; i < N_TILES; i++) {
+      if (!main[i]) continue;
+      const d = Math.hypot((i % MAP_W) - cx, ((i / MAP_W) | 0) - cz);
+      if (d < best) { best = d; ax = i % MAP_W; az = (i / MAP_W) | 0; }
+    }
+    if (ax < 0) continue;
+    // Grow the headland step by step along the line from the shore to the parcel centre.
+    const sNoise = sub.int(2 ** 31), r = 9 + sub.int(4);
+    for (let reach = 0.35; reach <= 1.001; reach += 0.13) {
+      const tx = ax + (cx - ax) * reach, tz = az + (cz - az) * reach;
+      const lx = tx - ax, lz = tz - az, len2 = Math.max(1, lx * lx + lz * lz);
+      const x0 = Math.max(0, Math.floor(Math.min(ax, tx) - 2 * r)), x1 = Math.min(MAP_W - 1, Math.ceil(Math.max(ax, tx) + 2 * r));
+      const z0 = Math.max(0, Math.floor(Math.min(az, tz) - 2 * r)), z1 = Math.min(MAP_H - 1, Math.ceil(Math.max(az, tz) + 2 * r));
+      for (let z = z0; z <= z1; z++) {
+        for (let x = x0; x <= x1; x++) {
+          if (x >= START_LO && x < START_HI && z >= START_LO && z < START_HI) continue;
+          const t = clamp(((x - ax) * lx + (z - az) * lz) / len2, 0, 1);
+          const d = Math.hypot(x - ax - t * lx, z - az - t * lz);
+          // Lobed outline, a bulb at the tip.
+          const rr = r * (0.75 + 0.5 * fbm(x, z, sNoise, 1 / 14, 2)) * (0.8 + 0.35 * t);
+          const f = Math.min(1.4, (1 - d / rr) * 3 - 0.4);
+          const i = z * MAP_W + x;
+          if (f > field[i]) field[i] = f;
+        }
+      }
+      if (landShares(field)[target] >= AFLOAT_TARGET) break;
+    }
+  }
+}
+
 function knoll(field: Float32Array, cx: number, cz: number, r: number, rise: number): void {
   for (let z = Math.max(0, cz - r); z <= Math.min(MAP_H - 1, cz + r); z++) {
     for (let x = Math.max(0, cx - r); x <= Math.min(MAP_W - 1, cx + r); x++) {
@@ -248,6 +330,8 @@ function bay(rng: Rng): Plan {
       }
     }
   }
+  // One parcel of margin under the drowned-parcel limit (6), for rivers and shore smoothing.
+  keepParcelsAfloat(field, 5, rng);
   return {
     field, entry, startLevels: [1, 2], lakes: [],
     // The start plateau leaves the seaward band of the parcel to the shore.
@@ -454,6 +538,7 @@ function islands(rng: Rng): Plan {
     knoll(field, px, pz, 24, 3.4);
     break;
   }
+  keepParcelsAfloat(field, 5, rng);
   // The main island's fresh water is a lake at the start level, touching the start parcel.
   const lakes: LakeSite[] = [];
   return {

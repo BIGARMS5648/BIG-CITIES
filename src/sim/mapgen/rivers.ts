@@ -86,7 +86,10 @@ export interface RiverSpec {
   wide2: number;
   /** Widen the last tiles before a sea or lake mouth by one. */
   flare: boolean;
-  /** Required: a river that cannot be laid makes `layRivers` report it. */
+  /**
+   * Required: start-water rules are checked when it is laid, and if it cannot be laid its index
+   * is listed in `layRivers`' `missed`; `generate` then re-rolls the map.
+   */
   required?: boolean;
 }
 
@@ -103,12 +106,23 @@ export interface RiverInput {
 interface Sample { x: number; z: number; dx: number; dz: number; w: number }
 
 /** Lays the rivers in order (later ones may join earlier ones). Returns how many were laid. */
-export function layRivers(inp: RiverInput, specs: RiverSpec[], rng: Rng): number {
+export interface LayResult {
+  /** Rivers laid. */
+  laid: number;
+  /** Indices of `required` specs that could not be laid. */
+  missed: number[];
+}
+
+export function layRivers(inp: RiverInput, specs: RiverSpec[], rng: Rng): LayResult {
   let laid = 0;
+  const missed: number[] = [];
   // How far each river tile sits from its centreline (flow prefers central tiles).
   const courses: Courses = { off: new Float32Array(N).fill(2), along: new Float32Array(N), id: new Int16Array(N).fill(-1), next: new Int32Array(N).fill(-1) };
-  specs.forEach((spec, n) => { if (layOne(inp, spec, rng.fork(`river:${n}`), courses, laid)) laid++; });
-  return laid;
+  specs.forEach((spec, n) => {
+    if (layOne(inp, spec, rng.fork(`river:${n}`), courses, laid)) laid++;
+    else if (spec.required) missed.push(n);
+  });
+  return { laid, missed };
 }
 
 /** Per river tile: distance from its centreline, position along it (downstream grows), river id. */

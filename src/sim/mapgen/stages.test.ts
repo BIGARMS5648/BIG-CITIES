@@ -13,7 +13,7 @@ const N = MAP_W * MAP_H;
 const flatMap = (): GeneratedMap => ({
   height: new Uint8Array(N).fill(1), water: new Uint8Array(N), flow: new Uint8Array(N),
   ground: new Uint8Array(N), resource: new Uint8Array(N), feature: new Uint8Array(N),
-  entry: makeEntry(Dir.S, 120),
+  entry: makeEntry(Dir.S, 120), seed: 0, attempt: 0,
 });
 
 describe('inspect helpers catch broken maps', () => {
@@ -135,7 +135,7 @@ describe('water', () => {
     const m = { ...flatMap(), height, water, flow, entry: makeEntry(Dir.S, 120) };
     // The corridor here crosses the sea strip, so only the river rules are of interest.
     const check = () => riverProblems(m).filter((p) => !p.includes('corridor'));
-    const laid = layRivers({ height, water, flow, lock: new Int16Array(N).fill(-1), forbidden, check }, [
+    const { laid } = layRivers({ height, water, flow, lock: new Int16Array(N).fill(-1), forbidden, check }, [
       { minLength: 60, maxLength: 220, minSourceLevel: 3, wide3: 0.4, wide2: 0.3, flare: true },
       { minLength: 40, maxLength: 220, minSourceLevel: 3, wide3: 0, wide2: 0.3, flare: false },
     ], new Rng(3));
