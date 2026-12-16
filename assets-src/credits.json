@@ -414,6 +414,21 @@
       ]
     },
     {
+      "id": "ui-pack-sci-fi",
+      "title": "UI Pack Sci-Fi",
+      "author": "Kenney (www.kenney.nl)",
+      "source": "https://kenney.nl/assets/ui-pack-sci-fi",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "ui/scifi-blue/**",
+        "ui/scifi-green/**",
+        "ui/scifi-grey/**",
+        "ui/scifi-red/**",
+        "ui/scifi-yellow/**"
+      ]
+    },
+    {
       "id": "game-icons",
       "title": "Game Icons",
       "author": "Kenney (www.kenney.nl)",

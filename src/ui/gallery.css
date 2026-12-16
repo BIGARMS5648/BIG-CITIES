@@ -1,0 +1,216 @@
+/* Layout and test backdrops for the component gallery only (not part of the kit). */
+.gal {
+  min-height: 100vh;
+  padding: 24px;
+  color: #fff;
+  font-family: var(--bc-font);
+  background: #1b2230;
+}
+.gal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 20px;
+}
+.gal-h1 {
+  margin: 0;
+  font: 700 28px/1.2 var(--bc-font-num);
+}
+.gal-hint {
+  margin: 4px 0 0;
+  color: #b8c2d6;
+}
+
+/* Mid-toned, photo-like backdrop: grass, forest and water. */
+.gal-stage {
+  position: relative;
+  padding: 24px;
+  border-radius: 12px;
+  margin-bottom: 24px;
+}
+.gal-stage--mid {
+  background:
+    radial-gradient(ellipse at 15% 20%, rgb(142 184 96 / 0.9), transparent 45%),
+    radial-gradient(ellipse at 80% 30%, rgb(46 110 140 / 0.9), transparent 50%),
+    radial-gradient(ellipse at 40% 85%, rgb(60 120 80 / 0.9), transparent 55%),
+    linear-gradient(160deg, #6b9a5b, #3f7c6c 45%, #2f6a8c 75%, #3a5a78);
+}
+.gal-stage--bright {
+  background:
+    radial-gradient(ellipse at 20% 25%, rgb(255 244 205 / 0.9), transparent 50%),
+    radial-gradient(ellipse at 85% 70%, rgb(210 235 250 / 0.95), transparent 55%),
+    linear-gradient(160deg, #eaf5dc, #d4ecf4 60%, #f4efd8);
+}
+.gal-stage__label {
+  position: absolute;
+  top: 8px;
+  right: 14px;
+  font-size: 13px;
+  opacity: 0.85;
+}
+.gal-stage--bright .gal-stage__label {
+  color: #3a4256;
+}
+
+.gal-section {
+  margin-bottom: 36px;
+}
+.gal-h2 {
+  margin: 0 0 14px;
+  color: #fff;
+  font: 700 18px/1 var(--bc-font);
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
+}
+.gal-gap {
+  height: 18px;
+}
+.gal-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  align-items: flex-end;
+}
+.gal-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+.gal-cell__label {
+  font-size: 13px;
+  color: #fff;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.55);
+}
+
+.gal-matrix {
+  display: grid;
+  grid-template-columns: 90px repeat(5, max-content);
+  gap: 14px 30px;
+  align-items: center;
+}
+.gal-matrix--icons {
+  grid-template-columns: 90px repeat(5, 90px);
+}
+.gal-colhead,
+.gal-rowhead {
+  font-size: 13px;
+  color: #fff;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.55);
+}
+
+.gal-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(280px, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+.gal-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+}
+.gal-controls .gal-stack,
+.gal-feedback .gal-stack {
+  align-items: stretch;
+}
+.gal-fill {
+  min-width: 0;
+}
+.gal-p {
+  margin: 0;
+  color: #262b3a;
+}
+.gal-strong {
+  font: 700 17px/1.4 var(--bc-font);
+  color: #262b3a;
+}
+
+.gal-panels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  align-items: flex-start;
+}
+.gal-w320 {
+  width: 320px;
+}
+.gal-tip {
+  width: 320px;
+  padding-top: 130px;
+}
+.gal-feedback {
+  display: grid;
+  grid-template-columns: 380px minmax(280px, 420px);
+  gap: 28px;
+  align-items: start;
+}
+
+.gal-contexts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.gal-contexts .gal-stage {
+  margin: 0;
+  min-height: 420px;
+}
+.gal-context {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  align-items: flex-start;
+  padding-top: 18px;
+}
+
+/* Mock top bar */
+.gal-topbar .bc-panel__body {
+  padding: 8px 14px calc(8px + var(--bc-lip));
+}
+.gal-topbar__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 24px;
+}
+.gal-stat {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+.gal-stat__k {
+  color: var(--bc-ink-soft);
+  font-weight: 600;
+}
+.gal-stat__v {
+  font: 400 18px/1 var(--bc-font-num);
+  font-variant-numeric: tabular-nums;
+  font-synthesis: none;
+}
+.gal-stat__v--money {
+  color: #0a6a40;
+}
+.gal-speed {
+  display: flex;
+  gap: 6px;
+}
+
+/* Mock budget */
+.gal-budget {
+  width: min(560px, 100%);
+}
+.gal-budget__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gal-budget__row {
+  display: grid;
+  grid-template-columns: 120px 1fr 120px;
+  gap: 14px;
+  align-items: center;
+}
+.gal-budget__label {
+  font-weight: 600;
+}

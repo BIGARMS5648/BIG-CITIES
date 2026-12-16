@@ -54,6 +54,7 @@ This file is generated from `assets-src/credits.json` by `npm run audit:credits 
 - **UI Audio** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/ui-audio)), downloaded 2026-12-16
 - **UI Pack** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/ui-pack)), downloaded 2026-12-16
 - **UI Pack Adventure** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/ui-pack-adventure)), downloaded 2026-12-16
+- **UI Pack Sci-Fi** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/ui-pack-sci-fi)), downloaded 2026-12-16
 - **Watercraft Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/watercraft-kit)), downloaded 2026-12-16
 
 ## OFL-1.1
