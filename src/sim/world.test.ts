@@ -3,6 +3,7 @@ import { Rng } from './rng';
 import { World } from './world';
 import { DeltaRecorder, transferablesOf } from './delta';
 import { hashWorld } from './hash';
+import { generate } from './mapgen/generate';
 import {
   Ctrl, Dir, MAP_H, MAP_W, Zone, inBounds, parcelOf, roadKey, tileIdx, tileX, tileZ,
   type Building, type RoadPiece,
@@ -61,7 +62,7 @@ describe('World', () => {
     expect(Array.from(w.owned).flatMap((v, i) => (v ? [i] : []))).toEqual([12]);
     expect(w.isOwned(tileIdx(120, 120))).toBe(true);
     expect(w.isOwned(tileIdx(0, 0))).toBe(false);
-    expect(w.entry).toEqual({ idx: 119, dir: Dir.S, length: 98 });
+    expect(w.entry).toEqual(generate(7, 'plains').entry);
   });
   test('empty has nothing', () => {
     const w = World.empty();
@@ -81,7 +82,9 @@ describe('World', () => {
   });
   test('groundY is height times LEVEL_H', () => {
     const w = World.create(1, 'plains');
-    expect(w.groundY(5)).toBe(0.5);
+    const raised = w.height.findIndex((h) => h === 2);
+    expect(raised).toBeGreaterThanOrEqual(0);
+    expect(w.groundY(raised)).toBe(1);
   });
 });
 
