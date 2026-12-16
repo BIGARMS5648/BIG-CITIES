@@ -13,7 +13,8 @@ export function hasWebGL2(canvas: Pick<HTMLCanvasElement, 'getContext'>): boolea
   }
 }
 
-export async function boot(doc: Document = document): Promise<void> {
+/** Creates #game and #ui; returns the canvas, or null when WebGL2 is missing (a notice is shown). */
+export async function boot(doc: Document = document): Promise<HTMLCanvasElement | null> {
   const canvas = doc.createElement('canvas');
   canvas.id = 'game';
   canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;display:block';
@@ -33,10 +34,29 @@ export async function boot(doc: Document = document): Promise<void> {
       notice.append(p);
     }
     ui.append(notice);
-    return;
+    return null;
   }
+  return canvas;
+}
+
+/** Temporary routing until the game shell lands: `?scene=<name>` (default terrain-valley) and `?quality=`. */
+export const DEFAULT_SCENE = 'terrain-valley';
+
+async function startScene(canvas: HTMLCanvasElement, search: string): Promise<void> {
+  const [{ runScene }, { parseQuality }] = await Promise.all([
+    import('./app/scenes'),
+    import('./render/quality'),
+    import('./app/scenes/index'),
+  ]);
+  const params = new URLSearchParams(search);
+  await runScene(params.get('scene') ?? DEFAULT_SCENE, {
+    canvas,
+    params,
+    quality: parseQuality(params.get('quality')),
+    assetsUrl: `${import.meta.env.BASE_URL}assets/`,
+  });
 }
 
 if (typeof document !== 'undefined') {
-  void boot();
+  void boot().then((canvas) => (canvas ? startScene(canvas, location.search) : undefined));
 }
