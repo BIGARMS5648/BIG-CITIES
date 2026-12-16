@@ -312,8 +312,8 @@ describe('audio engine: music and ambience wiring', () => {
     expect((src.outputs[0] as FakeGain).outputs).toEqual([busOf(ctx, 'ambience')]);
   });
 
-  it('requests nothing for the empty default content tables', async () => {
-    const { engine, fetched } = setup();
+  it('requests nothing when the content tables are empty', async () => {
+    const { engine, fetched } = setup({ tracks: [], ambienceFiles: {} });
     await engine.unlock();
     await flush();
     const before = fetched.length;

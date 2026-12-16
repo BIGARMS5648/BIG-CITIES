@@ -400,6 +400,82 @@
       "page": "https://kenney.nl/assets/music-jingles",
       "license": "CC0-1.0",
       "sha256": "b729ba57959bd58793d2c5cafa348aaf2655d354f3da35ec4729e03ec77197b8"
+    },
+    {
+      "slug": "lofi-compilation",
+      "kind": "music",
+      "page": "https://opengameart.org/content/lofi-compilation",
+      "license": "CC0-1.0",
+      "files": [
+        {
+          "url": "https://opengameart.org/sites/default/files/A%20cup%20of%20tea_0.mp3",
+          "sha256": "03f8128bfa193e9fee5f0647f189baeb7adbf2a1f7b0fecf849ad57e6355091c"
+        },
+        {
+          "url": "https://opengameart.org/sites/default/files/Florist_0.mp3",
+          "sha256": "c68ac934076d05883376badb440d945738b9e075d493e03d4d00e05354945738"
+        },
+        {
+          "url": "https://opengameart.org/sites/default/files/Countryside_0.mp3",
+          "sha256": "db4ecc6a540b08cfb8cc95c0703ee8616801db9d588f33686f9743f50955e442"
+        },
+        {
+          "url": "https://opengameart.org/sites/default/files/Cat%20caffe_0.mp3",
+          "sha256": "896b036154c439e0790fa821bf4a5a1d208d17954c8db1b10c72a6d053c7d3d9"
+        },
+        {
+          "url": "https://opengameart.org/sites/default/files/Bartender_0.mp3",
+          "sha256": "5cbbbe5058ed31d5a9288529ac7b4c3e16a440aad5a4b603bb8bc90df54708d4"
+        }
+      ]
+    },
+    {
+      "slug": "high-traffic-road-sounds",
+      "kind": "ambience",
+      "page": "https://opengameart.org/content/high-traffic-road-sounds",
+      "license": "CC0-1.0",
+      "files": [
+        {
+          "url": "https://opengameart.org/sites/default/files/gatve%20Varniu_2.ogg",
+          "sha256": "1c7ce49677ade7ebc4c7f3bd58657a730b892713382d197ea96a2c0f4ead0c51"
+        }
+      ]
+    },
+    {
+      "slug": "ambient-bird-sounds",
+      "kind": "ambience",
+      "page": "https://opengameart.org/content/ambient-bird-sounds",
+      "license": "CC0-1.0",
+      "files": [
+        {
+          "url": "https://opengameart.org/sites/default/files/birds-isaiah658_0.ogg",
+          "sha256": "359e4e3f9da9d75aac64cede511c7e3ef8b461f9d9f8c230f8f80e44c4b3e35f"
+        }
+      ]
+    },
+    {
+      "slug": "sea-and-river-wave-sounds",
+      "kind": "ambience",
+      "page": "https://opengameart.org/content/sea-and-river-wave-sounds",
+      "license": "CC0-1.0",
+      "files": [
+        {
+          "url": "https://opengameart.org/sites/default/files/VistulaShort_0.mp3",
+          "sha256": "8c24607e41edd6f018ec3582a07e5a8dbc57347276339cb68440951a0fb4cfb1"
+        }
+      ]
+    },
+    {
+      "slug": "wind1",
+      "kind": "ambience",
+      "page": "https://opengameart.org/content/wind1",
+      "license": "CC0-1.0",
+      "files": [
+        {
+          "url": "https://opengameart.org/sites/default/files/wind1.wav",
+          "sha256": "a2856f794fbf77e05f8241dc4adeade7f62fa21c3c9dc49f7725b6c6218060c3"
+        }
+      ]
     }
   ]
 }

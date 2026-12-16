@@ -5,12 +5,17 @@
 //
 // --update  accept a changed download and record its new sha256 (and version) in sources.json.
 // A source without a recorded sha256 is recorded on first fetch.
+//
+// Sources of kind "music" and "ambience" come from opengameart.org: each file listed in `files` is downloaded
+// (plain GET, generic browser User-Agent, at most one request per second, refused over 40 MB) to
+// .cache/dl/<slug>/<file>, nothing in there is executed, and its sha256 is checked or recorded.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractZip } from './lib/glbio.mjs';
+import { checkOgaSource, isOgaSource, localFileName, OGA_MAX_BYTES } from './lib/oga.mjs';
 
 // Node's fetch only honours HTTPS_PROXY when NODE_USE_ENV_PROXY is set at start-up.
 if ((process.env.HTTPS_PROXY || process.env.https_proxy) && !process.env.NODE_USE_ENV_PROXY) {
@@ -26,6 +31,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const SOURCES = path.join(ROOT, 'assets-src/sources.json');
 const RAW = path.join(ROOT, '.cache/raw');
 const EXTRACTED = path.join(ROOT, '.cache/extracted');
+const DL = path.join(ROOT, '.cache/dl');
 const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 /** Which archive entries to extract: model kits keep GLB/PNG models, support packs keep 2D art, fonts and audio. */
 const KEEP = {
@@ -41,7 +47,7 @@ async function get(url, referer) {
   let lastErr;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Referer: referer } });
+      const res = await fetch(url, { headers: referer ? { 'User-Agent': USER_AGENT, Referer: referer } : { 'User-Agent': USER_AGENT } });
       if (!res.ok) throw new Error(`HTTP ${res.status} for ${new URL(url).origin}${new URL(url).pathname}`);
       return res;
     } catch (err) {
@@ -60,6 +66,52 @@ async function download(source) {
   if (typeof link?.url !== 'string') throw new Error(`${source.slug}: download-link answer has no url`);
   await sleep(1000);
   return new Uint8Array(await (await get(link.url, page)).arrayBuffer());
+}
+
+let lastOgaRequest = 0;
+
+/** One opengameart.org file: at most one request per second, nothing but the User-Agent sent, size capped. */
+async function downloadOga(url) {
+  const wait = lastOgaRequest + 1100 - Date.now();
+  if (wait > 0) await sleep(wait);
+  lastOgaRequest = Date.now();
+  const res = await get(url);
+  const declared = Number(res.headers.get('content-length') ?? 0);
+  if (declared > OGA_MAX_BYTES) throw new Error(`${url}: ${declared} bytes is over the ${OGA_MAX_BYTES} byte limit`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.length > OGA_MAX_BYTES) throw new Error(`${url}: ${bytes.length} bytes is over the ${OGA_MAX_BYTES} byte limit`);
+  return bytes;
+}
+
+/** Downloads (or re-checks) every file of one opengameart.org source. Returns true when sources.json must be rewritten. */
+async function fetchOga(source, update) {
+  checkOgaSource(source);
+  const dir = path.join(DL, source.slug);
+  fs.mkdirSync(dir, { recursive: true });
+  let changed = false;
+  for (const f of source.files) {
+    const dest = path.join(dir, localFileName(f.url));
+    let bytes = fs.existsSync(dest) ? new Uint8Array(fs.readFileSync(dest)) : null;
+    let hash = bytes && sha256(bytes);
+    let state = 'cached';
+    if (!bytes || (f.sha256 && hash !== f.sha256)) {
+      bytes = await downloadOga(f.url);
+      hash = sha256(bytes);
+      state = 'downloaded';
+      if (f.sha256 && hash !== f.sha256 && !update) {
+        throw new Error(`${source.slug}: sha256 mismatch for ${path.basename(dest)}\n  expected ${f.sha256}\n  got      ${hash}\nThe file changed upstream. Check it, then run: npm run assets:fetch -- --update ${source.slug}`);
+      }
+      fs.writeFileSync(`${dest}.part`, bytes);
+      fs.renameSync(`${dest}.part`, dest);
+    }
+    if (f.sha256 !== hash) {
+      f.sha256 = hash;
+      changed = true;
+      state += ', sha256 recorded';
+    }
+    console.log(`${source.slug.padEnd(22)} ${path.basename(dest).padEnd(28)} ${state}  ${hash.slice(0, 12)}`);
+  }
+  return changed;
 }
 
 /** "City Kit Roads (2.2)" on the licence's title line → "2.2". */
@@ -83,6 +135,10 @@ async function main() {
 
   for (const source of doc.sources) {
     if (only.length && !only.includes(source.slug)) continue;
+    if (isOgaSource(source)) {
+      if (await fetchOga(source, update)) changed = true;
+      continue;
+    }
     const zipPath = path.join(RAW, `${source.slug}.zip`);
     let bytes = fs.existsSync(zipPath) ? new Uint8Array(fs.readFileSync(zipPath)) : null;
     let hash = bytes && sha256(bytes);

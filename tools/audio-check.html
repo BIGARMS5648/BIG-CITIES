@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>audio check</title>
+  </head>
+  <body>
+    <!-- Page for tools/audio-browser-check.mjs: the real audio engine on the real music and ambience files. -->
+    <button id="go" type="button">unlock audio</button>
+    <script type="module">
+      import { createAudioEngine } from '/src/audio/engine.ts';
+      import { AMBIENCE, MUSIC } from '/src/content/music.ts';
+      import { seamReport } from '/tools/assets/lib/seam.mjs';
+
+      const base = new URL('/assets/audio/', location.href).href;
+      const log = { decoded: {}, engineBuffers: [] };
+      window.__log = log;
+      let ctx = null;
+      const urlOf = new Map();
+
+      const engine = createAudioEngine(base, {
+        createContext: () => {
+          ctx = new AudioContext();
+          const decode = ctx.decodeAudioData.bind(ctx);
+          ctx.decodeAudioData = async (bytes) => {
+            const buf = await decode(bytes);
+            log.engineBuffers.push({ url: urlOf.get(bytes) ?? '?', duration: buf.duration, length: buf.length, channels: buf.numberOfChannels, sampleRate: buf.sampleRate });
+            return buf;
+          };
+          return ctx;
+        },
+        fetchBytes: async (url) => {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`);
+          const bytes = await res.arrayBuffer();
+          urlOf.set(bytes, url.slice(base.length));
+          return bytes;
+        },
+      });
+
+      document.getElementById('go').addEventListener('click', async () => {
+        await engine.unlock();
+        log.stateAfterUnlock = ctx.state;
+        engine.music.play();
+        // every layer fully "wanted": road, nature, water and buildings all around the camera, low camera
+        engine.ambience.setScene({ height: 20, road: 1, nature: 1, water: 1, buildings: 1 });
+        let last = performance.now();
+        setInterval(() => {
+          const t = performance.now();
+          engine.update(Math.min(0.1, (t - last) / 1000));
+          last = t;
+        }, 50);
+        log.started = true;
+      });
+
+      /** Decodes one file with the page's own context, independent of the engine, and measures the loop seam. */
+      window.__decodeFile = async (relative) => {
+        const bytes = await (await fetch(base + relative)).arrayBuffer();
+        const buf = await ctx.decodeAudioData(bytes);
+        const frames = buf.length;
+        const out = { file: relative, duration: buf.duration, frames, channels: buf.numberOfChannels, sampleRate: buf.sampleRate };
+        let peak = 0;
+        for (let c = 0; c < buf.numberOfChannels; c++) {
+          const data = buf.getChannelData(c);
+          for (let i = 0; i < frames; i++) if (Math.abs(data[i]) > peak) peak = Math.abs(data[i]);
+        }
+        out.peakDb = 20 * Math.log10(peak || 1e-9);
+        if (relative.startsWith('ambience/')) {
+          const reps = [0, 1].map((c) => seamReport(buf.getChannelData(Math.min(c, buf.numberOfChannels - 1)), buf.sampleRate));
+          out.seam = {
+            seamStep: Math.max(...reps.map((r) => r.seamStep)),
+            maxInnerStep: Math.max(...reps.map((r) => r.maxInnerStep)),
+            edgeDeltaDb: Math.max(...reps.map((r) => Math.abs(r.edgeDeltaDb))),
+            headSilenceMs: Math.max(...reps.map((r) => r.headSilenceMs)),
+            tailSilenceMs: Math.max(...reps.map((r) => r.tailSilenceMs)),
+          };
+        }
+        return out;
+      };
+      window.__files = [...MUSIC.map((t) => `music/${t.file}`), ...Object.values(AMBIENCE).map((f) => `ambience/${f}`)];
+      window.__ready = true;
+    </script>
+  </body>
+</html>

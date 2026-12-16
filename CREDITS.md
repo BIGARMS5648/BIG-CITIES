@@ -5,6 +5,7 @@ This file is generated from `assets-src/credits.json` by `npm run audit:credits 
 
 ## CC0-1.0
 
+- **Ambient Bird Sounds** by isaiah658 ([source](https://opengameart.org/content/ambient-bird-sounds)), downloaded 2026-12-16
 - **Blaster Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/blaster-kit)), downloaded 2026-12-16
 - **Board Game Icons** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/board-game-icons)), downloaded 2026-12-16
 - **Brick Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/brick-kit)), downloaded 2026-12-16
@@ -27,10 +28,12 @@ This file is generated from `assets-src/credits.json` by `npm run audit:credits 
 - **Game Icons Expansion** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/game-icons-expansion)), downloaded 2026-12-16
 - **Graveyard Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/graveyard-kit)), downloaded 2026-12-16
 - **Hexagon Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/hexagon-kit)), downloaded 2026-12-16
+- **High traffic road sounds** by IgnasD ([source](https://opengameart.org/content/high-traffic-road-sounds)), downloaded 2026-12-16
 - **Holiday Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/holiday-kit)), downloaded 2026-12-16
 - **Impact Sounds** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/impact-sounds)), downloaded 2026-12-16
 - **Interface Sounds** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/interface-sounds)), downloaded 2026-12-16
 - **Kenney Fonts** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/kenney-fonts)), downloaded 2026-12-16
+- **lofi Compilation** by TAD ([source](https://opengameart.org/content/lofi-compilation)), downloaded 2026-12-16
 - **Marble Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/marble-kit)), downloaded 2026-12-16
 - **Minigolf Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/minigolf-kit)), downloaded 2026-12-16
 - **Modular Cave Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/modular-cave-kit)), downloaded 2026-12-16
@@ -44,6 +47,7 @@ This file is generated from `assets-src/credits.json` by `npm run audit:credits 
 - **Prototype Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/prototype-kit)), downloaded 2026-12-16
 - **Racing Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/racing-kit)), downloaded 2026-12-16
 - **Road Block Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/road-block-kit)), downloaded 2026-12-16
+- **Sea and river wave sounds** by RandomMind ([source](https://opengameart.org/content/sea-and-river-wave-sounds)), downloaded 2026-12-16
 - **Smoke Particles** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/smoke-particles)), downloaded 2026-12-16
 - **Space Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/space-kit)), downloaded 2026-12-16
 - **Space Station Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/space-station-kit)), downloaded 2026-12-16
@@ -56,6 +60,7 @@ This file is generated from `assets-src/credits.json` by `npm run audit:credits 
 - **UI Pack Adventure** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/ui-pack-adventure)), downloaded 2026-12-16
 - **UI Pack Sci-Fi** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/ui-pack-sci-fi)), downloaded 2026-12-16
 - **Watercraft Kit** by Kenney (www.kenney.nl) ([source](https://kenney.nl/assets/watercraft-kit)), downloaded 2026-12-16
+- **wind1** by Luke.RUSTLTD ([source](https://opengameart.org/content/wind1)), downloaded 2026-12-16
 
 ## OFL-1.1
 

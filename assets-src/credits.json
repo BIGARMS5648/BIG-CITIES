@@ -585,6 +585,65 @@
         "fonts/pretendard-variable.woff2",
         "fonts/pretendard-license.txt"
       ]
+    },
+    {
+      "id": "lofi-compilation",
+      "title": "lofi Compilation",
+      "author": "TAD",
+      "source": "https://opengameart.org/content/lofi-compilation",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "audio/music/a-cup-of-tea.mp3",
+        "audio/music/florist.mp3",
+        "audio/music/countryside.mp3",
+        "audio/music/cat-caffe.mp3",
+        "audio/music/bartender.mp3"
+      ]
+    },
+    {
+      "id": "high-traffic-road-sounds",
+      "title": "High traffic road sounds",
+      "author": "IgnasD",
+      "source": "https://opengameart.org/content/high-traffic-road-sounds",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "audio/ambience/traffic.mp3"
+      ]
+    },
+    {
+      "id": "ambient-bird-sounds",
+      "title": "Ambient Bird Sounds",
+      "author": "isaiah658",
+      "source": "https://opengameart.org/content/ambient-bird-sounds",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "audio/ambience/nature.mp3"
+      ]
+    },
+    {
+      "id": "sea-and-river-wave-sounds",
+      "title": "Sea and river wave sounds",
+      "author": "RandomMind",
+      "source": "https://opengameart.org/content/sea-and-river-wave-sounds",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "audio/ambience/water.mp3"
+      ]
+    },
+    {
+      "id": "wind1",
+      "title": "wind1",
+      "author": "Luke.RUSTLTD",
+      "source": "https://opengameart.org/content/wind1",
+      "license": "CC0-1.0",
+      "date": "2026-12-16",
+      "files": [
+        "audio/ambience/wind.mp3"
+      ]
     }
   ],
   "generated": [

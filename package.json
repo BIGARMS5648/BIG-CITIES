@@ -13,7 +13,7 @@
     "e2e": "node tests/e2e/run.mjs",
     "shot": "node tools/shot.mjs",
     "assets:fetch": "node tools/assets/fetch.mjs",
-    "assets:build": "node tools/assets/build-models.mjs && node tools/assets/build-2d.mjs && node tools/assets/build-audio.mjs",
+    "assets:build": "node tools/assets/build-models.mjs && node tools/assets/build-2d.mjs && node tools/assets/build-audio.mjs && node tools/assets/build-music.mjs",
     "audit:credits": "node tools/audit-credits.mjs",
     "audit:i18n": "node tools/audit-i18n.mjs",
     "audit:kits": "node tools/audit-kits.mjs",

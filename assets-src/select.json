@@ -211,5 +211,66 @@
       "from": "Sounds/*.ogg",
       "to": "audio/sfx/ui-pack"
     }
+  ],
+  "music": [
+    {
+      "source": "lofi-compilation",
+      "file": "A_cup_of_tea_0.mp3",
+      "to": "audio/music/a-cup-of-tea.mp3"
+    },
+    {
+      "source": "lofi-compilation",
+      "file": "Florist_0.mp3",
+      "to": "audio/music/florist.mp3"
+    },
+    {
+      "source": "lofi-compilation",
+      "file": "Countryside_0.mp3",
+      "to": "audio/music/countryside.mp3"
+    },
+    {
+      "source": "lofi-compilation",
+      "file": "Cat_caffe_0.mp3",
+      "to": "audio/music/cat-caffe.mp3"
+    },
+    {
+      "source": "lofi-compilation",
+      "file": "Bartender_0.mp3",
+      "to": "audio/music/bartender.mp3"
+    }
+  ],
+  "ambience": [
+    {
+      "source": "high-traffic-road-sounds",
+      "file": "gatve_Varniu_2.ogg",
+      "to": "audio/ambience/traffic.mp3",
+      "start": 4,
+      "loop": 28,
+      "fade": 2.5
+    },
+    {
+      "source": "ambient-bird-sounds",
+      "file": "birds-isaiah658_0.ogg",
+      "to": "audio/ambience/nature.mp3",
+      "start": 0,
+      "loop": 24,
+      "fade": 2.5
+    },
+    {
+      "source": "sea-and-river-wave-sounds",
+      "file": "VistulaShort_0.mp3",
+      "to": "audio/ambience/water.mp3",
+      "start": 21,
+      "loop": 30,
+      "fade": 3
+    },
+    {
+      "source": "wind1",
+      "file": "wind1.wav",
+      "to": "audio/ambience/wind.mp3",
+      "start": 4,
+      "loop": 30,
+      "fade": 3
+    }
   ]
 }
