@@ -6,7 +6,7 @@
 // Poses (`?pose=`, an unknown name is an error): default, close (a signalised junction), far, ramp, ring.
 // Options: `?n=<vehicles>` (800), `?seed=`, `?warm=<ticks>` (300: ticks run before the first frame),
 // `?speed=1|2|3` (simulation speed x1, x2, x4 as in the game), `?hold=1` (stop the simulation after the warm-up: a still picture),
-// `?follow=1` (the camera follows a vehicle on a long trip) with `?route=1` (and its route line),
+// `?follow=1|ring|oneway` (the camera follows a vehicle on a long trip, or one on the ring / a two-lane one-way) with `?route=1` (and its route line),
 // `?cam=x,z,distance,yaw,pitch`. Click a vehicle to follow it and see its route; any camera input ends
 // that. `?late=1` proves that vehicles that appear after the first frame are drawn (window.__proof).
 // window.__vehicles publishes { vehicles, tick, drawn, seen, following, route } every frame.
@@ -20,6 +20,7 @@ import { FOLLOW_DISTANCE, VehicleLayer } from '../../render/world/vehicles';
 import { DeltaRecorder } from '../../sim/delta';
 import { FRAME_STRIDE, F_ID, SPEED_MULS, TICK_HZ, type FrameSnapshot } from '../../sim/protocol';
 import { RoadGraph } from '../../sim/roads/graph';
+import { roundaboutCentreOf } from '../../sim/roads/network';
 import { commitRoad, planRoad } from '../../sim/roads/placement';
 import { commitRoundabout, planRoundabout } from '../../sim/roads/pieces';
 import { layRoad } from '../../sim/roads/testNetwork';
@@ -231,13 +232,18 @@ registerScene('traffic-demo', async (ctx, assets) => {
   const home = trafficDemoPose(p.get('pose'));
   applyPose(renderer, demo.world, cam?.length === 5 && cam.every(Number.isFinite) ? pose(cam[0], cam[1], cam[2], cam[3], cam[4]) : home);
 
-  // Follow a vehicle on a long trip (`?follow=1`), with its route line (`?route=1`).
-  if (p.get('follow') === '1') {
+  // Follow a vehicle on a long trip (`?follow=1`; `ring` or `oneway` pick a vehicle there), with its route line (`?route=1`).
+  const followWhere = p.get('follow');
+  if (followWhere === '1' || followWhere === 'ring' || followWhere === 'oneway') {
     const f = demo.frame();
     for (let i = 0; i < f.count; i++) {
       const id = f.data[i * FRAME_STRIDE + F_ID];
       const info = demo.harness.traffic.inspect(id);
-      if (info && info.path.length >= 24) {
+      const here = info ? demo.world.roads.get(info.path[0]) : undefined;
+      const fits = followWhere === 'ring' ? !!here && roundaboutCentreOf(demo.world, here.idx) >= 0 && info!.path.length >= 6
+        : followWhere === 'oneway' ? here?.type === 'oneway' && info!.path.length >= 12
+        : !!info && info.path.length >= 24;
+      if (info && fits) {
         vehicles.follow(id);
         // A still picture of the follow view: start already at the follow distance, not easing toward it.
         renderer.camera.distance = Math.min(renderer.camera.distance, FOLLOW_DISTANCE);
