@@ -81,7 +81,7 @@ export class ModelBatch {
   }
 }
 
-/** Placement of the feature on tile i: variant, jitter (±0.12 tile), rotation and scale (±12 %) from hashes. */
+/** Placement of the feature on tile i: variant, jitter (±0.12 tile), rotation and scale (±15 %) from hashes. */
 export function featurePlacement(world: World, i: number): ModelPlacement | null {
   const f = world.feature[i];
   const list = FEATURE_MODELS[f];
