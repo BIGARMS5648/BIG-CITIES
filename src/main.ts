@@ -4,10 +4,16 @@ export const UNSUPPORTED_NOTICE = {
   en: 'This browser does not support WebGL2, so the game cannot run. Please use an up-to-date browser.',
 } as const;
 
-/** Returns true when the canvas can create a WebGL2 context. */
+/**
+ * Returns true when the canvas can create a WebGL2 context. Probe a throwaway canvas: a canvas keeps
+ * its first context, so probing the game canvas would drop the renderer's context attributes.
+ */
 export function hasWebGL2(canvas: Pick<HTMLCanvasElement, 'getContext'>): boolean {
   try {
-    return canvas.getContext('webgl2') != null;
+    const gl = canvas.getContext('webgl2') as WebGL2RenderingContext | null;
+    if (!gl) return false;
+    gl.getExtension?.('WEBGL_lose_context')?.loseContext(); // free the probe context right away
+    return true;
   } catch {
     return false;
   }
@@ -23,7 +29,7 @@ export async function boot(doc: Document = document): Promise<HTMLCanvasElement 
   ui.style.cssText = 'position:fixed;inset:0;pointer-events:none';
   doc.body.append(canvas, ui);
 
-  if (!hasWebGL2(canvas)) {
+  if (!hasWebGL2(doc.createElement('canvas'))) {
     const notice = doc.createElement('div');
     notice.className = 'unsupported';
     notice.style.cssText =

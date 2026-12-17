@@ -1,7 +1,7 @@
 // Orbit camera rig: a goal pose (target, distance, yaw, pitch) that input changes, and a smoothed
 // view pose that eases toward it every frame. yaw = 0 puts the camera south of the target looking
 // north (-Z); positive yaw orbits counter-clockwise seen from above (toward +X first).
-import { MathUtils, type PerspectiveCamera, Vector3 } from 'three';
+import { MathUtils, type PerspectiveCamera, Ray, Raycaster, Vector2, Vector3 } from 'three';
 import { LEVEL_H, MAP_H, MAP_W } from '../sim/types';
 
 export const CAMERA_FOV = 35;
@@ -112,4 +112,18 @@ export class CameraRig implements CameraPose {
     camera.updateMatrixWorld();
     return camera;
   }
+}
+
+const _ndc = new Vector2();
+const _rc = new Raycaster();
+
+/**
+ * The view ray through normalised device coordinates (-1..1), built from the rig's current view
+ * pose (written into `camera` first). Use this rather than last frame's camera matrices: input can
+ * move the view several times between two frames (grab-panning).
+ */
+export function viewRay(rig: CameraRig, camera: PerspectiveCamera, ndcX: number, ndcY: number, out = new Ray()): Ray {
+  rig.apply(camera, 'view');
+  _rc.setFromCamera(_ndc.set(ndcX, ndcY), camera);
+  return out.copy(_rc.ray);
 }

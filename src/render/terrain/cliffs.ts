@@ -1,6 +1,6 @@
 // Cliff auto-tiling on a dual grid (Nature Kit half-height cliff pieces, one level = LEVEL_H).
 //
-// Convention. A cliff "cell" is centred on a tile corner. cliffPieces(height, x, z) describes the cell
+// Convention. A cliff "cell" is centred on a tile corner. cellCliffPieces(height, x, z) describes the cell
 // centred on the SOUTH-EAST corner of tile (x, z), i.e. at world (x + 1, z + 1). Its four quadrants
 // are the four tiles touching that corner, numbered clockwise seen from above:
 //   NW = 0 → (x, z)   NE = 1 → (x+1, z)   SE = 2 → (x+1, z+1)   SW = 3 → (x, z+1)
@@ -83,10 +83,12 @@ export function piecesForMask(mask: number, y: number, out: CliffPiece[] = []): 
 }
 
 /**
- * Cliff pieces of the cell centred on the south-east corner of tile (x, z). Level differences of
+ * Cliff pieces of the dual-grid CELL centred on the south-east corner of tile (x, z) (its quadrants
+ * are the tiles (x, z), (x+1, z), (x+1, z+1), (x, z+1)) — not of the tile itself. The chunk builder
+ * uses the same convention through quadrantMask/piecesForMask. Level differences of
  * more than one are stacked (one piece set per level); out-of-map tiles clamp to the map edge.
  */
-export function cliffPieces(height: Uint8Array, x: number, z: number): CliffPiece[] {
+export function cellCliffPieces(height: Uint8Array, x: number, z: number): CliffPiece[] {
   let lo = 255, hi = 0;
   for (let q = 0; q < 4; q++) {
     const l = quadrantLevel(height, x, z, q);

@@ -5,7 +5,7 @@ import { BatchedMesh, type BufferGeometry, type Material, Matrix4, Quaternion, V
 import type { AssetStore } from '../../assets/store';
 import { Feature, LEVEL_H, MAP_W } from '../../sim/types';
 import type { World } from '../../sim/world';
-import { hash01 } from './chunks';
+import { hash01 } from './groundField';
 
 const W = MAP_W, LH = LEVEL_H;
 
@@ -94,7 +94,7 @@ export function featurePlacement(world: World, i: number): ModelPlacement | null
     y: world.height[i] * LH,
     z: z + 0.5 + (h(3) - 0.5) * 0.24,
     rotY: h(4) * Math.PI * 2,
-    scale: 0.88 + h(5) * 0.24,
+    scale: 0.85 + h(5) * 0.3, // ±15 %
   };
 }
 

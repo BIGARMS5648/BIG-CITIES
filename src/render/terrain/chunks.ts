@@ -1,21 +1,22 @@
-// Terrain chunks: every 16×16-tile chunk is one merged mesh of ground quads and Nature Kit cliff
-// pieces (plus one water mesh, see water.ts). Ground and cliffs are laid on the dual grid of
+// Terrain chunks: every 16×16-tile chunk is built as one geometry of ground quads and Nature Kit
+// cliff pieces (plus its water, see water.ts). Ground and cliffs are laid on the dual grid of
 // cliffs.ts: a cell per tile corner, whose four quadrants belong to the four tiles around it.
 //
 // Heights. Land tiles are flat at level × LEVEL_H over their whole footprint. Water tiles have a bed
 // below the water surface (deeper away from the shore); a shared vertex takes the highest of the
 // tiles that meet there, so banks slope only inside water tiles and land stays flat and dry.
-// Colours. Ground colours come from the kits' baked vertex colours (grass, beach sand, stone),
-// tinted ±4 % per tile by a hash of the tile index and blended between tile centres.
-import {
-  BufferAttribute, BufferGeometry, Color, Group, type Material, Mesh, type MeshStandardMaterial,
-  type WebGLProgramParametersWithUniforms,
-} from 'three';
+// Colours. Per-tile ground colours come from TerrainField (groundField.ts) and are interpolated
+// between tile centres, so ground types meet in soft half-tile gradients. Chunks are merged into
+// parcel-sized draw regions (REGION_CHUNKS); the shader-side ownership look lives in ownership.ts.
+import { BufferAttribute, BufferGeometry, Color, Group, type Material, Mesh } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { AssetStore } from '../../assets/store';
-import { Ground, LEVEL_H, MAP_H, MAP_W, PARCEL_COUNT } from '../../sim/types';
+import { Ground, LEVEL_H, MAP_H, MAP_W } from '../../sim/types';
 import type { World } from '../../sim/world';
 import { CLIFF_MODELS, QUAD_DX, QUAD_DZ, piecesForMask } from './cliffs';
+import { buildApronGround, buildApronWater } from './apron';
+import { hash01, TerrainField } from './groundField';
+import type { SharedUniforms } from './ownership';
 import { buildWaterGeometry, createWaterKit, createWaterMaterial, type WaterKit } from './water';
 
 const W = MAP_W, H = MAP_H, LH = LEVEL_H, N = MAP_W * MAP_H;
@@ -30,85 +31,6 @@ export const CHUNKS_X = W / CHUNK, CHUNKS_Z = H / CHUNK;
  */
 export const REGION_CHUNKS = 3;
 const REGIONS_X = Math.ceil(CHUNKS_X / REGION_CHUNKS), REGIONS_Z = Math.ceil(CHUNKS_Z / REGION_CHUNKS);
-
-// ---------------------------------------------------------------------------------------------
-// Shared uniforms and the ownership look (unowned parcels desaturated, a thin line on the border).
-
-export interface SharedUniforms {
-  uTime: { value: number };
-  /** 1 = parcel owned, per parcel index (pz * 5 + px). */
-  uOwned: { value: Float32Array };
-  /** 0 hides the ownership treatment (e.g. in test scenes). */
-  uOwnShow: { value: number };
-}
-
-export function createSharedUniforms(): SharedUniforms {
-  return { uTime: { value: 0 }, uOwned: { value: new Float32Array(PARCEL_COUNT) }, uOwnShow: { value: 1 } };
-}
-
-export const OWNERSHIP_PARS = /* glsl */ `
-uniform float uOwned[${PARCEL_COUNT}];
-uniform float uOwnShow;
-varying vec3 vOwnWorld;`;
-
-/** Vertex snippet: world position of the vertex, including batching and instancing transforms. */
-export const OWNERSHIP_VERTEX = /* glsl */ `
-{
-  vec4 ow = vec4(transformed, 1.0);
-  #ifdef USE_BATCHING
-    ow = batchingMatrix * ow;
-  #endif
-  #ifdef USE_INSTANCING
-    ow = instanceMatrix * ow;
-  #endif
-  vOwnWorld = (modelMatrix * ow).xyz;
-}`;
-
-/** Fragment snippet (after color_fragment): desaturate unowned ground; OWN_LINE draws the border. */
-export const OWNERSHIP_FRAGMENT = /* glsl */ `
-if (uOwnShow > 0.5) {
-  vec2 op = vOwnWorld.xz;
-  vec2 oc = clamp(floor(op / 48.0), 0.0, 4.0);
-  if (uOwned[int(oc.y) * 5 + int(oc.x)] < 0.5) {
-    float l = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(l), 0.12) * 0.8;
-  }
-  #ifdef OWN_LINE
-  {
-    vec2 b = floor(op / 48.0 + 0.5);
-    vec2 d = abs(op - b * 48.0);
-    vec2 wdt = max(vec2(0.03), fwidth(op) * 0.8);
-    vec2 aa = fwidth(op);
-    float line = 0.0;
-    vec2 bc = clamp(b, 1.0, 4.0);
-    if (b.x > 0.5 && b.x < 4.5) {
-      float a1 = uOwned[int(oc.y) * 5 + int(bc.x) - 1], a2 = uOwned[int(oc.y) * 5 + int(bc.x)];
-      if (a1 != a2) line = max(line, 1.0 - smoothstep(wdt.x, wdt.x + aa.x, d.x));
-    }
-    if (b.y > 0.5 && b.y < 4.5) {
-      float a1 = uOwned[(int(bc.y) - 1) * 5 + int(oc.x)], a2 = uOwned[int(bc.y) * 5 + int(oc.x)];
-      if (a1 != a2) line = max(line, 1.0 - smoothstep(wdt.y, wdt.y + aa.y, d.y));
-    }
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.97, 0.86), line * 0.55);
-  }
-  #endif
-}`;
-
-/** Adds the ownership patch to a material (a clone of the kits' shared vertex-colour material). */
-export function patchOwnership(m: MeshStandardMaterial, shared: SharedUniforms, borderLine: boolean, key: string): void {
-  if (borderLine) m.defines = { ...m.defines, OWN_LINE: '' };
-  m.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
-    shader.uniforms.uOwned = shared.uOwned;
-    shader.uniforms.uOwnShow = shared.uOwnShow;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${OWNERSHIP_PARS}`)
-      .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>\n${OWNERSHIP_VERTEX}`);
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${OWNERSHIP_PARS}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>\n${OWNERSHIP_FRAGMENT}`);
-  };
-  m.customProgramCacheKey = () => key;
-}
 
 // ---------------------------------------------------------------------------------------------
 // Kit pieces and palette.
@@ -132,6 +54,8 @@ export interface TerrainKit {
   grass: Color;
   sand: Color;
   stone: Color;
+  /** The cliff face rock colour. */
+  cliff: Color;
   water: WaterKit;
 }
 
@@ -199,87 +123,27 @@ export function createTerrainKit(assets: AssetStore): TerrainKit {
   const sbn = sb.getAttribute('normal');
   let stone = new Color(0.5, 0.5, 0.5);
   for (let i = 0; i < sbn.count; i++) if (Math.abs(sbn.getY(i)) < 0.1) { stone = colorAt(sb, i); break; }
-  return { pieces: { rock: variant('rock'), stone: variant('stone') }, grass, sand, stone, water };
+  const pieces = { rock: variant('rock'), stone: variant('stone') };
+  // Cliff rock: the most common non-lip colour of the straight rock piece (for the apron's walls).
+  const st = pieces.rock.straight, counts = new Map<string, number>();
+  for (let i = 0; i < st.lip.length; i++)
+    if (!st.lip[i]) {
+      const k = `${st.col[i * 3]},${st.col[i * 3 + 1]},${st.col[i * 3 + 2]}`;
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+  const top = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '0.4,0.3,0.2';
+  const cliff = new Color(...(top.split(',').map(Number) as [number, number, number]));
+  return { pieces, grass, sand, stone, cliff, water };
 }
 
-// ---------------------------------------------------------------------------------------------
-// Per-tile field: floor height (ground, or the bed of water tiles) and colour.
-
-/** Small integer hash → 0..1. */
-export function hash01(n: number): number {
-  let h = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b);
-  h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2ae35);
-  h ^= h >>> 16;
-  return (h >>> 0) / 4294967296;
-}
-
-const BED_DEPTHS = [0, 0.26, 0.5, 0.78, 0.95];
 /** How far a bevelled coast corner sits below the land top: just under the water surface (0.12). */
 const COAST_BEVEL_DEPTH = 0.14;
-
-export class TerrainField {
-  readonly floor = new Float32Array(N);
-  readonly color = new Float32Array(N * 3);
-  private readonly rockGround: Color;
-  private readonly deep: Color;
-
-  constructor(private readonly world: World, private readonly kit: TerrainKit) {
-    this.rockGround = kit.grass.clone().lerp(kit.stone, 0.55);
-    this.deep = kit.water.color.clone().multiply(new Color(0.08, 0.2, 0.32));
-    this.update(0, 0, W, H);
-  }
-
-  /** Recomputes tiles in [x0, x1) × [z0, z1) (clamped to the map). */
-  update(x0: number, z0: number, x1: number, z1: number): void {
-    const { height, water, ground } = this.world;
-    const kit = this.kit;
-    const c = new Color();
-    for (let z = Math.max(0, z0); z < Math.min(H, z1); z++)
-      for (let x = Math.max(0, x0); x < Math.min(W, x1); x++) {
-        const i = z * W + x;
-        const level = height[i];
-        let f = level * LH;
-        if (water[i]) {
-          const depth = this.bedDepth(x, z, level);
-          f -= depth;
-          const t = Math.min(1, (depth - BED_DEPTHS[1]) / (BED_DEPTHS[4] - BED_DEPTHS[1]));
-          c.copy(kit.sand).multiplyScalar(0.72).lerp(this.deep, t);
-        } else {
-          const g = ground[i];
-          c.copy(g === Ground.Sand ? kit.sand : g === Ground.Rock ? this.rockGround : kit.grass);
-        }
-        const tint = 1 + (hash01(i) * 2 - 1) * 0.04;
-        this.floor[i] = f;
-        this.color[i * 3] = c.r * tint;
-        this.color[i * 3 + 1] = c.g * tint;
-        this.color[i * 3 + 2] = c.b * tint;
-      }
-  }
-
-  /** Bed depth below the level top: deeper with the distance to land; shallow next to a drop. */
-  private bedDepth(x: number, z: number, level: number): number {
-    const { height, water } = this.world;
-    for (let dz = -1; dz <= 1; dz++)
-      for (let dx = -1; dx <= 1; dx++) {
-        const nx = x + dx, nz = z + dz;
-        if (nx >= 0 && nz >= 0 && nx < W && nz < H && height[nz * W + nx] < level) return BED_DEPTHS[1];
-      }
-    for (let r = 1; r <= 3; r++)
-      for (let dz = -r; dz <= r; dz++)
-        for (let dx = -r; dx <= r; dx++) {
-          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
-          const nx = x + dx, nz = z + dz;
-          if (nx >= 0 && nz >= 0 && nx < W && nz < H && water[nz * W + nx] === 0) return BED_DEPTHS[r];
-        }
-    return BED_DEPTHS[4];
-  }
-}
 
 // ---------------------------------------------------------------------------------------------
 // Chunk geometry.
 
-class TriWriter {
+/** Collects flat-shaded triangles (position, normal, colour) into a non-indexed geometry. */
+export class TriWriter {
   pos: number[] = [];
   nor: number[] = [];
   col: number[] = [];
@@ -348,9 +212,7 @@ export function buildTerrainGeometry(world: World, field: TerrainField, kit: Ter
         if (lv[q] < lo) lo = lv[q];
         if (lv[q] > hi) hi = lv[q];
       }
-      const g0 = ground[ti[0]];
-      const sameGround = ground[ti[1]] === g0 && ground[ti[2]] === g0 && ground[ti[3]] === g0;
-      if (lo === hi && !anyWater && sameGround) {
+      if (lo === hi && !anyWater) {
         const y = gf[0];
         const v = (q: number) => [clampW(px[q], W), y, clampW(pz[q], H)];
         const c = (q: number) => [cols[q].r, cols[q].g, cols[q].b];
@@ -407,14 +269,6 @@ export function buildTerrainGeometry(world: World, field: TerrainField, kit: Ter
         const mp = [clampW((px[q] + px[qp]) / 2, W), hp, clampW((pz[q] + pz[qp]) / 2, H)];
         const pc = [clampW(px[q], W), hq, clampW(pz[q], H)];
         const o = [clampW(x + 1, W), centreH, clampW(z + 1, H)];
-        if (!water[ti[q]] && lv[q] === lo) {
-          // Dry land is one solid colour per tile quadrant: ground types meet at a crisp tile edge
-          // instead of a blurry one-tile gradient.
-          const cc = cols[q];
-          out.tri([...pc, ...mn, ...o], [cc.r, cc.g, cc.b, cc.r, cc.g, cc.b, cc.r, cc.g, cc.b], true);
-          out.tri([...pc, ...o, ...mp], [cc.r, cc.g, cc.b, cc.r, cc.g, cc.b, cc.r, cc.g, cc.b], true);
-          continue;
-        }
         out.tri([...pc, ...mn, ...o], [cq.r, cq.g, cq.b, cn.r, cn.g, cn.b, centreC.r, centreC.g, centreC.b], true);
         out.tri([...pc, ...o, ...mp], [cq.r, cq.g, cq.b, centreC.r, centreC.g, centreC.b, cp.r, cp.g, cp.b], true);
       }
@@ -501,6 +355,41 @@ interface Chunk {
   water: BufferGeometry | null;
 }
 
+/** How far a tile change reaches: cells and water-bed depths read tiles up to this far away. */
+const MARK_RADIUS = 4;
+
+/**
+ * Chunks touched by changed tiles, bucketed per chunk so far-apart changes do not dirty everything
+ * between them: `areas` are the changed tile bounds of each bucket padded by `radius` (clamped to the
+ * map, [x0, z0, x1, z1) exclusive), and `chunks` every chunk those areas overlap.
+ */
+export function dirtyChunks(indices: ArrayLike<number>, radius: number): { chunks: Set<number>; areas: [number, number, number, number][] } {
+  const buckets = new Map<number, [number, number, number, number]>();
+  for (let k = 0; k < indices.length; k++) {
+    const i = indices[k];
+    const x = i % W, z = (i - x) / W;
+    const key = Math.floor(z / CHUNK) * CHUNKS_X + Math.floor(x / CHUNK);
+    const b = buckets.get(key);
+    if (!b) buckets.set(key, [x, z, x, z]);
+    else {
+      if (x < b[0]) b[0] = x;
+      if (z < b[1]) b[1] = z;
+      if (x > b[2]) b[2] = x;
+      if (z > b[3]) b[3] = z;
+    }
+  }
+  const chunks = new Set<number>();
+  const areas: [number, number, number, number][] = [];
+  for (const [minX, minZ, maxX, maxZ] of buckets.values()) {
+    const x0 = Math.max(0, minX - radius), z0 = Math.max(0, minZ - radius);
+    const x1 = Math.min(W, maxX + radius + 1), z1 = Math.min(H, maxZ + radius + 1);
+    areas.push([x0, z0, x1, z1]);
+    for (let cz = Math.floor(z0 / CHUNK); cz <= Math.floor((z1 - 1) / CHUNK); cz++)
+      for (let cx = Math.floor(x0 / CHUNK); cx <= Math.floor((x1 - 1) / CHUNK); cx++) chunks.add(cz * CHUNKS_X + cx);
+  }
+  return { chunks, areas };
+}
+
 export class TerrainLayer {
   readonly object = new Group();
   readonly field: TerrainField;
@@ -510,6 +399,9 @@ export class TerrainLayer {
   /** Per-region terrain and water meshes (see REGION_CHUNKS). */
   private readonly regions: (Mesh | null)[] = new Array(REGIONS_X * REGIONS_Z).fill(null);
   private readonly waterRegions: (Mesh | null)[] = new Array(REGIONS_X * REGIONS_Z).fill(null);
+  /** The apron around the map (see apron.ts): one ground mesh and one water mesh. */
+  private apron: Mesh | null = null;
+  private apronWater: Mesh | null = null;
 
   constructor(
     private readonly world: World,
@@ -529,19 +421,9 @@ export class TerrainLayer {
 
   /** Marks the chunks touched by changed tiles (cells and bed depths reach a few tiles around). */
   markTiles(indices: ArrayLike<number>): void {
-    const R = 4;
-    let minX = W, minZ = H, maxX = -1, maxZ = -1;
-    for (let k = 0; k < indices.length; k++) {
-      const i = indices[k];
-      const x = i % W, z = (i - x) / W;
-      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-      minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
-    }
-    if (maxX < 0) return;
-    this.field.update(minX - R, minZ - R, maxX + R + 1, maxZ + R + 1);
-    const c0x = Math.max(0, Math.floor((minX - R) / CHUNK)), c1x = Math.min(CHUNKS_X - 1, Math.floor((maxX + R) / CHUNK));
-    const c0z = Math.max(0, Math.floor((minZ - R) / CHUNK)), c1z = Math.min(CHUNKS_Z - 1, Math.floor((maxZ + R) / CHUNK));
-    for (let cz = c0z; cz <= c1z; cz++) for (let cx = c0x; cx <= c1x; cx++) this.dirty.add(cz * CHUNKS_X + cx);
+    const { chunks, areas } = dirtyChunks(indices, MARK_RADIUS);
+    for (const [x0, z0, x1, z1] of areas) this.field.update(x0, z0, x1, z1);
+    for (const c of chunks) this.dirty.add(c);
   }
 
   /** Rebuilds every dirty chunk; returns how many were rebuilt. */
@@ -554,9 +436,36 @@ export class TerrainLayer {
       const cx = ci % CHUNKS_X, cz = (ci - cx) / CHUNKS_X;
       regions.add(Math.floor(cz / REGION_CHUNKS) * REGIONS_X + Math.floor(cx / REGION_CHUNKS));
     }
+    let border = false;
+    for (const ci of this.dirty) {
+      const cx = ci % CHUNKS_X, cz = (ci - cx) / CHUNKS_X;
+      if (cx === 0 || cz === 0 || cx === CHUNKS_X - 1 || cz === CHUNKS_Z - 1) border = true;
+    }
     this.dirty.clear();
     for (const ri of regions) this.rebuildRegion(ri);
+    if (border) this.rebuildApron();
     return n;
+  }
+
+  private rebuildApron(): void {
+    this.apron = this.swapMesh(this.apron, buildApronGround(this.world, this.field, this.kit.cliff), this.material, 'apron', false);
+    this.apronWater = this.swapMesh(this.apronWater, buildApronWater(this.world, this.field), this.waterMaterial, 'apron-water', false);
+    if (this.apronWater) this.apronWater.renderOrder = 1;
+  }
+
+  private swapMesh(old: Mesh | null, g: BufferGeometry | null, material: Material, name: string, castShadow: boolean): Mesh | null {
+    if (old) {
+      old.geometry.dispose();
+      this.object.remove(old);
+    }
+    if (!g) return null;
+    const m = new Mesh(g, material);
+    m.name = name;
+    m.castShadow = castShadow;
+    m.receiveShadow = true;
+    m.matrixAutoUpdate = false;
+    this.object.add(m);
+    return m;
   }
 
   /** Re-merges region ri's cached chunk geometries into its terrain mesh and its water mesh. */
@@ -601,7 +510,7 @@ export class TerrainLayer {
     ch.water?.dispose();
     ch.terrain = buildTerrainGeometry(this.world, this.field, this.kit, cx, cz);
     const x0 = cx * CHUNK, z0 = cz * CHUNK;
-    ch.water = buildWaterGeometry(this.world, this.kit.water, x0, z0, x0 + CHUNK, z0 + CHUNK);
+    ch.water = buildWaterGeometry(this.world, this.kit.water, x0, z0, x0 + CHUNK, z0 + CHUNK, this.field.depth);
   }
 
   dispose(): void {
@@ -611,6 +520,8 @@ export class TerrainLayer {
     }
     for (const r of this.regions) r?.geometry.dispose();
     for (const r of this.waterRegions) r?.geometry.dispose();
+    this.apron?.geometry.dispose();
+    this.apronWater?.geometry.dispose();
     this.waterMaterial.dispose();
     this.object.clear();
   }

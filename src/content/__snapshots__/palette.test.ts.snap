@@ -1,0 +1,25 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`gradeColor > maps the three nature-kit anchor colours to the graded values 1`] = `
+[
+  0.055,
+  0.33,
+  0.032,
+]
+`;
+
+exports[`gradeColor > maps the three nature-kit anchor colours to the graded values 2`] = `
+[
+  0.489,
+  0.28,
+  0.151,
+]
+`;
+
+exports[`gradeColor > maps the three nature-kit anchor colours to the graded values 3`] = `
+[
+  0.154,
+  0.342,
+  0.546,
+]
+`;

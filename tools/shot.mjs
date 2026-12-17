@@ -1,5 +1,5 @@
 // Screenshot of a scene: npm run shot -- <scene> [--quality low|medium|high|ultra] [--pose <name>] [--res 0.5]
-//                                          [--size 1600x900] [--out <file>]
+//                                          [--size 1600x900] [--out <file>] [--dominant]
 // Builds dist/ when it is missing or older than the sources, serves it with `vite preview` on a free
 // port, opens `?scene=<scene>` in headless Chromium, waits for window.__ready, saves
 // .shots/<scene>[-<pose>].png (or --out) and prints window.__stats. Exits 1 on any console error
@@ -10,11 +10,12 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { dominantColor } from './dominant.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function parseArgs(argv) {
-  const opts = { scene: null, quality: 'high', pose: null, res: null, size: [1600, 900], out: null };
+  const opts = { scene: null, quality: 'high', pose: null, res: null, size: [1600, 900], out: null, dominant: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -26,6 +27,7 @@ function parseArgs(argv) {
     else if (a === '--pose') opts.pose = next();
     else if (a === '--res') opts.res = next();
     else if (a === '--out') opts.out = next();
+    else if (a === '--dominant') opts.dominant = true;
     else if (a === '--size') {
       const m = /^(\d+)x(\d+)$/.exec(next());
       if (!m) throw new Error('--size must look like 1600x900');
@@ -51,7 +53,9 @@ function newest(p) {
 
 function ensureBuild() {
   const built = fs.existsSync(path.join(root, 'dist', 'index.html')) ? newest(path.join(root, 'dist')) : 0;
-  const sources = Math.max(newest(path.join(root, 'src')), newest(path.join(root, 'index.html')), newest(path.join(root, 'vite.config.ts')));
+  // Everything that ends up in dist/: sources, served assets, build config and tooling.
+  const inputs = ['src', 'public', 'index.html', 'vite.config.ts', 'package.json', 'tools'];
+  const sources = Math.max(...inputs.map((p) => newest(path.join(root, p))));
   if (built && built >= sources) return;
   console.log('shot: building dist/ ...');
   const r = spawnSync(process.execPath, [path.join(root, 'node_modules/vite/bin/vite.js'), 'build', '--logLevel', 'warn'], { cwd: root, stdio: 'inherit' });
@@ -124,6 +128,10 @@ async function main() {
     const stats = await page.evaluate(() => window.__stats ?? null);
     console.log(`shot: ${path.relative(root, out)} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
     console.log(`shot: stats ${JSON.stringify(stats)}`);
+    if (opts.dominant) {
+      const { rgb, share } = dominantColor(fs.readFileSync(out));
+      console.log(`shot: dominant rgb(${rgb.join(', ')}) ${(share * 100).toFixed(1)} %`);
+    }
     for (const w of warnings) console.log(`shot: console warning: ${w}`);
   } finally {
     await browser?.close().catch(() => {});

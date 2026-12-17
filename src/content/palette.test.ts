@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import { gradeColor, gradeLinearArray, gradeWeight, PALETTE_GRADE, type GradeBand } from './palette';
+
+const band: GradeBand = { hue: [100, 140], fade: 20, shift: -30, sat: 0.8, val: 0.9 };
+
+describe('gradeWeight', () => {
+  it('is 1 inside the band and fades linearly to 0 over `fade` degrees', () => {
+    expect(gradeWeight(band, 120, 1)).toBe(1);
+    expect(gradeWeight(band, 90, 1)).toBeCloseTo(0.5);
+    expect(gradeWeight(band, 150, 1)).toBeCloseTo(0.5);
+    expect(gradeWeight(band, 79, 1)).toBe(0);
+  });
+  it('leaves greys alone: weight × min(1, s / 0.12)', () => {
+    expect(gradeWeight(band, 120, 0)).toBe(0);
+    expect(gradeWeight(band, 120, 0.06)).toBeCloseTo(0.5);
+  });
+  it('wraps around 360°', () => {
+    const red: GradeBand = { hue: [350, 10], fade: 10, shift: 0, sat: 1, val: 1 };
+    expect(gradeWeight(red, 0, 1)).toBe(1);
+    expect(gradeWeight(red, 355, 1)).toBe(1);
+    expect(gradeWeight(red, 15, 1)).toBeCloseTo(0.5);
+    expect(gradeWeight(red, 340, 1)).toBe(0);
+  });
+});
+
+describe('gradeColor', () => {
+  it('is the identity for kits without bands, for hues outside all bands and for greys', () => {
+    expect(gradeColor('city-kit-roads', 0.2, 0.5, 0.3)).toEqual([0.2, 0.5, 0.3]);
+    const purple = gradeColor('nature-kit', 0.5, 0.0, 1.0); // hue ≈ 270: outside every nature-kit band
+    expect(purple).toEqual([0.5, 0, 1]);
+    const grey = gradeColor('nature-kit', 0.4, 0.4, 0.4);
+    grey.forEach((v) => expect(v).toBeCloseTo(0.4, 6));
+  });
+
+  it('is continuous at band edges', () => {
+    // Walk the hue circle in small steps at full saturation: neighbouring outputs stay close.
+    let prev: number[] | null = null;
+    for (let h = 0; h <= 360; h += 0.05) {
+      const out = gradeColor('nature-kit', ...hsvToLinear(h, 0.8, 0.8));
+      if (prev) for (let k = 0; k < 3; k++) expect(Math.abs(out[k] - prev[k])).toBeLessThan(0.03);
+      prev = out;
+    }
+  });
+
+  it('maps the three nature-kit anchor colours to the graded values', () => {
+    const r = (c: number[]) => c.map((v) => Math.round(v * 1000) / 1000);
+    // Kenney grass (linear), cliff orange and the waterfall cyan.
+    expect(r(gradeColor('nature-kit', 0.025, 0.687, 0.479))).toMatchSnapshot();
+    expect(r(gradeColor('nature-kit', 0.807, 0.235, 0.073))).toMatchSnapshot();
+    expect(r(gradeColor('road-block-kit', 0.546, 0.791, 0.956))).toMatchSnapshot();
+  });
+});
+
+describe('gradeLinearArray', () => {
+  it('grades an RGB array in place, like gradeColor', () => {
+    const a = new Float32Array([0.025, 0.687, 0.479, 0.4, 0.4, 0.4]);
+    gradeLinearArray('nature-kit', a, 3);
+    const g = gradeColor('nature-kit', 0.025, 0.687, 0.479);
+    expect(a[0]).toBeCloseTo(g[0], 5);
+    expect(a[1]).toBeCloseTo(g[1], 5);
+    expect(a[3]).toBeCloseTo(0.4, 5);
+  });
+  it('every configured band is well-formed', () => {
+    for (const bands of Object.values(PALETTE_GRADE)) for (const b of bands ?? []) expect(b.fade).toBeGreaterThan(0);
+  });
+});
+
+function hsvToLinear(h: number, s: number, v: number): [number, number, number] {
+  const f = (n: number) => {
+    const k = (n + h / 60) % 6;
+    return v - v * s * Math.max(0, Math.min(k, 4 - k, 1));
+  };
+  const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return [lin(f(5)), lin(f(3)), lin(f(1))];
+}

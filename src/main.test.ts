@@ -44,6 +44,21 @@ describe('boot', () => {
     expect(kids.map((k) => k.id)).toEqual(['game', 'ui']);
     expect(kids[1]!.children).toHaveLength(0);
   });
+  it('probes WebGL2 on a throwaway canvas, never on #game (keeps the renderer context attributes)', async () => {
+    const { doc, body } = fakeDoc(true);
+    const probed: FakeEl[] = [];
+    const make = doc.createElement.bind(doc) as unknown as (tag: string) => FakeEl;
+    (doc as unknown as { createElement: (tag: string) => FakeEl }).createElement = (tag: string) => {
+      const el = make(tag);
+      const get = el.getContext;
+      el.getContext = (kind) => { probed.push(el); return get(kind); };
+      return el;
+    };
+    await boot(doc);
+    const game = (body.children as FakeEl[])[0]!;
+    expect(probed.length).toBe(1);
+    expect(probed[0]).not.toBe(game);
+  });
   it('shows the bilingual notice in #ui when WebGL2 is missing', async () => {
     const { doc, body } = fakeDoc(false);
     await boot(doc);

@@ -47,15 +47,19 @@ export function lineupPlacements(assets: AssetStore): ModelPlacement[] {
   const y = LEVEL * LEVEL_H;
   const out: ModelPlacement[] = [];
   // The road runs east-west along row ROAD_Z.
-  for (let i = 0; i < ROAD_LENGTH; i++) out.push({ id: KIT_LINEUP_ROAD, x: X0 + i + 0.5, y, z: ROAD_Z + 0.5, rotY: Math.PI / 2 });
-  // Eastbound traffic keeps right: the southern half of the road.
-  KIT_LINEUP_VEHICLES.forEach((id, i) => out.push({ id, x: X0 + 2.5 + i * 3, y, z: ROAD_Z + 0.5 + 0.15, rotY: Math.PI / 2 }));
+  // Models stand on the ground by their lowest point: some kits (nature-kit) have the origin above
+  // the bottom (min y < 0), which would otherwise sink them.
+  const base = (id: string) => y - assets.info(id).min[1];
+  for (let i = 0; i < ROAD_LENGTH; i++) out.push({ id: KIT_LINEUP_ROAD, x: X0 + i + 0.5, y: base(KIT_LINEUP_ROAD), z: ROAD_Z + 0.5, rotY: Math.PI / 2 });
+  // Eastbound traffic keeps right: the southern half of the road, on top of the road surface.
+  const road = assets.info(KIT_LINEUP_ROAD).size[1];
+  KIT_LINEUP_VEHICLES.forEach((id, i) => out.push({ id, x: X0 + 2.5 + i * 3, y: base(id) + road, z: ROAD_Z + 0.5 + 0.15, rotY: Math.PI / 2 }));
   // The row south of the road: each model's footprint plus a one-tile gap, fronts facing the road.
   let x = X0;
   for (const id of KIT_LINEUP_MODELS) {
     const info = assets.info(id);
     const w = info.size[0];
-    out.push({ id, x: x - info.min[0], y, z: ROAD_Z + 1.6 - info.min[2], rotY: 0 });
+    out.push({ id, x: x - info.min[0], y: base(id), z: ROAD_Z + 1.6 - info.min[2], rotY: 0 });
     x += Math.max(w, 0.3) + 1;
   }
   return out;

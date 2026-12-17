@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PerspectiveCamera, Ray, Vector3 } from 'three';
-import { CameraRig } from '../render/camera';
-import { grabPanDelta, keyPanVector, wheelZoomFactor, type PanKeys } from './cameraControls';
+import { CameraRig, viewRay } from '../render/camera';
+import { attachCameraControls, grabPanDelta, keyPanVector, wheelZoomFactor, type PanKeys } from './cameraControls';
 
 const keys = (k: Partial<PanKeys>): PanKeys => ({ forward: false, back: false, left: false, right: false, ...k });
 
@@ -81,5 +81,104 @@ describe('grabPanDelta', () => {
   it('returns null when the ray does not reach the grab plane', () => {
     const ray = new Ray(new Vector3(0, 5, 0), new Vector3(0, 1, 0));
     expect(grabPanDelta(new Vector3(0, 0, 0), ray)).toBeNull();
+  });
+});
+
+// A fake canvas + window: enough DOM for attachCameraControls, with events dispatched by hand.
+type Handler = (e: Record<string, unknown>) => void;
+function fakeDom() {
+  const mk = () => {
+    const h = new Map<string, Handler[]>();
+    return {
+      h,
+      addEventListener: (t: string, f: Handler) => h.set(t, [...(h.get(t) ?? []), f]),
+      removeEventListener: (t: string, f: Handler) => h.set(t, (h.get(t) ?? []).filter((g) => g !== f)),
+      fire: (t: string, e: Record<string, unknown> = {}) => {
+        for (const f of h.get(t) ?? []) f({ preventDefault: () => {}, ...e });
+      },
+    };
+  };
+  const win = { ...mk(), requestAnimationFrame: () => 1, cancelAnimationFrame: () => {} };
+  const doc = { defaultView: win, activeElement: null };
+  const canvas = {
+    ...mk(), ownerDocument: doc, setPointerCapture: () => {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }),
+  };
+  return { win, canvas };
+}
+
+describe('attachCameraControls drag lifecycle', () => {
+  const setup = () => {
+    const dom = fakeDom();
+    const rig = new CameraRig();
+    rig.target.set(100, 0, 100);
+    rig.snap();
+    const detach = attachCameraControls(dom.canvas as unknown as HTMLCanvasElement, rig);
+    // Middle-drag rotates.
+    dom.canvas.fire('pointerdown', { button: 1, buttons: 4, clientX: 400, clientY: 300, pointerId: 1 });
+    return { ...dom, rig, detach };
+  };
+  const move = (c: ReturnType<typeof fakeDom>['canvas'], x: number, buttons: number) =>
+    c.fire('pointermove', { clientX: x, clientY: 300, buttons });
+
+  it('rotates while the middle button is held', () => {
+    const { canvas, rig } = setup();
+    const yaw = rig.yaw;
+    move(canvas, 450, 4);
+    expect(rig.yaw).not.toBeCloseTo(yaw);
+  });
+
+  it('drops the drag on window blur (button released outside the window)', () => {
+    const { win, canvas, rig } = setup();
+    win.fire('blur');
+    const yaw = rig.yaw;
+    move(canvas, 450, 0);
+    move(canvas, 500, 4); // even a later move with the button down does not resume a drag
+    expect(rig.yaw).toBe(yaw);
+  });
+
+  it('drops the drag on pointercancel and lostpointercapture', () => {
+    for (const ev of ['pointercancel', 'lostpointercapture']) {
+      const { canvas, rig } = setup();
+      canvas.fire(ev, { pointerId: 1 });
+      const yaw = rig.yaw;
+      move(canvas, 450, 4);
+      expect(rig.yaw).toBe(yaw);
+    }
+  });
+
+  it('drops the drag when a move arrives without the drag button pressed', () => {
+    const { canvas, rig } = setup();
+    const yaw = rig.yaw;
+    move(canvas, 450, 0);
+    move(canvas, 500, 4);
+    expect(rig.yaw).toBe(yaw);
+  });
+});
+
+describe('grab-panning with several moves before a frame', () => {
+  it('keeps the grabbed ground point under the cursor (no overshoot)', () => {
+    const dom = fakeDom();
+    const rig = new CameraRig();
+    rig.target.set(100, 0, 100);
+    rig.distance = 40;
+    rig.snap();
+    const cam = new PerspectiveCamera(35, 800 / 600, 0.1, 1000);
+    const ndc = (x: number, y: number) => [(x / 800) * 2 - 1, -(y / 600) * 2 + 1] as const;
+    const ray = (x: number, y: number) => viewRay(rig, cam, ...ndc(x, y));
+    const ground = (r: Ray) => {
+      const t = -r.origin.y / r.direction.y;
+      return r.origin.clone().addScaledVector(r.direction, t);
+    };
+    const pick = (x: number, y: number) => ground(ray(x, y));
+    attachCameraControls(dom.canvas as unknown as HTMLCanvasElement, rig, { pick, ray });
+    dom.canvas.fire('pointerdown', { button: 2, buttons: 2, clientX: 400, clientY: 300, pointerId: 1 });
+    const grabbed = pick(400, 300);
+    // Two moves in the same frame (no rig.update in between).
+    dom.canvas.fire('pointermove', { clientX: 460, clientY: 330, buttons: 2 });
+    dom.canvas.fire('pointermove', { clientX: 520, clientY: 360, buttons: 2 });
+    const under = pick(520, 360);
+    expect(under.x).toBeCloseTo(grabbed.x, 3);
+    expect(under.z).toBeCloseTo(grabbed.z, 3);
   });
 });

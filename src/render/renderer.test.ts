@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CONTEXT_LOST_NOTICE, showContextLostNotice, watchContextLoss } from './renderer';
+import { t } from '../content/i18n';
+import { showContextLostNotice, watchContextLoss } from './renderer';
 
 const lostEvent = () => new Event('webglcontextlost', { cancelable: true });
 
@@ -52,12 +53,12 @@ describe('showContextLostNotice', () => {
     return el;
   };
 
-  it('puts the Korean and English notice into #ui and removes it again', () => {
+  it('puts the localised notice into #ui and removes it again', () => {
     const ui = make('div');
     const doc = { getElementById: (id: string) => (id === 'ui' ? ui : null), createElement: make } as unknown as Document;
     const hide = showContextLostNotice(doc);
     expect(ui.children).toHaveLength(1);
-    expect(ui.children[0].children.map((p) => p.textContent)).toEqual([CONTEXT_LOST_NOTICE.ko, CONTEXT_LOST_NOTICE.en]);
+    expect(ui.children[0].children.map((p) => p.textContent)).toEqual([t('boot.contextLost')]);
     hide();
     expect(ui.children).toHaveLength(0);
   });

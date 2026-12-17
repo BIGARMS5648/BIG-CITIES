@@ -58,7 +58,10 @@ export interface CameraControlOptions {
   edgePan?: boolean;
   /** Ground point under a client position (zoom anchor, grab point). */
   pick?: (clientX: number, clientY: number) => Vector3 | null;
-  /** View ray through a client position, using the current camera. */
+  /**
+   * View ray through a client position, built from the rig's CURRENT view pose (not last frame's
+   * camera): several pointermoves can arrive between two frames, and grab-panning moves the view.
+   */
   ray?: (clientX: number, clientY: number) => Ray;
   /** Pose for the Home key (the start parcel). */
   home?: CameraPose;
@@ -132,7 +135,14 @@ export function attachCameraControls(canvas: HTMLCanvasElement, rig: CameraRig, 
     kick();
   };
   const onKeyUp = (e: KeyboardEvent) => held.delete(e.code);
-  const onBlur = () => held.clear();
+  // Losing focus mid-drag means the pointerup may never arrive: drop held keys and any drag.
+  const onBlur = () => {
+    held.clear();
+    drag = null;
+  };
+  const endDrag = () => {
+    drag = null;
+  };
 
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
@@ -152,6 +162,11 @@ export function attachCameraControls(canvas: HTMLCanvasElement, rig: CameraRig, 
     mouse = { x: e.clientX, y: e.clientY };
     if (opts.edgePan) kick();
     if (!drag) return;
+    // The drag button is no longer down (released outside the window, events lost): end the drag.
+    if ((e.buttons & (drag.button === 1 ? 4 : 2)) === 0) {
+      drag = null;
+      return;
+    }
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     drag.x = e.clientX;
     drag.y = e.clientY;
@@ -178,6 +193,8 @@ export function attachCameraControls(canvas: HTMLCanvasElement, rig: CameraRig, 
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointerleave', onPointerLeave);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('lostpointercapture', endDrag);
   canvas.addEventListener('contextmenu', onContextMenu);
 
   return () => {
@@ -190,6 +207,8 @@ export function attachCameraControls(canvas: HTMLCanvasElement, rig: CameraRig, 
     canvas.removeEventListener('pointermove', onPointerMove);
     canvas.removeEventListener('pointerup', onPointerUp);
     canvas.removeEventListener('pointerleave', onPointerLeave);
+    canvas.removeEventListener('pointercancel', endDrag);
+    canvas.removeEventListener('lostpointercapture', endDrag);
     canvas.removeEventListener('contextmenu', onContextMenu);
   };
 }

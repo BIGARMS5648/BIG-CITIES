@@ -5,16 +5,15 @@ import { BufferAttribute, BufferGeometry, Color, DoubleSide, MeshStandardMateria
 import type { AssetStore } from '../../assets/store';
 import { DX, DZ, LEVEL_H, MAP_H, MAP_W } from '../../sim/types';
 import type { World } from '../../sim/world';
-import { OWNERSHIP_FRAGMENT, OWNERSHIP_PARS, OWNERSHIP_VERTEX, type SharedUniforms } from './chunks';
+import { WATER_LOOK, gradeColor } from '../../content/palette';
+import { ungradedAssets } from '../gradedAssets';
+import { ANIM_PERIOD, OWNERSHIP_FRAGMENT, OWNERSHIP_PARS, OWNERSHIP_VERTEX, type SharedUniforms } from './ownership';
 
 const W = MAP_W, H = MAP_H, LH = LEVEL_H;
 const DXL = DX.slice(), DZL = DZ.slice();
 
 /** The water surface sits this far below the top of the tile's level. */
 export const WATER_DEPTH = 0.12;
-
-/** Tint applied to the Kenney water colour for the surface. */
-export const WATER_TINT = new Color(0.2, 0.55, 0.88);
 
 export const WATER_TILE_MODEL = 'road-block-kit/water';
 export const WATERFALL_MODEL = 'nature-kit/cliff_waterfall_rock';
@@ -51,10 +50,13 @@ export function createWaterKit(assets: AssetStore): WaterKit {
 
   // The waterfall piece is a rock wall with a strip of falling water on its face: keep only the
   // strip (front-facing, bluish triangles) and normalise it to a unit rectangle.
-  const fall = assets.geometry(WATERFALL_MODEL);
+  // Read the ungraded piece: the nature-kit green band would otherwise pull its cyan toward green.
+  // The stripe colour is then graded with the water band (the water tile's kit), like the tile.
+  const fall = ungradedAssets(assets).geometry(WATERFALL_MODEL);
   const pos = fall.getAttribute('position'), nor = fall.getAttribute('normal'), col = fall.getAttribute('color');
   const isWater = (i: number) => nor.getZ(i) < -0.9 && col.getZ(i) > col.getX(i) * 1.5;
-  const fallColor = dominantColor(fall, isWater);
+  const rawFall = dominantColor(fall, isWater);
+  const fallColor = new Color(...gradeColor(WATER_TILE_MODEL.split('/')[0], rawFall.r, rawFall.g, rawFall.b));
   const index = fall.getIndex();
   const tri: number[] = [];
   const nTri = (index ? index.count : pos.count) / 3;
@@ -79,18 +81,22 @@ export function createWaterKit(assets: AssetStore): WaterKit {
 const isWaterTile = (world: World, x: number, z: number) => world.water[z * W + x] !== 0;
 
 /**
- * Water geometry for the tiles [x0, x1) × [z0, z1): attributes position, normal and aWater =
- * (flow x, flow z, shore 0..1, fall 0/1). Returns null when the area has no water.
+ * Water geometry for the tiles [x0, x1) × [z0, z1): attributes position, normal, aWater =
+ * (flow x, flow z, shore 0..1, fall 0/1) and aDepth (0 at a bank .. 1 in open water, from the
+ * per-tile `depth` field; averaged per vertex). Returns null when the area has no water.
  */
-export function buildWaterGeometry(world: World, kit: WaterKit, x0: number, z0: number, x1: number, z1: number): BufferGeometry | null {
+export function buildWaterGeometry(
+  world: World, kit: WaterKit, x0: number, z0: number, x1: number, z1: number, depth?: ArrayLike<number>,
+): BufferGeometry | null {
   const pos: number[] = [];
   const nor: number[] = [];
   const aw: number[] = [];
+  const ad: number[] = [];
   const height = world.height, water = world.water, flow = world.flow;
 
   // Per-vertex flow and shore: averaged over the (up to four) tiles that share the vertex.
-  const vertexAttr = (vx: number, vz: number, level: number): [number, number, number] => {
-    let fx = 0, fz = 0, n = 0, shore = 0;
+  const vertexAttr = (vx: number, vz: number, level: number): [number, number, number, number] => {
+    let fx = 0, fz = 0, n = 0, shore = 0, dep = 0, nw = 0;
     for (let dz = -1; dz <= 0; dz++)
       for (let dx = -1; dx <= 0; dx++) {
         const tx = vx + dx, tz = vz + dz;
@@ -100,6 +106,8 @@ export function buildWaterGeometry(world: World, kit: WaterKit, x0: number, z0: 
           if (height[i] >= level) shore = 1;
           continue;
         }
+        dep += depth ? depth[i] : 0;
+        nw++;
         const f = flow[i];
         if (f) {
           fx += DXL[f - 1];
@@ -107,7 +115,8 @@ export function buildWaterGeometry(world: World, kit: WaterKit, x0: number, z0: 
           n++;
         }
       }
-    return n ? [fx / n, fz / n, shore] : [0, 0, shore];
+    const d = nw ? dep / nw : 0;
+    return n ? [fx / n, fz / n, shore, d] : [0, 0, shore, d];
   };
 
   for (let z = z0; z < z1; z++)
@@ -122,6 +131,7 @@ export function buildWaterGeometry(world: World, kit: WaterKit, x0: number, z0: 
         pos.push(corners[k][0], y, corners[k][1]);
         nor.push(0, 1, 0);
         aw.push(attrs[k][0], attrs[k][1], attrs[k][2], 0);
+        ad.push(attrs[k][3]);
       }
       // A waterfall where the river runs into lower water: the strip stretched across the shared edge.
       for (let d = 0; d < 4; d++) {
@@ -129,7 +139,9 @@ export function buildWaterGeometry(world: World, kit: WaterKit, x0: number, z0: 
         if (nx < 0 || nz < 0 || nx >= W || nz >= H || !isWaterTile(world, nx, nz)) continue;
         const lower = height[nz * W + nx];
         if (lower >= level) continue;
+        const before = aw.length;
         appendFall(pos, nor, aw, kit.stripe, x, z, d, y, lower * LH - WATER_DEPTH);
+        for (let k = before; k < aw.length; k += 4) ad.push(0);
       }
     }
   if (!pos.length) return null;
@@ -137,6 +149,7 @@ export function buildWaterGeometry(world: World, kit: WaterKit, x0: number, z0: 
   g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
   g.setAttribute('normal', new BufferAttribute(new Float32Array(nor), 3));
   g.setAttribute('aWater', new BufferAttribute(new Float32Array(aw), 4));
+  g.setAttribute('aDepth', new BufferAttribute(new Float32Array(ad), 1));
   g.computeBoundingSphere();
   return g;
 }
@@ -167,8 +180,8 @@ function appendFall(pos: number[], nor: number[], aw: number[], stripe: Float32A
 /** The water material: Kenney water colour, translucent, with the ripple and ownership patches. */
 export function createWaterMaterial(kit: WaterKit, shared: SharedUniforms): MeshStandardMaterial {
   const m = new MeshStandardMaterial({
-    // The Kenney tile colour, tinted deeper so open water reads as water (tinting is allowed art processing).
-    color: kit.color.clone().multiply(WATER_TINT), roughness: 0.12, metalness: 0, transparent: true, opacity: 0.82, depthWrite: false, side: DoubleSide,
+    // The Kenney water-tile colour after the palette grade (src/content/palette.ts); depth tints come from WATER_LOOK.
+    color: kit.color.clone(), roughness: 0.12, metalness: 0, transparent: true, opacity: 0.82, depthWrite: false, side: DoubleSide,
   });
   m.name = 'water';
   m.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
@@ -176,8 +189,10 @@ export function createWaterMaterial(kit: WaterKit, shared: SharedUniforms): Mesh
     shader.uniforms.uOwned = shared.uOwned;
     shader.uniforms.uOwnShow = shared.uOwnShow;
     shader.uniforms.uFallColor = { value: kit.fallColor };
+    shader.uniforms.uShallow = { value: new Color(...WATER_LOOK.shallow) };
+    shader.uniforms.uDeep = { value: new Color(...WATER_LOOK.deep) };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${OWNERSHIP_PARS}\nuniform float uTime;\nattribute vec4 aWater;\nvarying vec4 vWater;\nvarying vec3 vWaterWorld;`)
+      .replace('#include <common>', `#include <common>\n${OWNERSHIP_PARS}\nuniform float uTime;\nattribute vec4 aWater;\nattribute float aDepth;\nvarying vec4 vWater;\nvarying vec3 vWaterWorld;\nvarying float vDepth;`)
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -187,6 +202,7 @@ export function createWaterMaterial(kit: WaterKit, shared: SharedUniforms): Mesh
           float swell = sin(w0.x * 0.7 + uTime * 0.9) * 0.5 + sin(w0.z * 0.9 - uTime * 0.7 + 1.3) * 0.5;
           transformed.y += (1.0 - aWater.w) * swell * 0.012;
           vWater = aWater;
+          vDepth = aDepth;
           vWaterWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
         }`,
       )
@@ -194,8 +210,10 @@ export function createWaterMaterial(kit: WaterKit, shared: SharedUniforms): Mesh
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\n${OWNERSHIP_PARS}\nuniform float uTime;\nuniform vec3 uFallColor;\nvarying vec4 vWater;\nvarying vec3 vWaterWorld;
-        // Ripple height field (small sines in several directions) and its gradient.
+        `#include <common>\n${OWNERSHIP_PARS}\nuniform float uTime;\nuniform vec3 uFallColor;\nuniform vec3 uShallow;\nuniform vec3 uDeep;\nvarying vec4 vWater;\nvarying vec3 vWaterWorld;\nvarying float vDepth;
+        #define FLOW_CYCLE ${(ANIM_PERIOD / 16).toFixed(6)}
+        // Ripple height field (small sines in several directions) and its gradient. Its time
+        // frequencies are multiples of 0.1 rad/s, so it is periodic in ANIM_PERIOD.
         vec3 ripple(vec2 p) {
           vec3 r = vec3(0.0);
           const vec2 D0 = vec2(0.80, 0.60), D1 = vec2(-0.55, 0.83), D2 = vec2(0.20, -0.98), D3 = vec2(-0.93, -0.36);
@@ -213,11 +231,14 @@ export function createWaterMaterial(kit: WaterKit, shared: SharedUniforms): Mesh
         '#include <color_fragment>',
         `#include <color_fragment>
         float fall = step(0.5, vWater.w);
+        // Depth: lighter and greener near banks, deeper and more saturated in open water.
+        if (fall < 0.5) diffuseColor.rgb *= mix(uShallow, uDeep, smoothstep(0.0, 1.0, vDepth));
         if (fall > 0.5) {
           // Falling water: the river colour lifted toward Kenney's waterfall cyan, with white streaks
           // in vertical lanes that run down at different speeds.
           float lane = (vWaterWorld.x + vWaterWorld.z) * 6.0;
-          float speed = 5.0 + 3.0 * sin(floor(lane) * 12.9898);
+          // Integer speeds keep the animation periodic in ANIM_PERIOD (uTime wraps).
+          float speed = 5.0 + floor(fract(sin(floor(lane) * 12.9898) * 43758.5453) * 4.0);
           float s = sin(vWaterWorld.y * 3.5 + uTime * speed + floor(lane) * 2.3);
           float fl = fract(lane);
           float streak = smoothstep(0.4, 0.95, s) * smoothstep(0.0, 0.35, fl) * smoothstep(1.0, 0.65, fl);
@@ -230,9 +251,13 @@ export function createWaterMaterial(kit: WaterKit, shared: SharedUniforms): Mesh
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         {
-          // Advect the ripple pattern along the river flow (lakes and sea have no flow).
-          vec2 p = vWaterWorld.xz - vWater.xy * uTime * 0.55;
-          vec3 r = ripple(p);
+          // Advect the ripple pattern along the river flow (lakes and sea have no flow). Two phases
+          // offset by half a cycle cross-fade (classic flow-map trick), so the offset never grows and
+          // the pattern loops with the wrapped uTime (FLOW_CYCLE divides ANIM_PERIOD).
+          float ph0 = fract(uTime / FLOW_CYCLE), ph1 = fract(ph0 + 0.5);
+          vec3 r0 = ripple(vWaterWorld.xz - vWater.xy * ph0 * FLOW_CYCLE * 0.55);
+          vec3 r1 = ripple(vWaterWorld.xz - vWater.xy * ph1 * FLOW_CYCLE * 0.55 + 0.37);
+          vec3 r = mix(r0, r1, abs(ph0 * 2.0 - 1.0));
           vec3 nWorld = normalize(vec3(-r.y, 1.0, -r.z));
           if (vWater.w < 0.5) normal = normalize((viewMatrix * vec4(nWorld, 0.0)).xyz);
           // Fresnel-like opacity: clearer when looking down into it, more opaque at grazing angles.
@@ -242,12 +267,12 @@ export function createWaterMaterial(kit: WaterKit, shared: SharedUniforms): Mesh
           // vWater.z falls from 1 on a land edge to 0 a tile away; the bank meets the water at ~0.77.
           float sh = vWater.z + r.x * 3.0;
           float foam = smoothstep(0.6, 0.72, sh) * (1.0 - smoothstep(0.8, 0.88, sh)) * (1.0 - vWater.w);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), foam * 0.45);
-          diffuseColor.a = max(diffuseColor.a, foam * 0.8);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), foam * 0.32);
+          diffuseColor.a = max(diffuseColor.a, foam * 0.55);
           if (vWater.w > 0.5) diffuseColor.a = 0.88;
         }`,
       );
   };
-  m.customProgramCacheKey = () => 'water-v2';
+  m.customProgramCacheKey = () => 'water-v3';
   return m;
 }

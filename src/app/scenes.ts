@@ -2,6 +2,7 @@
 // runs them. A scene builds its World and Renderer; runScene attaches camera input, drives the loop
 // and publishes `window.__ready` (after the first complete frame) and `window.__stats`.
 import { createAssetStore, type AssetStore } from '../assets/store';
+import { gradeAssets } from '../render/gradedAssets';
 import type { CameraPose } from '../render/camera';
 import { type QualityId } from '../render/quality';
 import type { Renderer, RenderStats } from '../render/renderer';
@@ -51,7 +52,8 @@ export function sceneNames(): string[] {
 export async function runScene(name: string, ctx: SceneContext): Promise<RunningScene> {
   const fn = scenes.get(name);
   if (!fn) throw new Error(`unknown scene "${name}" (known: ${sceneNames().join(', ')})`);
-  const assets = createAssetStore(ctx.assetsUrl);
+  // Scenes read models through the palette grade, like the renderer does.
+  const assets = gradeAssets(createAssetStore(ctx.assetsUrl));
   const setup = await fn(ctx, assets);
   const { renderer } = setup;
   // `?res=0.5`: render at half resolution (the 'low' tier's option for weak GPUs).

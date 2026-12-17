@@ -1,0 +1,127 @@
+// Palette grade: data-driven re-colouring of external (Kenney) models. Applied once, where model
+// vertex colours are prepared for rendering (src/render/gradedAssets.ts), so terrain, cliffs, props,
+// water and every later layer see the same graded colours. Tinting external art is allowed; the
+// bands below move nature-kit's mint/teal greens toward a natural green, its orange cliffs toward
+// earth brown and the water toward a deeper blue. Kits without an entry are left untouched.
+//
+// A band works in HSV on sRGB values (hue in degrees): weight 1 inside [hue[0], hue[1]] (the range may
+// wrap past 360), falling linearly to 0 over `fade` degrees outside it, times min(1, s / 0.12) so greys
+// stay grey. Then hue += shift·w, saturation ×= 1 + (sat − 1)·w, value ×= 1 + (val − 1)·w.
+
+export interface GradeBand {
+  hue: [number, number];
+  fade: number;
+  shift: number;
+  sat: number;
+  val: number;
+}
+
+const WATER_BAND: GradeBand = { hue: [194, 232], fade: 10, shift: 4, sat: 2.0, val: 0.78 };
+
+export const PALETTE_GRADE: Partial<Record<string, readonly GradeBand[]>> = {
+  'nature-kit': [
+    // Teal/mint greens → natural grass and foliage green.
+    { hue: [120, 186], fade: 8, shift: -58, sat: 0.85, val: 0.72 },
+    // Orange cliffs and earth → earthy brown.
+    { hue: [8, 32], fade: 8, shift: 6, sat: 0.62, val: 0.8 },
+    WATER_BAND,
+  ],
+  // Only its water tile (and the water strips of the coast pieces) fall in a band here.
+  'road-block-kit': [WATER_BAND],
+};
+
+/**
+ * Water look (data for the water shader, on top of the graded water-tile colour): `shallow` tints the
+ * water within about a tile of the bank, `deep` the open water away from it.
+ */
+export const WATER_LOOK = {
+  shallow: [0.82, 0.98, 1.0] as const,
+  deep: [0.42, 0.6, 0.92] as const,
+};
+
+/** Band weight at hue h (degrees) and saturation s (0..1). */
+export function gradeWeight(b: GradeBand, h: number, s: number): number {
+  const [lo, hi] = b.hue;
+  const span = (((hi - lo) % 360) + 360) % 360;
+  const off = (((h - lo) % 360) + 360) % 360;
+  let w: number;
+  if (off <= span) w = 1;
+  else {
+    const dist = Math.min(off - span, 360 - off);
+    w = Math.max(0, 1 - dist / b.fade);
+  }
+  return w * Math.min(1, s / 0.12);
+}
+
+const toSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
+const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+
+function gradeSrgb(bands: readonly GradeBand[], r: number, g: number, b: number): [number, number, number] {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  const v = max;
+  const s = max > 0 ? d / max : 0;
+  let h = 0;
+  if (d > 0) {
+    if (max === r) h = 60 * (((g - b) / d) % 6);
+    else if (max === g) h = 60 * ((b - r) / d + 2);
+    else h = 60 * ((r - g) / d + 4);
+  }
+  if (h < 0) h += 360;
+  let h2 = h, s2 = s, v2 = v;
+  for (const band of bands) {
+    const w = gradeWeight(band, h, s);
+    if (w === 0) continue;
+    h2 += band.shift * w;
+    s2 *= 1 + (band.sat - 1) * w;
+    v2 *= 1 + (band.val - 1) * w;
+  }
+  if (h2 === h && s2 === s && v2 === v) return [r, g, b];
+  h2 = ((h2 % 360) + 360) % 360;
+  s2 = Math.min(1, Math.max(0, s2));
+  v2 = Math.min(1, Math.max(0, v2));
+  const f = (n: number) => {
+    const k = (n + h2 / 60) % 6;
+    return v2 - v2 * s2 * Math.max(0, Math.min(k, 4 - k, 1));
+  };
+  return [f(5), f(3), f(1)];
+}
+
+/** Grades one linear-RGB colour of a model from `kit`; returns linear RGB. Identity for kits without bands. */
+export function gradeColor(kit: string, r: number, g: number, b: number): [number, number, number] {
+  const bands = PALETTE_GRADE[kit];
+  if (!bands || bands.length === 0) return [r, g, b];
+  const out = gradeSrgb(bands, toSrgb(r), toSrgb(g), toSrgb(b));
+  if (out[0] === toSrgb(r) && out[1] === toSrgb(g) && out[2] === toSrgb(b)) return [r, g, b];
+  return [toLinear(out[0]), toLinear(out[1]), toLinear(out[2])];
+}
+
+/** Grades a linear-RGB colour array in place (`itemSize` 3 or 4; alpha is kept). */
+export function gradeLinearArray(kit: string, a: { length: number; [i: number]: number }, itemSize: number): void {
+  if (!PALETTE_GRADE[kit]?.length) return;
+  for (let i = 0; i + 2 < a.length; i += itemSize) {
+    const [r, g, b] = gradeColor(kit, a[i], a[i + 1], a[i + 2]);
+    a[i] = r;
+    a[i + 1] = g;
+    a[i + 2] = b;
+  }
+}
+
+/**
+ * Ground look (data for the terrain colour field, applied to the graded kit ground colours):
+ * - `tint`, `saturation`: per ground type, an RGB multiplier and a saturation factor on the kit
+ *   colour (grass is lifted and softened so tree crowns read darker and greener than the ground).
+ * - `patch`: low-frequency variation (value noise, periods in tiles): ±`value` brightness, and "dry"
+ *   patches pulled toward `dry` (an RGB multiplier) by up to `dryAmount`.
+ * - `forest`: value multiplier under trees; neighbours get half of it.
+ * - `perLevel`: brightness/warmth added per terrain level, so terraces read from above.
+ */
+export const GROUND_LOOK = {
+  tint: { grass: [1.43, 1.64, 1.78], sand: [1.0, 0.98, 0.94], rock: [1.0, 1.0, 1.0] } as Record<'grass' | 'sand' | 'rock', readonly [number, number, number]>,
+  /** Saturation of the ground colours (1 = as graded; mixes toward their luminance). */
+  saturation: { grass: 0.85, sand: 1.0, rock: 1.0 } as Record<'grass' | 'sand' | 'rock', number>,
+  /** Share of the stone colour in rocky ground (the rest is grass). */
+  rockStone: 0.6,
+  patch: { periods: [19, 47] as const, value: 0.06, dry: [1.1, 1.02, 0.72] as const, dryAmount: 0.35 },
+  forest: 0.9,
+  perLevel: { value: 0.025, warm: 0.01 },
+};

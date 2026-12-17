@@ -5,31 +5,27 @@
 // and call renderer.addLayer(layer). Use renderer.worldMaterial (the kits' vertex-colour material with
 // the ownership look) for kit models, or ModelBatch from terrain/nature.ts for many static models.
 import {
-  CustomToneMapping, type MeshStandardMaterial, type Object3D, PerspectiveCamera, Ray, Raycaster,
-  SRGBColorSpace, Scene, Vector2, type Vector3, WebGLRenderer,
+  CustomToneMapping, type MeshStandardMaterial, type Object3D, PerspectiveCamera, type Ray,
+  SRGBColorSpace, Scene, type Vector3, WebGLRenderer,
 } from 'three';
 import type { AssetStore } from '../assets/store';
+import { t } from '../content/i18n';
+import { gradeAssets } from './gradedAssets';
 import type { WorldDelta } from '../sim/delta';
 import { PARCEL_COUNT } from '../sim/types';
 import type { World } from '../sim/world';
-import { CAMERA_FOV, CameraRig } from './camera';
+import { CAMERA_FOV, CameraRig, viewRay } from './camera';
 import { Lighting } from './lighting';
 import { pickHeightfield } from './picking';
 import { PostChain, installAgxLook } from './post';
 import { DEFAULT_QUALITY, QUALITY, type QualityId } from './quality';
-import {
-  type SharedUniforms, TERRAIN_KITS, TerrainLayer, createSharedUniforms, createTerrainKit, patchOwnership,
-} from './terrain/chunks';
+import { TERRAIN_KITS, TerrainLayer, createTerrainKit } from './terrain/chunks';
+import { type SharedUniforms, advanceTime, createSharedUniforms, patchOwnership } from './terrain/ownership';
 import { NATURE_KIT, NatureLayer } from './terrain/nature';
 
 /** Kits the renderer itself needs loaded before construction. */
 export const RENDERER_KITS: readonly string[] = [...new Set<string>([...TERRAIN_KITS, NATURE_KIT])];
 
-// moved to i18n in Task 7
-export const CONTEXT_LOST_NOTICE = {
-  ko: '그래픽 장치와의 연결이 끊겼습니다. 다시 연결되면 화면을 다시 그립니다.',
-  en: 'The connection to the graphics device was lost. The view will be redrawn once it is restored.',
-} as const;
 
 export interface RenderLayer {
   readonly object: Object3D;
@@ -86,11 +82,9 @@ export function showContextLostNotice(doc: Document): () => void {
   box.className = 'context-lost';
   box.style.cssText =
     'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;color:#e8ecf2;font:16px/1.5 sans-serif;background:rgba(18,21,27,0.82)';
-  for (const text of [CONTEXT_LOST_NOTICE.ko, CONTEXT_LOST_NOTICE.en]) {
-    const p = doc.createElement('p');
-    p.textContent = text;
-    box.append(p);
-  }
+  const p = doc.createElement('p');
+  p.textContent = t('boot.contextLost');
+  box.append(p);
   ui.append(box);
   return () => box.remove();
 }
@@ -100,6 +94,8 @@ export class Renderer {
   readonly scene = new Scene();
   readonly view = new PerspectiveCamera(CAMERA_FOV, 16 / 9, 0.1, 2000);
   readonly gl: WebGLRenderer;
+  /** The asset store with palette-graded model colours: use it for every model a layer draws. */
+  readonly assets: AssetStore;
   /** The kits' vertex-colour material with the ownership look; share it for kit models. */
   readonly worldMaterial: MeshStandardMaterial;
   readonly shared: SharedUniforms = createSharedUniforms();
@@ -117,15 +113,19 @@ export class Renderer {
   private readonly contextListeners = new Set<(lost: boolean) => void>();
   private readonly unwatch: () => void;
   private hideNotice: (() => void) | null = null;
-  private readonly raycaster = new Raycaster();
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    assets: AssetStore,
+    rawAssets: AssetStore,
     private readonly world: World,
     opts: { quality?: QualityId } = {},
   ) {
-    this.gl = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false });
+    // Backbuffer MSAA only for tiers that draw straight to the canvas ('low'); the post tiers render into
+    // the composer's targets and use SMAA, so a multisampled backbuffer would be wasted memory. The
+    // context is created once: switching to/from 'low' at runtime keeps the start-up choice.
+    this.gl = new WebGLRenderer({
+      canvas, antialias: !QUALITY[opts.quality ?? DEFAULT_QUALITY].post, powerPreference: 'high-performance', stencil: false,
+    });
     this.gl.outputColorSpace = SRGBColorSpace;
     installAgxLook();
     this.gl.toneMapping = CustomToneMapping; // AgX + look, see post.ts
@@ -133,6 +133,9 @@ export class Renderer {
     this.gl.shadowMap.enabled = true;
     this.gl.info.autoReset = false;
 
+    // Models are read through the palette grade (idempotent if the caller already graded the store).
+    const assets = gradeAssets(rawAssets);
+    this.assets = assets;
     this.worldMaterial = (assets.material as MeshStandardMaterial).clone();
     patchOwnership(this.worldMaterial, this.shared, true, 'world-own-v1');
     this.setOwned(world.owned);
@@ -212,7 +215,7 @@ export class Renderer {
   applyDelta(d: WorldDelta): void {
     if (d.layers)
       for (const l of d.layers) {
-        if (l.name === 'height' || l.name === 'water' || l.name === 'flow' || l.name === 'ground') this.terrain.markTiles(l.idx);
+        if (l.name === 'height' || l.name === 'water' || l.name === 'flow' || l.name === 'ground' || l.name === 'feature') this.terrain.markTiles(l.idx); // feature: forest-floor tint
         if (l.name === 'feature' || l.name === 'height' || l.name === 'water') this.nature.refreshTiles(l.idx);
       }
     if (d.owned) this.setOwned(d.owned);
@@ -233,7 +236,7 @@ export class Renderer {
   /** Per-frame state: camera easing, water motion, dirty chunks, shadow fit, layers. */
   update(dt: number, alpha: number): void {
     if (dt > 0) this.fps = this.fps ? this.fps * 0.9 + (1 / dt) * 0.1 : 1 / dt;
-    this.shared.uTime.value += dt;
+    advanceTime(this.shared, dt);
     this.camera.clampTo(this.world);
     this.camera.update(dt);
     this.terrain.rebuildDirty();
@@ -269,9 +272,7 @@ export class Renderer {
   /** View ray through a client (CSS pixel) position. */
   rayAt(clientX: number, clientY: number): Ray {
     const r = this.canvas.getBoundingClientRect();
-    const ndc = new Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
-    this.raycaster.setFromCamera(ndc, this.view);
-    return new Ray().copy(this.raycaster.ray);
+    return viewRay(this.camera, this.view, ((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
   }
 
   /** Tile under a client position, with its ground elevation in road units (q = 2 × level). */
