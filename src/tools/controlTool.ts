@@ -1,10 +1,11 @@
-// The junction-control tool: hovering a junction previews its next control and says what a click
+// The junction-control tool: hovering a junction previews its next control (only the furniture that
+// changes: the posts that go up, and in the remove tint those that come down) and says what a click
 // does; a click sends `road.setControl` with the next state of the cycle
 // none → traffic lights → stop signs on the north–south road → on the east–west road → none.
 import { TOOL_CURSORS, TOOL_SFX, cursorCss } from '../content/tools';
 import type { StringKey } from '../content/i18n';
 import type { GhostLayer } from '../render/world/ghosts';
-import { planPlacements, roadSurfaceY } from '../render/world/roadPlacements';
+import { controlPlacements, roadSurfaceY } from '../render/world/roadPlacements';
 import { forEachRoadAt, roundaboutCentreOf } from '../sim/roads/network';
 import { ringQ, sideCount } from '../sim/roads/pieces';
 import { Ctrl, roadKey, tileIdx, type RoadPiece, type TileIndex } from '../sim/types';
@@ -110,12 +111,12 @@ export class ControlTool implements Tool {
     if (!h) return;
     const t = this.target;
     if (!t || t.reason) {
-      g.addTile(h.x, h.z, roadSurfaceY(t ? t.piece.q : h.q), t ? 'bad' : 'ok');
+      g.addTile(h.x, h.z, roadSurfaceY(t ? t.piece.q : h.q), t ? 'fail' : 'ok');
       return;
     }
-    // The junction as it will look after the click (its lights or signs), over the real one.
-    const next = { ...t.piece, ctrl: nextControl(t.piece.ctrl) };
-    for (const { placements } of planPlacements(this.ctx.world, [next])) for (const p of placements) g.add(p, 'ok');
+    // Just the furniture a click changes, over the real junction: what comes down, what goes up.
+    for (const p of controlPlacements(t.piece)) g.add(p, 'remove');
+    for (const p of controlPlacements({ ...t.piece, ctrl: nextControl(t.piece.ctrl) })) g.add(p, 'ok');
   }
 
   private point(tile: TilePick | null): void {

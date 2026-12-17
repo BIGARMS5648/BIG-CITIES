@@ -1,30 +1,35 @@
 // Road previews: translucent, tinted copies of the same models the built roads use (placements come
-// from roadPlacements / planPlacements, so a preview always looks like what gets built). Tints are
-// code (an allowed exception); their colours, glow and opacity are data (GHOST_TINT, GHOST_LOOK).
+// from roadPlacements / planPlacements, so a preview always looks like what gets built), in their own
+// colours where the style says so. Tints are code (an allowed exception); each style's colour, glow,
+// opacity and use of the models' own colours are data (GHOST_LOOK).
 // Usage per change: clear(), add()/addTile() (or ghostRoadPlan/ghostBulldoze), commit().
 import { Color, Group, MeshStandardMaterial } from 'three';
 import type { AssetStore } from '../../assets/store';
-import { GHOST_LOOK, GHOST_TINT } from '../../content/palette';
+import { GHOST_LOOK } from '../../content/palette';
 import { GHOST_TILE_MODEL, ROAD_LOOK, roadTileModels } from '../../content/roadTiles';
-import type { BulldozePlan } from '../../sim/roads/pieces';
+import { forEachRoadAt } from '../../sim/roads/network';
+import { pieceKind, type BulldozePlan } from '../../sim/roads/pieces';
 import type { RoadPlan } from '../../sim/roads/placement';
-import { Ctrl, Dir, Q_H, roadKey, tileX, tileZ, type RoadPiece } from '../../sim/types';
+import { Ctrl, Dir, LEVEL_H, roadKey, tileX, tileZ, Water, type RoadPiece } from '../../sim/types';
 import type { World } from '../../sim/world';
 import type { RenderLayer } from '../renderer';
+import { WATER_DEPTH } from '../terrain/water';
 import { PlacementBatch } from './placementBatch';
 import { roadGeometry } from './roadModels';
-import { planPlacements, roadPlacements, type RoadPlacement } from './roadPlacements';
+import { planPlacements, roadPlacements, roadSurfaceY, type RoadPlacement } from './roadPlacements';
 
-export type GhostTint = 'ok' | 'bad' | 'remove';
-const TINTS: readonly GhostTint[] = ['ok', 'bad', 'remove'];
+/** Preview styles (GHOST_LOOK): ok, bad (will not be built), fail (a failing tile), remove (bulldoze), under (footprint). */
+export type GhostTint = keyof typeof GHOST_LOOK;
+const TINTS = Object.keys(GHOST_LOOK) as GhostTint[];
 
-/** Previews draw over everything else that is transparent at the same depth. */
+/** Previews draw over everything else that is transparent at the same depth; `onTop` styles after them. */
 const GHOST_RENDER_ORDER = 10;
 
 export class GhostLayer implements RenderLayer {
   readonly object = new Group();
   private readonly batches = new Map<GhostTint, PlacementBatch>();
   private readonly live = new Map<GhostTint, number[]>();
+  private readonly showing = new Map<GhostTint, RoadPlacement[]>();
   private pending: { p: RoadPlacement; tint: GhostTint }[] = [];
   private readonly ids: string[];
 
@@ -32,9 +37,10 @@ export class GhostLayer implements RenderLayer {
     this.ids = [...roadTileModels(), GHOST_TILE_MODEL];
     const geos = new Map(this.ids.map((id) => [id, roadGeometry(assets, id)] as const));
     for (const tint of TINTS) {
-      const color = new Color(GHOST_TINT[tint]);
+      const look = GHOST_LOOK[tint];
+      const color = new Color(look.tint);
       const mat = new MeshStandardMaterial({
-        color, emissive: color, emissiveIntensity: GHOST_LOOK.glow[tint], transparent: true, opacity: GHOST_LOOK.opacity[tint],
+        color, vertexColors: look.own, emissive: color, emissiveIntensity: look.glow, transparent: true, opacity: look.opacity,
         depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, roughness: 0.9, metalness: 0,
       });
       const batch = new PlacementBatch(geos, 64, mat);
@@ -42,9 +48,10 @@ export class GhostLayer implements RenderLayer {
       mesh.name = `road-ghost-${tint}`;
       mesh.castShadow = false;
       mesh.receiveShadow = false;
-      mesh.renderOrder = GHOST_RENDER_ORDER;
+      mesh.renderOrder = GHOST_RENDER_ORDER + (look.onTop ? 1 : 0);
       this.batches.set(tint, batch);
       this.live.set(tint, []);
+      this.showing.set(tint, []);
       this.object.add(mesh);
     }
   }
@@ -73,18 +80,25 @@ export class GhostLayer implements RenderLayer {
       const batch = this.batches.get(tint)!;
       for (const id of this.live.get(tint)!) batch.remove(id);
       this.live.set(tint, []);
+      this.showing.set(tint, []);
     }
     for (const { p, tint } of this.pending) {
       const batch = this.batches.get(tint)!;
       if (!batch.has(p.id)) throw new Error(`GhostLayer: model "${p.id}" is not a road model`);
       this.live.get(tint)!.push(batch.add(p));
+      this.showing.get(tint)!.push(p);
     }
     this.pending = [];
   }
 
-  /** Shown instances per tint. */
+  /** Shown instances per style. */
   counts(): Record<GhostTint, number> {
-    return { ok: this.live.get('ok')!.length, bad: this.live.get('bad')!.length, remove: this.live.get('remove')!.length };
+    return Object.fromEntries(TINTS.map((t) => [t, this.live.get(t)!.length])) as Record<GhostTint, number>;
+  }
+
+  /** The placements shown in style `tint`, in the order they were added. */
+  shown(tint: GhostTint): readonly RoadPlacement[] {
+    return this.showing.get(tint)!;
   }
 
   dispose(): void {
@@ -120,25 +134,45 @@ function plannedPieces(w: World, plan: RoadPlan): RoadPiece[] {
 }
 
 /**
- * Adds the preview of a road plan: valid tiles in `rest` (default white), invalid ones red with a
- * slab under them. The road tool passes 'bad' for a plan that will not be built (refused, or too
- * dear), so all of it reads as refused while the slabs still mark the tiles that make it fail.
+ * World y of the marker on a failing tile: the highest road surface there, of the planned piece (a
+ * ramp's top) or of a piece already on the tile, so neither the planned ramp nor a road above hides it.
+ */
+export function failMarkY(w: World, piece: RoadPiece): number {
+  let top = piece.q + piece.ramp;
+  forEachRoadAt(w, piece.idx, (p) => {
+    top = Math.max(top, p.q + p.ramp);
+  });
+  return roadSurfaceY(top);
+}
+
+/** World y of the ground, or of the water surface, of tile `idx` (where a raised piece's footprint lies). */
+function floorY(w: World, idx: number): number {
+  return w.height[idx] * LEVEL_H - (w.water[idx] !== Water.None ? WATER_DEPTH : 0);
+}
+
+/**
+ * Adds the preview of a road plan: valid tiles in `rest` (default ok), invalid ones in 'bad' with a
+ * 'fail' marker on them, and under every raised piece its footprint ('under') on the ground or the
+ * water, so the height reads as the gap. The road tool passes 'bad' for a plan that will not be built
+ * (refused, or too dear): all of it is muted, and the markers stand out on the tiles that make it fail.
  */
 export function ghostRoadPlan(g: GhostLayer, w: World, plan: RoadPlan, rest: GhostTint = 'ok'): void {
   const valid = new Map(plan.tiles.map((t) => [roadKey(t.idx, t.q), t.valid]));
   for (const { piece, placements } of planPlacements(w, plannedPieces(w, plan))) {
     const ok = valid.get(roadKey(piece.idx, piece.q)) ?? true;
     for (const p of placements) g.add(p, ok ? rest : 'bad');
-    if (!ok) g.addTile(tileX(piece.idx), tileZ(piece.idx), piece.q * Q_H + ROAD_LOOK.lift + ROAD_LOOK.surface, 'bad');
+    const x = tileX(piece.idx), z = tileZ(piece.idx);
+    if (pieceKind(w, piece) === 'bridge') g.addTile(x, z, floorY(w, piece.idx), 'under');
+    if (!ok) g.addTile(x, z, failMarkY(w, piece), 'fail');
   }
 }
 
-/** Adds the preview of a bulldoze: what goes in the remove tint, what it must keep in red. */
+/** Adds the preview of a bulldoze: what goes in the remove tint, what it must keep marked 'fail'. */
 export function ghostBulldoze(g: GhostLayer, w: World, plan: BulldozePlan): void {
   const out: RoadPlacement[] = [];
   for (const k of plan.remove) roadPlacements(w, k, out);
   for (const p of out) g.add(p, 'remove');
   out.length = 0;
   for (const { key } of plan.kept) roadPlacements(w, key, out);
-  for (const p of out) g.add(p, 'bad');
+  for (const p of out) g.add(p, 'fail');
 }

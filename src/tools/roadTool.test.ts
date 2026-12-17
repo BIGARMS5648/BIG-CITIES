@@ -8,6 +8,8 @@ import { roadKey } from '../sim/types';
 import { abort, down, drag, hover, keyDown, keyUp, leave, toolRig, up } from './testTools';
 
 const flat = () => testWorld('..........\n..........\n..........\n..........');
+/** Shown previews per style: none, then the given ones. */
+const shows = (n: Partial<Record<'ok' | 'bad' | 'fail' | 'remove' | 'under', number>>) => ({ ok: 0, bad: 0, fail: 0, remove: 0, under: 0, ...n });
 
 describe('road tool: hover and drag', () => {
   it('hovering highlights the tile under the pointer and says how to start', () => {
@@ -17,19 +19,19 @@ describe('road tool: hover and drag', () => {
     expect(r.tools.hint.value).toEqual({ textKey: 'hint.road.start', ok: true });
     r.tools.pointer(hover(r.at(2, 1)));
     r.tools.update();
-    expect(r.ghosts.counts()).toEqual({ ok: 1, bad: 0, remove: 0 });
+    expect(r.ghosts.counts()).toEqual(shows({ ok: 1 }));
     r.tools.pointer(leave);
     r.tools.update();
     expect(r.ghosts.counts().ok).toBe(0);
   });
 
-  it('a hovered tile on land the city does not own is red and says why', () => {
+  it('a hovered tile on land the city does not own is marked refused and says why', () => {
     const m = flat();
     const r = toolRig(m);
     r.tools.select('road.street');
     r.tools.pointer(hover(r.at(44, 0))); // x = 144: the parcel east of the start parcel
     r.tools.update();
-    expect(r.ghosts.counts()).toEqual({ ok: 0, bad: 1, remove: 0 });
+    expect(r.ghosts.counts()).toEqual(shows({ fail: 1 }));
     expect(r.tools.hint.value).toEqual({ textKey: 'err.road.unowned', ok: false });
   });
 
@@ -42,7 +44,7 @@ describe('road tool: hover and drag', () => {
     r.tools.update();
     const plan = planRoad(m.w, { type: 'street', from: m.idx(0, 1), to: m.idx(6, 1), mode: 'auto' });
     const models = planPlacements(m.w, plan.pieces).reduce((n, p) => n + p.placements.length, 0);
-    expect(r.ghosts.counts()).toEqual({ ok: models, bad: 0, remove: 0 });
+    expect(r.ghosts.counts()).toEqual(shows({ ok: models }));
     expect(r.tools.hint.value).toEqual({ textKey: 'hint.road', params: { n: 7 }, cost: plan.cost, ok: true });
     expect(r.sent).toEqual([]); // nothing is built while dragging
   });
@@ -78,7 +80,7 @@ describe('road tool: hover and drag', () => {
     expect(r.sounds).toEqual([]);
   });
 
-  it('a refused plan is red with its reason and is not sent on release', () => {
+  it('a refused plan is muted with its failing tiles marked, says its reason and is not sent on release', () => {
     const m = testWorld('.....~~~');
     const r = toolRig(m);
     r.tools.select('road.street');
@@ -86,12 +88,13 @@ describe('road tool: hover and drag', () => {
     r.tools.pointer(drag(r.at(6, 0))); // ends in water
     r.tools.update();
     expect(r.tools.hint.value).toEqual({ textKey: 'err.road.water', ok: false });
-    // All of it red (it will not be built), the failing tiles with their slab: as ghostRoadPlan(…, 'bad') draws it.
+    // All of it muted (it will not be built), a marker on each failing tile: as ghostRoadPlan(…, 'bad') draws it.
     const plan = planRoad(m.w, { type: 'street', from: m.idx(0, 0), to: m.idx(6, 0), mode: 'auto' });
     const want = new GhostLayer(fakeAssets());
     ghostRoadPlan(want, m.w, plan, 'bad');
     want.commit();
-    expect(want.counts().bad).toBeGreaterThan(plan.tiles.filter((t) => !t.valid).length);
+    expect(want.counts().fail).toBe(plan.tiles.filter((t) => !t.valid).length);
+    expect(want.counts().bad).toBeGreaterThan(want.counts().fail);
     expect(r.ghosts.counts()).toEqual(want.counts());
     expect(r.ghosts.counts().ok).toBe(0);
     r.tools.pointer(up(r.at(6, 0)));
@@ -102,7 +105,7 @@ describe('road tool: hover and drag', () => {
     expect(r.tools.hint.value?.textKey).toBe('hint.road.start');
   });
 
-  it('a plan that costs more than the balance is red with err.noMoney and its cost, and is not sent', () => {
+  it('a plan that costs more than the balance is muted with err.noMoney and its cost, and is not sent', () => {
     const m = flat();
     const r = toolRig(m, { money: 100 });
     r.tools.select('road.street');
@@ -110,7 +113,7 @@ describe('road tool: hover and drag', () => {
     r.tools.pointer(drag(r.at(5, 0)));
     r.tools.update();
     expect(r.tools.hint.value).toEqual({ textKey: 'err.noMoney', cost: 180, ok: false });
-    expect(r.ghosts.counts().ok).toBe(0);
+    expect(r.ghosts.counts()).toMatchObject({ ok: 0, fail: 0 }); // every tile could be built: no marker
     expect(r.ghosts.counts().bad).toBeGreaterThan(0);
     r.tools.pointer(up(r.at(5, 0)));
     expect(r.sent).toEqual([]);
@@ -191,7 +194,7 @@ describe('road tool: click-click, cancel, modes', () => {
     r.tools.pointer(up(r.at(6, 0)));
     r.tools.update();
     expect(r.sent).toEqual([]);
-    expect(r.ghosts.counts()).toEqual({ ok: 1, bad: 0, remove: 0 }); // just the hover highlight
+    expect(r.ghosts.counts()).toEqual(shows({ ok: 1 })); // just the hover highlight
     expect(r.tools.active.value).toBe('road.street');
     // A started click-click road is cancelled the same way.
     r.tools.pointer(down(r.at(0, 0)));

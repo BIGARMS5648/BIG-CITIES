@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Color, SRGBColorSpace } from 'three';
-import { GHOST_LOOK, GHOST_TINT, TUNNEL_LOOK, gradeColor, gradeLinearArray, gradeWeight, PALETTE_GRADE, type GradeBand } from './palette';
+import { GHOST_LOOK, TUNNEL_LOOK, gradeColor, gradeLinearArray, gradeWeight, PALETTE_GRADE, type GradeBand } from './palette';
 
 const band: GradeBand = { hue: [100, 140], fade: 20, shift: -30, sat: 0.8, val: 0.9 };
 
@@ -98,17 +98,47 @@ describe('tunnel look', () => {
   });
 });
 
-describe('road preview tints', () => {
-  const hue = (hex: number) => new Color(hex).getHSL({ h: 0, s: 0, l: 0 }, SRGBColorSpace).h * 360; // the tints are sRGB
-  it('a refused road reads red and a bulldoze amber, far apart in hue; the white preview stays the most see-through', () => {
-    // Translucent previews blend with the ground in linear light before tone mapping, so a see-through
-    // red over bright grass turns orange (look round 2): the refused tint is nearly opaque.
-    const bad = hue(GHOST_TINT.bad);
-    expect(bad > 345 || bad < 5).toBe(true);
-    expect(hue(GHOST_TINT.remove)).toBeGreaterThan(35);
-    expect(hue(GHOST_TINT.remove)).toBeLessThan(55);
-    expect(GHOST_LOOK.opacity.bad).toBeGreaterThanOrEqual(0.85);
-    expect(GHOST_LOOK.opacity.ok).toBeLessThan(GHOST_LOOK.opacity.remove);
-    expect(GHOST_LOOK.opacity.remove).toBeLessThan(GHOST_LOOK.opacity.bad);
+describe('road preview looks', () => {
+  const hsl = (hex: number) => new Color(hex).getHSL({ h: 0, s: 0, l: 0 }, SRGBColorSpace); // the tints are sRGB
+  const hue = (hex: number) => hsl(hex).h * 360;
+  /** The brightest linear channel a style's glow adds on its own. */
+  const glowPeak = (t: keyof typeof GHOST_LOOK) => {
+    const c = new Color(GHOST_LOOK[t].tint);
+    return GHOST_LOOK[t].glow * Math.max(c.r, c.g, c.b);
+  };
+
+  it('a road that can be built keeps its models\' own colours (markings, kerbs, dirt) under a pale tint and a faint glow', () => {
+    // The bloom pass starts at a linear luminance of 0.92 (src/render/post.ts): a lit preview plus its
+    // glow must stay near what the built road reflects, so the glow is a small fraction of it.
+    const ok = GHOST_LOOK.ok;
+    expect(ok.own).toBe(true);
+    expect(hsl(ok.tint).l).toBeGreaterThanOrEqual(0.85);
+    expect(glowPeak('ok')).toBeLessThanOrEqual(0.15);
+    expect(ok.opacity).toBeGreaterThanOrEqual(0.6);
+  });
+
+  it('a road that will not be built is muted; the tiles that make it fail are marked in opaque red over everything', () => {
+    const { bad, fail } = GHOST_LOOK;
+    expect(bad.own).toBe(true);
+    expect(bad.opacity).toBeLessThanOrEqual(0.5);
+    expect(hsl(bad.tint).s).toBeLessThan(hsl(fail.tint).s);
+    expect(glowPeak('bad')).toBeLessThanOrEqual(glowPeak('ok'));
+    const h = hue(fail.tint);
+    expect(h > 345 || h < 5).toBe(true);
+    expect(hsl(fail.tint).s).toBeGreaterThanOrEqual(0.9);
+    expect(fail.own).toBe(false);
+    expect(fail.opacity).toBe(1);
+    expect(fail.onTop).toBe(true);
+  });
+
+  it('a bulldoze reads amber; the footprint under a raised road is a dark see-through shadow', () => {
+    expect(hue(GHOST_LOOK.remove.tint)).toBeGreaterThan(35);
+    expect(hue(GHOST_LOOK.remove.tint)).toBeLessThan(55);
+    expect(GHOST_LOOK.remove.own).toBe(false);
+    expect(hsl(GHOST_LOOK.under.tint).l).toBeLessThanOrEqual(0.15);
+    expect(GHOST_LOOK.under.opacity).toBeLessThan(0.6);
+    expect(GHOST_LOOK.under.glow).toBe(0);
+    for (const t of ['ok', 'bad', 'remove', 'under'] as const) expect(GHOST_LOOK[t].onTop).toBe(false);
   });
 });
+

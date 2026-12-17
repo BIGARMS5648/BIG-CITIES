@@ -1,7 +1,7 @@
 // The junction-control, roundabout and bulldoze tools, each against a real Sim on a hand-made world.
 import { describe, expect, it } from 'vitest';
 import { ROUNDABOUT_DEF } from '../content/roads';
-import { planPlacements, roadPlacements, type RoadPlacement } from '../render/world/roadPlacements';
+import { controlPlacements, planPlacements, roadPlacements, type RoadPlacement } from '../render/world/roadPlacements';
 import { RESERVED_ROUNDABOUT } from '../sim/roads/network';
 import { planRoundabout } from '../sim/roads/pieces';
 import { testWorld, type TestMap } from '../sim/roads/testWorld';
@@ -10,6 +10,8 @@ import { controlTarget } from './controlTool';
 import { down, drag, hover, leave, toolRig, up, type ToolRig } from './testTools';
 
 const flat = () => testWorld('.........\n.........\n.........\n.........\n.........');
+/** Shown previews per style: none, then the given ones. */
+const shows = (n: Partial<Record<'ok' | 'bad' | 'fail' | 'remove' | 'under', number>>) => ({ ok: 0, bad: 0, fail: 0, remove: 0, under: 0, ...n });
 const placements = (m: TestMap, pieces: RoadPiece[], centre?: number) =>
   planPlacements(m.w, pieces, centre === undefined ? {} : { roundaboutCentre: centre }).reduce((n, p) => n + p.placements.length, 0);
 const click = (r: ToolRig, x: number, z: number) => {
@@ -28,15 +30,32 @@ describe('junction-control tool', () => {
     return { m, r, key: roadKey(m.idx(3, 2), 0) };
   };
 
-  it('hovering a junction previews its next control and says what a click does', () => {
+  it('hovering a junction previews only the furniture that changes: what goes up, what comes down', async () => {
     const { m, r, key } = crossing();
     r.tools.select('road.control');
     expect(r.tools.hint.value).toEqual({ textKey: 'hint.pickJunction', ok: true });
     r.tools.pointer(hover(r.at(3, 2)));
     r.tools.update();
     expect(r.tools.hint.value).toEqual({ textKey: 'hint.control.signal', ok: true });
-    const next = { ...m.w.roads.get(key)!, ctrl: Ctrl.Signal };
-    expect(r.ghosts.counts()).toEqual({ ok: placements(m, [next]), bad: 0, remove: 0 });
+    const piece = m.w.roads.get(key)!;
+    const lights = controlPlacements({ ...piece, ctrl: Ctrl.Signal });
+    expect(lights).toHaveLength(4); // a post on each of the four arms
+    expect(r.ghosts.shown('ok')).toEqual(lights); // no road model, no slab: just the lights to come
+    expect(r.ghosts.counts()).toEqual(shows({ ok: 4 }));
+    // On lights, the next state is stop signs on the north–south road: those come, the lights go.
+    click(r, 3, 2);
+    await r.settle();
+    r.tools.update();
+    expect(r.ghosts.shown('ok')).toEqual(controlPlacements({ ...piece, ctrl: Ctrl.StopNS }));
+    expect(r.ghosts.shown('remove')).toEqual(lights);
+    expect(controlPlacements({ ...piece, ctrl: Ctrl.StopNS })).toHaveLength(2);
+    // On stop signs east–west, the next state takes everything down.
+    click(r, 3, 2);
+    click(r, 3, 2);
+    await r.settle();
+    r.tools.update();
+    expect(r.ghosts.counts()).toEqual(shows({ remove: 2 }));
+    expect(controlPlacements(piece)).toEqual([]);
   });
 
   it('clicks cycle none → lights → stop N–S → stop E–W → none', async () => {
@@ -69,13 +88,13 @@ describe('junction-control tool', () => {
     expect(r.tools.cancel()).toBe(false); // nothing held any more
   });
 
-  it('a road that is not a junction is red with the reason; clicking it is refused without a command', () => {
+  it('a road that is not a junction is marked refused with the reason; clicking it is refused without a command', () => {
     const { r } = crossing();
     r.tools.select('road.control');
     r.tools.pointer(hover(r.at(1, 2)));
     r.tools.update();
     expect(r.tools.hint.value).toEqual({ textKey: 'err.road.notJunction', ok: false });
-    expect(r.ghosts.counts()).toEqual({ ok: 0, bad: 1, remove: 0 });
+    expect(r.ghosts.counts()).toEqual(shows({ fail: 1 }));
     click(r, 1, 2);
     click(r, 8, 4); // bare ground
     expect(r.sent).toEqual([]);
@@ -83,7 +102,7 @@ describe('junction-control tool', () => {
     expect(r.tools.hint.value).toEqual({ textKey: 'err.road.notFound', ok: false });
     r.tools.pointer(leave);
     r.tools.update();
-    expect(r.ghosts.counts()).toEqual({ ok: 0, bad: 0, remove: 0 });
+    expect(r.ghosts.counts()).toEqual(shows({}));
   });
 
   it("controlTarget refuses exactly what the simulation's road.setControl refuses, for every piece", () => {
@@ -125,7 +144,7 @@ describe('roundabout tool', () => {
     expect(plan.ok).toBe(true);
     expect(plan.pieces).toHaveLength(9); // eight ring pieces and the arm
     expect(r.tools.hint.value).toEqual({ textKey: 'hint.place', cost: plan.cost, ok: true });
-    expect(r.ghosts.counts()).toEqual({ ok: placements(m, plan.pieces, plan.centre), bad: 0, remove: 0 });
+    expect(r.ghosts.counts()).toEqual(shows({ ok: placements(m, plan.pieces, plan.centre) }));
     click(r, 4, 2);
     await r.settle();
     expect(r.sent).toEqual([{ t: 'place', def: ROUNDABOUT_DEF, x: m.x0 + 4, z: m.z0 + 2, rot: Dir.N }]);
@@ -149,20 +168,20 @@ describe('roundabout tool', () => {
     expect(r.tools.active.value).toBe('road.roundabout');
   });
 
-  it('a spot that does not fit is nine red tiles with the reason; a click is refused without a command', () => {
+  it('a spot that does not fit is nine marked tiles with the reason; a click is refused without a command', () => {
     const m = testWorld('....\n.~..\n....');
     const r = toolRig(m);
     r.tools.select('road.roundabout');
     r.tools.pointer(hover(r.at(2, 1)));
     r.tools.update();
     expect(r.tools.hint.value).toEqual({ textKey: 'err.road.water', ok: false });
-    expect(r.ghosts.counts()).toEqual({ ok: 0, bad: 9, remove: 0 });
+    expect(r.ghosts.counts()).toEqual(shows({ fail: 9 }));
     click(r, 2, 1);
     expect(r.sent).toEqual([]);
     expect(r.sounds).toEqual(['build.denied']);
   });
 
-  it('a roundabout the city cannot pay for is red with err.noMoney and its cost', () => {
+  it('a roundabout the city cannot pay for is muted with err.noMoney and its cost', () => {
     const m = flat();
     const r = toolRig(m, { money: 50 });
     r.tools.select('road.roundabout');
@@ -170,7 +189,7 @@ describe('roundabout tool', () => {
     r.tools.update();
     const plan = planRoundabout(m.w, m.idx(4, 2));
     expect(r.tools.hint.value).toEqual({ textKey: 'err.noMoney', cost: plan.cost, ok: false });
-    expect(r.ghosts.counts()).toEqual({ ok: 0, bad: placements(m, plan.pieces, plan.centre), remove: 0 });
+    expect(r.ghosts.counts()).toEqual(shows({ bad: placements(m, plan.pieces, plan.centre) }));
   });
 });
 
@@ -189,7 +208,7 @@ describe('bulldoze tool', () => {
     r.tools.pointer(hover(r.at(3, 1)));
     r.tools.update();
     expect(r.tools.hint.value).toEqual({ textKey: 'hint.bulldoze', params: { n: 1 }, ok: true });
-    expect(r.ghosts.counts()).toEqual({ ok: 0, bad: 0, remove: 2 }); // the outline tile and the piece
+    expect(r.ghosts.counts()).toEqual(shows({ remove: 2 })); // the outline tile and the piece
     r.tools.pointer(hover(r.at(3, 3)));
     expect(r.tools.hint.value).toEqual({ textKey: 'hint.bulldoze.pick', ok: true });
   });
@@ -219,7 +238,8 @@ describe('bulldoze tool', () => {
     r.tools.pointer(hover(r.at(5, 0)));
     expect(r.tools.hint.value).toEqual({ textKey: 'err.bulldoze.anchored', ok: false });
     r.tools.update();
-    expect(r.ghosts.counts().bad).toBeGreaterThan(0);
+    expect(r.ghosts.counts()).toMatchObject({ bad: 0, remove: 0 }); // the outline tile and the kept piece are marked
+    expect(r.ghosts.counts().fail).toBeGreaterThan(1);
     click(r, 5, 0);
     click(r, 2, 1);
     expect(r.sent).toEqual([]);

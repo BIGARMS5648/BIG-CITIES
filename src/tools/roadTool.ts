@@ -151,12 +151,13 @@ export class RoadTool implements Tool {
   drawGhost(g: GhostLayer): void {
     const plan = this.shownPlan();
     if (plan) {
-      // A road that will not be built (refused, or more than the city has) is all red.
+      // A road that will not be built (refused, or more than the city has) is all muted;
+      // ghostRoadPlan marks the tiles that fail.
       ghostRoadPlan(g, this.ctx.world, plan, plan.ok && plan.cost <= this.ctx.funds() ? 'ok' : 'bad');
       return;
     }
     const h = this.hover ?? this.start;
-    if (h) g.addTile(h.x, h.z, roadSurfaceY(h.q), this.ctx.world.isOwned(tileIdx(h.x, h.z)) ? 'ok' : 'bad');
+    if (h) g.addTile(h.x, h.z, roadSurfaceY(h.q), this.ctx.world.isOwned(tileIdx(h.x, h.z)) ? 'ok' : 'fail');
   }
 
   /**

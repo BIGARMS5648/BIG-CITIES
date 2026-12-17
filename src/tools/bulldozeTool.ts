@@ -1,6 +1,6 @@
 // The bulldoze tool: click a tile or drag a rectangle. The preview is planBulldoze on the mirror
 // world (the same plan the command runs): what goes is shown in the remove tint (road pieces as
-// their own models, building lots as tiles), what must stay in red with its reason in the hint.
+// their own models, building lots as tiles), what must stay marked refused with its reason in the hint.
 // The rectangle itself is outlined. The release sends `bulldoze`.
 import { TOOL_CURSORS, TOOL_SFX, cursorCss } from '../content/tools';
 import { ghostBulldoze, type GhostLayer } from '../render/world/ghosts';
@@ -96,7 +96,7 @@ export class BulldozeTool implements Tool {
     for (let x = rect.x0; x <= rect.x1; x++)
       for (let z = rect.z0; z <= rect.z1; z++) {
         if (x !== rect.x0 && x !== rect.x1 && z !== rect.z0 && z !== rect.z1) continue;
-        g.addTile(x, z, ground(x, z), count(plan) ? 'remove' : 'bad');
+        g.addTile(x, z, ground(x, z), count(plan) ? 'remove' : 'fail');
       }
     for (const id of plan.buildings) {
       const b = w.buildings.get(id);

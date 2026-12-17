@@ -1,6 +1,7 @@
 // The roundabout tool: the 3×3 roundabout follows the pointer (its centre on the hovered tile),
-// planned with planRoundabout on the mirror world — white when it fits and is affordable, red with
-// the reason otherwise. A click sends `place` with ROUNDABOUT_DEF.
+// planned with planRoundabout on the mirror world — in the ok preview when it fits and is affordable,
+// muted when the city cannot pay for it, its nine tiles marked refused when it does not fit.
+// A click sends `place` with ROUNDABOUT_DEF.
 import { ROUNDABOUT_DEF } from '../content/roads';
 import { TOOL_CURSORS, TOOL_SFX, cursorCss } from '../content/tools';
 import type { GhostLayer } from '../render/world/ghosts';
@@ -73,12 +74,12 @@ export class RoundaboutTool implements Tool {
         for (const p of placements) g.add(p, tint);
       return;
     }
-    // Refused: the 3×3 it would take, in red, on the ground of each tile.
+    // Refused: the 3×3 it would take, marked, on the ground of each tile.
     const w = this.ctx.world;
     for (let dz = -1; dz <= 1; dz++)
       for (let dx = -1; dx <= 1; dx++) {
         const x = h.x + dx, z = h.z + dz;
-        if (x >= 0 && z >= 0 && x < MAP_W && z < MAP_H) g.addTile(x, z, roadSurfaceY(2 * w.height[tileIdx(x, z)]), 'bad');
+        if (x >= 0 && z >= 0 && x < MAP_W && z < MAP_H) g.addTile(x, z, roadSurfaceY(2 * w.height[tileIdx(x, z)]), 'fail');
       }
   }
 

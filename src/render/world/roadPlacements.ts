@@ -146,6 +146,13 @@ function arrows(w: World, p: RoadPiece, key: number, cx: number, cz: number, out
     out.push({ id: ROAD_FURNITURE.arrow.model, x: cx + DX[r] * o, y, z: cz + DZ[r] * o, rotY: facing(ROAD_FURNITURE.arrow.faces, d), scale: ROAD_LOOK.arrowScale, sy: ROAD_LOOK.arrowFlat });
 }
 
+/** The junction furniture of piece `p` for its control (`p.ctrl`): traffic lights or stop signs; none without a control. */
+export function controlPlacements(p: RoadPiece): RoadPlacement[] {
+  const out: RoadPlacement[] = [];
+  if (p.ctrl !== Ctrl.None) junctionPosts(p, tileX(p.idx) + 0.5, tileZ(p.idx) + 0.5, out);
+  return out;
+}
+
 /** Traffic lights or stop signs at the kerb corner right of each approach, facing the approaching driver. */
 function junctionPosts(p: RoadPiece, cx: number, cz: number, out: RoadPlacement[]): void {
   const post = p.ctrl === Ctrl.Signal ? ROAD_FURNITURE.signal : ROAD_FURNITURE.stop;

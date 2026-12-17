@@ -214,17 +214,27 @@ export const GROUND_LOOK = {
 };
 
 /**
- * Road previews (GhostLayer, src/render/world/ghosts.ts): sRGB tint per state — a road that can be
- * built (white), one that cannot (red), what a bulldoze removes (amber) — and per state how much of
- * the tint glows on its own (keeps previews readable over dark ground) and its opacity. Previews blend
- * with the ground in linear light before tone mapping, so a see-through red over bright grass reads
- * orange, the same as an orange bulldoze preview (look round of task 12B): the refused red is nearly
- * opaque and glows little (bright red tone-maps towards orange), the bulldoze tint is amber.
+ * Road previews (GhostLayer, src/render/world/ghosts.ts), per style: its sRGB `tint`, how much of the
+ * tint glows on its own (`glow`), its `opacity`, whether the models keep their `own` colours (vertex
+ * colours times the tint: lane lines, kerbs, barriers, dirt and bridge rails stay readable) and
+ * whether it is drawn `onTop` of the other previews.
+ * - ok: a road that can be built: its own colours under a pale cyan-white tint, nearly opaque so its
+ *   type reads as it will once built (street and highway differ on screen about as much as the built
+ *   roads do: fix round 1 of task 12B), its glow a small fraction of the bloom threshold (a white glow
+ *   bloomed into a blob).
+ * - bad: a road that will not be built (refused, or too dear): its own colours, muted and faint.
+ * - fail: the tiles that make a plan fail, and single refused tiles: an opaque red slab over all
+ *   previews (red, because it no longer blends with the ground; see the look rounds of task 12B).
+ * - remove: what a bulldoze removes, a flat amber.
+ * - under: the footprint on the ground or the water under the raised pieces of a plan (its height
+ *   reads as the gap): a dark, see-through shadow.
  */
-export const GHOST_TINT = { ok: 0xffffff, bad: 0xe8001c, remove: 0xffc030 } as const;
 export const GHOST_LOOK = {
-  glow: { ok: 0.45, bad: 0.25, remove: 0.3 },
-  opacity: { ok: 0.55, bad: 0.88, remove: 0.6 },
+  ok: { tint: 0xe0ebff, glow: 0.05, opacity: 0.9, own: true, onTop: false },
+  bad: { tint: 0xf2b8b8, glow: 0.02, opacity: 0.42, own: true, onTop: false },
+  fail: { tint: 0xe8001c, glow: 0.35, opacity: 1, own: false, onTop: true },
+  remove: { tint: 0xffc030, glow: 0.3, opacity: 0.6, own: false, onTop: false },
+  under: { tint: 0x0d141c, glow: 0, opacity: 0.38, own: false, onTop: false },
 } as const;
 
 /** Lane centre lines of the `roads-demo` scene's `?lanes=1` view (sRGB). */
