@@ -18,7 +18,8 @@
     "audit:credits": "node tools/audit-credits.mjs",
     "audit:i18n": "node tools/audit-i18n.mjs",
     "audit:kits": "node tools/audit-kits.mjs",
-    "sim:run": "tsx tools/sim-run.ts"
+    "sim:run": "tsx tools/sim-run.ts",
+    "hud:check": "node tools/hud-check.mjs"
   },
   "dependencies": {
     "@preact/signals": "^2.12.0",
