@@ -3,7 +3,9 @@
 // Poses (`?pose=`): default, close (a signalised junction), ramp, bridge, tunnel, roundabout, elevated, oneway, far.
 // Options: `?ghost=1` previews a valid and an invalid planned road and a bulldoze selection;
 // `?lanes=1` draws the simulation's lane centre lines (lanePoint) as thin lines; `?build=<ms>` builds
-// one street as a delta after start-up and freezes its build animation at that time.
+// one street as a delta after start-up and freezes its build animation at that time; `?cam=x,z,d,yaw,pitch`
+// frames any spot. Measurement: `?network=<spacing>` draws the test grid network of that spacing over the
+// whole map instead (with `?roads=0` leaving the road layer out, to count its draw calls).
 import { BufferGeometry, Float32BufferAttribute, LineBasicMaterial, LineSegments, MathUtils, Vector3 } from 'three';
 import { LANE_DEBUG_COLOR } from '../../content/palette';
 import { roadTileModels } from '../../content/roadTiles';
@@ -15,6 +17,7 @@ import { RoadLayer } from '../../render/world/roads';
 import { DeltaRecorder } from '../../sim/delta';
 import { commitRoundabout, planBulldoze, planRoundabout } from '../../sim/roads/pieces';
 import { commitRoad, planRoad } from '../../sim/roads/placement';
+import { gridNetwork } from '../../sim/roads/testNetwork';
 import { laneCount, lanePoint } from '../../sim/traffic/lanes';
 import { Ctrl, Dir, MAP_H, Water, opposite, roadKey, tileIdx, type RoadTypeId } from '../../sim/types';
 import { World } from '../../sim/world';
@@ -112,7 +115,7 @@ export const ROADS_DEMO_POSES: Record<string, CameraPose> = {
   close: pose(112.5, 110.5, 6, -30, 30),
   ramp: pose(131, 106, 16, -40, 32),
   bridge: pose(105.5, 131, 16, 25, 30),
-  tunnel: pose(132, 135.5, 16, -60, 28),
+  tunnel: pose(133, 135.5, 6, -60, 24),
   roundabout: pose(146.5, 146.5, 13, 20, 42),
   elevated: pose(122.5, 138.5, 9, 35, 26),
   oneway: pose(118.5, 106, 7, 160, 38),
@@ -152,8 +155,15 @@ registerScene('roads-demo', async (ctx, assets) => {
   for (const id of roadTileModels()) kits.add(id.slice(0, id.indexOf('/')));
   await assets.load([...kits]);
   const buildAt = ctx.params.get('build');
-  const world = buildRoadsDemoWorld(buildAt === null);
+  const spacing = Number(ctx.params.get('network'));
+  const network = spacing > 0;
+  const world = network ? gridNetwork(spacing).w : buildRoadsDemoWorld(buildAt === null);
   const renderer = new Renderer(ctx.canvas, assets, world, { quality: ctx.quality });
+  if (network) {
+    if (ctx.params.get('roads') !== '0') renderer.addLayer(new RoadLayer(world, renderer.assets, renderer.worldMaterial));
+    applyPose(renderer, world, ROADS_DEMO_POSES.far);
+    return { renderer, home: ROADS_DEMO_POSES.far };
+  }
   const roads = new RoadLayer(world, renderer.assets, renderer.worldMaterial);
   renderer.addLayer(roads);
 
