@@ -7,7 +7,7 @@ import { DX, DZ, LEVEL_H, MAP_H, MAP_W } from '../../sim/types';
 import type { World } from '../../sim/world';
 import { WATER_LOOK, gradeColor } from '../../content/palette';
 import { ungradedAssets } from '../gradedAssets';
-import { ANIM_PERIOD, OWNERSHIP_FRAGMENT, OWNERSHIP_PARS, OWNERSHIP_VERTEX, type SharedUniforms } from './ownership';
+import { ANIM_PERIOD, APRON_HAZE_FRAGMENT, OWN_LINE_LOOK, OWNERSHIP_FRAGMENT, OWNERSHIP_PARS, OWNERSHIP_VERTEX, type SharedUniforms } from './ownership';
 
 const W = MAP_W, H = MAP_H, LH = LEVEL_H;
 const DXL = DX.slice(), DZL = DZ.slice();
@@ -195,6 +195,8 @@ export function createWaterMaterial(kit: WaterKit, shared: SharedUniforms): Mesh
     color: kit.color.clone(), roughness: 0.12, metalness: 0, transparent: true, opacity: 0.82, depthWrite: false, side: DoubleSide,
   });
   m.name = 'water';
+  // The parcel border is drawn on the water surface too, lighter than on land.
+  m.defines = { ...m.defines, OWN_LINE: '', OWN_LINE_MIX: OWN_LINE_LOOK.water.toFixed(3) };
   m.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
     shader.uniforms.uTime = shared.uTime;
     shader.uniforms.uOwned = shared.uOwned;
@@ -282,8 +284,9 @@ export function createWaterMaterial(kit: WaterKit, shared: SharedUniforms): Mesh
           diffuseColor.a = max(diffuseColor.a, foam * 0.55);
           if (vWater.w > 0.5) diffuseColor.a = 0.88;
         }`,
-      );
+      )
+      .replace('#include <fog_fragment>', APRON_HAZE_FRAGMENT);
   };
-  m.customProgramCacheKey = () => 'water-v4';
+  m.customProgramCacheKey = () => 'water-v5';
   return m;
 }
