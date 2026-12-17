@@ -18,7 +18,8 @@ import {
 } from 'three';
 import type { AssetStore } from '../../assets/store';
 import { VEHICLE_DRAW, VEHICLE_FRONT_Z, VEHICLES } from '../../content/vehicles';
-import { FLAG_TUNNEL, FRAME_STRIDE as S, F_FLAGS, F_HEADING, F_ID, F_MODEL, F_PITCH, F_X, type FrameSnapshot } from '../../sim/protocol';
+import * as proto from '../../sim/protocol';
+import type { FrameSnapshot } from '../../sim/protocol';
 import type { VehicleInfo } from '../../sim/traffic/types';
 import type { World } from '../../sim/world';
 import type { CameraRig } from '../camera';
@@ -29,6 +30,10 @@ import { FramePairs, blendRecord } from './vehicleFrames';
 
 export { interpolate } from './vehicleFrames';
 
+// Layout constants as module-local consts (see vehicleFrames.ts): the per-vehicle loops read them directly.
+const S = proto.FRAME_STRIDE, FLAG_TUNNEL = proto.FLAG_TUNNEL;
+const F_ID = proto.F_ID, F_X = proto.F_X, F_HEADING = proto.F_HEADING, F_PITCH = proto.F_PITCH, F_MODEL = proto.F_MODEL, F_FLAGS = proto.F_FLAGS;
+const FRONT_Z = VEHICLE_FRONT_Z;
 const SURFACE = roadSurfaceY(0);
 const MODELS = VEHICLES.length;
 const LOD1_2 = VEHICLE_DRAW.lod1 * VEHICLE_DRAW.lod1;
@@ -54,8 +59,9 @@ const NO_LOD = 255;
  */
 export function vehicleMatrix(out: Float32Array | number[], o: number, x: number, y: number, z: number, heading: number, pitch: number, scale: number): void {
   const sh = Math.sin(heading), ch = Math.cos(heading);
-  const sinT = VEHICLE_FRONT_Z * sh, cosT = -VEHICLE_FRONT_Z * ch; // θ = (front > 0 ? π : 0) − heading
-  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const sinT = FRONT_Z * sh, cosT = -FRONT_Z * ch; // θ = (front > 0 ? π : 0) − heading
+  const level = pitch === 0; // most vehicles: skip two trig calls
+  const cp = level ? 1 : Math.cos(pitch), sp = level ? 0 : Math.sin(pitch);
   // Columns: image of the model's right (+X), up (+Y) and front (+Z).
   out[o] = cosT * scale; out[o + 1] = 0; out[o + 2] = -sinT * scale; out[o + 3] = 0;
   out[o + 4] = -sp * sinT * scale; out[o + 5] = cp * scale; out[o + 6] = -sp * cosT * scale; out[o + 7] = 0;
@@ -206,6 +212,13 @@ export class VehicleLayer implements RenderLayer {
     const cam = this.opts.view;
     this.pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.pv);
+    const planes = this.frustum.planes, pl = this.planes;
+    for (let p = 0; p < 6; p++) {
+      pl[p * 4] = planes[p].normal.x;
+      pl[p * 4 + 1] = planes[p].normal.y;
+      pl[p * 4 + 2] = planes[p].normal.z;
+      pl[p * 4 + 3] = planes[p].constant;
+    }
     this.eye.setFromMatrixPosition(cam.matrixWorld);
     for (const p of this.pools) p.n = 0;
 
@@ -244,10 +257,9 @@ export class VehicleLayer implements RenderLayer {
     const dx = x - eye.x, dy = y - eye.y, dz = z - eye.z;
     const d2 = dx * dx + dy * dy + dz * dz;
     if (d2 > FADE_END_2) return 0;
-    const planes = this.frustum.planes;
-    for (let p = 0; p < 6; p++) {
-      const n = planes[p].normal;
-      if (n.x * x + n.y * (y + 0.1) + n.z * z + planes[p].constant < -CULL_RADIUS) return 0;
+    const pl = this.planes, ym = y + 0.1;
+    for (let p = 0; p < 24; p += 4) {
+      if (pl[p] * x + pl[p + 1] * ym + pl[p + 2] * z + pl[p + 3] < -CULL_RADIUS) return 0;
     }
     let lod = j >= 0 ? this.lod[j] : NO_LOD;
     if (d2 > LOD1_2) lod = 1;
@@ -317,6 +329,8 @@ export class VehicleLayer implements RenderLayer {
     return bestId < 0 ? null : bestId;
   }
   private readonly rot = new Float32Array(16);
+  /** The view frustum's six planes as (nx, ny, nz, constant) quadruples, for the per-vehicle test. */
+  private readonly planes = new Float64Array(24);
 
   /** Where vehicle `id` was drawn in the last update (y includes the carriageway offset). False if it was not seen. */
   positionOf(id: number, out: Vector3): boolean {

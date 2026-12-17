@@ -156,6 +156,20 @@ describe('RouteLine', () => {
     expect(line.progress).toBeCloseTo(5.0, 2);
   });
 
+  it('hands the cut to the shader: the uS uniform follows the progress', () => {
+    const { line, path } = setup();
+    line.set(info(path, 102.5, 0, 110.65, Math.PI / 2));
+    const shader = {
+      uniforms: {} as Record<string, { value: number }>,
+      vertexShader: '#include <common>\n#include <begin_vertex>',
+      fragmentShader: '#include <common>\n#include <color_fragment>',
+    };
+    (mesh(line).material as unknown as { onBeforeCompile: (s: unknown) => void }).onBeforeCompile(shader);
+    expect(shader.fragmentShader).toContain('discard');
+    line.update(0.016, new Vector3(106.5, SURF, 110.65));
+    expect(shader.uniforms.uS.value).toBeCloseTo(4, 2);
+  });
+
   it('ignores a vehicle that is nowhere near the line', () => {
     const { line, path } = setup();
     line.set(info(path, 102.5, 0, 110.65, Math.PI / 2));

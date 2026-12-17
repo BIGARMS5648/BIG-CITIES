@@ -309,6 +309,29 @@ describe('after the first frame', () => {
   });
 });
 
+describe('after the camera moved', () => {
+  const frustumOf = (cam: PerspectiveCamera) =>
+    new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+
+  it('a mesh whose bounds were tested once is still drawn where the vehicles are now (bounds are not frozen)', () => {
+    const cam = cameraAt(100, 100, 30);
+    const { layer, meshes } = setup(cam);
+    layer.push(frameOf(1, [CAR(1, 100, 100)]));
+    layer.update(0.016, 1);
+    const sedan = meshes.find((m) => m.name === 'vehicle:sedan')!;
+    sedan.updateMatrixWorld();
+    expect(frustumOf(cam).intersectsObject(sedan) || !sedan.frustumCulled).toBe(true); // the renderer's first test of it
+    // The camera goes 40 tiles east; the car there is in view, the first one is not.
+    cam.position.x += 40;
+    cam.lookAt(140, 0, 100);
+    cam.updateMatrixWorld();
+    layer.push(frameOf(2, [CAR(2, 140, 100)]));
+    layer.update(0.016, 1);
+    expect(sedan.count).toBe(1);
+    expect(!sedan.frustumCulled || frustumOf(cam).intersectsObject(sedan)).toBe(true);
+  });
+});
+
 describe('pick', () => {
   const rayDown = (x: number, z: number) => new Ray(new Vector3(x, 5, z), new Vector3(0, -1, 0));
   it('returns the id of the vehicle the ray goes through, and null for open road', () => {

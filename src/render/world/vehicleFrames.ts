@@ -6,7 +6,12 @@
 // keeps that side's values: a new vehicle shows where it was born, a vanished one where it was last
 // seen. A vehicle that moved further than JUMP between two frames (a re-spawn after a road edit, a
 // frame that arrived after a long stall) is not slid across the map: it takes the newer state.
-import { FRAME_STRIDE as S, F_FLAGS, F_HEADING, F_ID, F_MODEL, F_PITCH, F_X } from '../../sim/protocol';
+import * as proto from '../../sim/protocol';
+
+// The layout constants as module-local consts: hot loops read them as plain values (an imported binding
+// can be a property read on a module object, which costs several times the arithmetic around it).
+const S = proto.FRAME_STRIDE;
+const F_ID = proto.F_ID, F_X = proto.F_X, F_HEADING = proto.F_HEADING, F_PITCH = proto.F_PITCH, F_MODEL = proto.F_MODEL, F_FLAGS = proto.F_FLAGS;
 
 /** Blends of vehicles further apart than this (tiles) between two frames are snapped. */
 export const JUMP = 2;
@@ -15,9 +20,9 @@ const TAU = Math.PI * 2;
 
 /** `to` as seen from `from` along the shortest arc: from + wrap(to − from), wrap into (−π, π]. */
 export function arcBetween(from: number, to: number, alpha: number): number {
-  let d = (to - from) % TAU;
-  if (d > Math.PI) d -= TAU;
-  else if (d < -Math.PI) d += TAU;
+  let d = to - from;
+  // Headings are already in range almost always: the modulo (a slow fmod) is for the rare wrap only.
+  if (d > Math.PI || d < -Math.PI) d -= TAU * Math.round(d / TAU);
   return from + d * alpha;
 }
 
