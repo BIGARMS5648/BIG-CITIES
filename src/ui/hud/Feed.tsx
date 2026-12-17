@@ -7,6 +7,7 @@ import { useUi } from '../state';
 import { clockLabel, groupFeed } from '../view';
 import { Icon } from './Icon';
 import { useScrollEdges } from './scroll';
+import { playUi } from '../kit/sound';
 
 /** Rows the feed keeps on screen; older news scrolls. */
 export const FEED_ROWS = 8;
@@ -44,7 +45,7 @@ export function Feed() {
               </span>
               {item.at && (
                 <Tooltip title={t('hud.feed.jump')}>
-                  <button type="button" class="hud-feed__jump" aria-label={t('hud.feed.jump')} onClick={() => item.at && game.jumpTo(item.at.x, item.at.z)}>
+                  <button type="button" class="hud-feed__jump" aria-label={t('hud.feed.jump')} onClick={() => item.at && (playUi('click'), game.jumpTo(item.at.x, item.at.z))}>
                     <Icon path="icons/game/target" />
                   </button>
                 </Tooltip>

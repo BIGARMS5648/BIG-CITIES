@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { setLocale } from '../content/i18n';
 import type { FeedItem, MilestoneView } from './model';
-import { budgetTotals, clockLabel, costLabel, demandBars, effectiveUiScale, graphScale, groupFeed, nextMilestone, percent, saveErrorKey, signedMoney, upkeepLabel } from './view';
+import { budgetTotals, clockLabel, costLabel, demandBars, effectiveUiScale, graphScale, latestGate, groupFeed, nextMilestone, percent, saveErrorKey, signedMoney, upkeepLabel } from './view';
 
 beforeEach(() => setLocale('en'));
 
@@ -160,5 +160,18 @@ describe('percent', () => {
   test('caps at max', () => {
     expect(percent(1.3)).toBe('100%');
     expect(percent(1.3, 2)).toBe('130%');
+  });
+});
+
+describe('latestGate', () => {
+  test('a late result of an older request is dropped', async () => {
+    const gate = latestGate();
+    const shown: string[] = [];
+    const request = (seed: string, ms: number) => {
+      const id = gate.next();
+      return new Promise<void>((r) => setTimeout(() => (gate.isLatest(id) && shown.push(seed), r()), ms));
+    };
+    await Promise.all([request('old', 30), request('new', 5)]);
+    expect(shown).toEqual(['new']);
   });
 });

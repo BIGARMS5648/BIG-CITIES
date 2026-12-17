@@ -17,8 +17,6 @@
 .hud-dock__body {
   min-height: 0;
   padding-right: calc(8 * var(--u));
-  overflow-y: auto;
-  scrollbar-width: thin;
 }
 .hud-dock__tabs {
   margin-bottom: calc(12 * var(--u));

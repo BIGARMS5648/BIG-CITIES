@@ -127,7 +127,7 @@ function Controls() {
         {ACTION_IDS.map((a) => (
           <li key={a} class="hud-keys__row">
             <span class="hud-keys__name">{t(`action.${a}`)}</span>
-            <button type="button" class={cx('hud-keybtn', capturing === a && 'is-capturing')} aria-label={t('set.keys.change', { action: t(`action.${a}`) })} onClick={() => (setPending(null), setCapturing(capturing === a ? null : a))}>
+            <button type="button" class={cx('hud-keybtn', capturing === a && 'is-capturing')} aria-label={t('set.keys.change', { action: t(`action.${a}`) })} onClick={() => (playUi('click'), setPending(null), setCapturing(capturing === a ? null : a))}>
               {capturing === a ? <span class="hud-keybtn__wait">{t('set.keys.press')}</span> : <Caps binding={keys[a]} />}
             </button>
           </li>

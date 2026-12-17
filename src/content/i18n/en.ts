@@ -455,4 +455,5 @@ export const en: Record<StringKey, string> = {
   'set.uiScale.clamped': 'Shown at {pct} — the window is too small for more',
   'fmt.localeTag': 'en-US',
   'err.unexpected': 'Something went wrong, so that did not happen.',
+  'hud.build.edit': 'Edit: undo, redo, rotate',
 };

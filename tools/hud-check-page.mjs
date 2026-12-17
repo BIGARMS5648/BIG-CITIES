@@ -99,9 +99,11 @@ export function layoutProblems() {
   const widgets = [...document.querySelectorAll('.hud-app [data-widget]')].filter(visible);
   pairs(widgets, 'widget');
 
-  // 5. No clipped text unless inside a declared scroll area or a declared ellipsis with a title.
+  // 5. No clipped text: every element that clips (overflow other than visible) shows all its content,
+  //    unless it is a declared scroll area itself or a declared ellipsis with a title. Elements inside
+  //    a scroll area are checked too (the scroller's own clipping is the only one excused).
   for (const el of all) {
-    if (el.parentElement?.closest('[data-scroll]') || el.hasAttribute('data-scroll')) continue;
+    if (el.hasAttribute('data-scroll')) continue;
     const s = getComputedStyle(el);
     if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
     if (el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1) continue;
@@ -147,8 +149,43 @@ export function focusInfo() {
     box: box?.dataset.boxId ?? null,
     top: (r?.top ?? 0) + shift,
     height: r?.height ?? 0,
+    left: r?.left ?? 0,
     cy: r ? r.top + shift + r.height / 2 : 0,
     inDialog: top ? !!el && top.contains(el) : true,
     what: el ? el.outerHTML.slice(0, 80) : 'nothing',
   };
+}
+
+/**
+ * Clicks enabled, visible controls not in `done` in turn (new ones too, as dialogs open) and lists
+ * those that asked the kit for no sound. Stops after a click that took untested controls away (a
+ * dialog closed), so the caller reloads and goes on. Runs in the page; needs window.__hud.sounds.
+ * Links do not navigate (their default is cancelled); the selected tab is skipped (re-selecting it
+ * does nothing, so it stays silent on purpose).
+ */
+export async function silentControls(done) {
+  const stopNav = (e) => { if (e.target instanceof Element && e.target.closest('a[href]')) e.preventDefault(); };
+  document.addEventListener('click', stopNav, true);
+  const sounds = window.__hud.sounds;
+  const keyOf = (el) => [el.tagName.toLowerCase(), el.getAttribute('class') ?? '', el.getAttribute('aria-label') ?? '', (el.textContent ?? '').trim().slice(0, 40)].join(' | ');
+  const tested = new Set(done);
+  const fresh = [];
+  const silent = [];
+  const open = () => [...document.querySelectorAll('button, a[href], [role=tab], summary, [role=switch]')].filter((e) => !tested.has(keyOf(e)) && !e.disabled && e.getAttribute('aria-selected') !== 'true' && e.checkVisibility() && !e.closest('[inert]'));
+  for (let n = 0; n < 300; n++) {
+    const before = open();
+    const el = before[0];
+    if (!el) break;
+    const key = keyOf(el);
+    tested.add(key);
+    fresh.push(key);
+    const heard = sounds.length;
+    el.click();
+    await new Promise((r) => setTimeout(r, 40));
+    if (sounds.length === heard) silent.push(key);
+    const now = new Set(open().map(keyOf));
+    if (before.slice(1).some((e) => !now.has(keyOf(e)))) break;
+  }
+  document.removeEventListener('click', stopNav, true);
+  return { silent, fresh };
 }

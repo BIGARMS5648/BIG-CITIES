@@ -453,6 +453,7 @@ export const ko = {
   'set.uiScale.clamped': '창이 작아 {pct}로 표시 중',
   'fmt.localeTag': 'ko-KR',
   'err.unexpected': '문제가 생겨 요청을 처리하지 못했습니다.',
+  'hud.build.edit': '편집: 되돌리기, 다시 하기, 돌리기',
 } as const;
 
 export type StringKey = keyof typeof ko;

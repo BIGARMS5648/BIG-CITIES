@@ -8,6 +8,7 @@ import { useUi } from '../state';
 import { percent } from '../view';
 import { Dock } from './Dock';
 import { Icon } from './Icon';
+import { playUi } from '../kit/sound';
 
 const ZONE_NAME: Record<ZoneKind, StringKey> = {
   resLow: 'build.zone.resLow.name',
@@ -56,7 +57,7 @@ function Meter({ v, higherIsWorse }: { v: number; higherIsWorse?: boolean }) {
 function Place({ p }: { p: PlaceRef }) {
   const { game } = useUi();
   return (
-    <button type="button" class="hud-link" onClick={() => game.jumpTo(p.x, p.z)}>
+    <button type="button" class="hud-link" onClick={() => (playUi('click'), game.jumpTo(p.x, p.z))}>
       {t(p.labelKey)}
       <Icon path="icons/game/target" />
     </button>

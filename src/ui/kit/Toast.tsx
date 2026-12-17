@@ -81,7 +81,7 @@ export function ToastView({ item }: { item: ToastItem }) {
         <span class="bc-icon" style={cssVars({ '--icon': iconUrl(LEVEL_ICON[item.level]) })} />
       </span>
       <span class="bc-toast__text">{item.message}</span>
-      <button type="button" class="bc-toast__close" aria-label={t('kit.toast.dismiss')} onClick={() => dismissToast(item.id)}>
+      <button type="button" class="bc-toast__close" aria-label={t('kit.toast.dismiss')} onClick={() => (playUi('close'), dismissToast(item.id))}>
         <span class="bc-icon" aria-hidden="true" style={cssVars({ '--icon': iconUrl('icons/game/cross') })} />
       </button>
     </div>

@@ -142,3 +142,12 @@ export function saveErrorKey(e: unknown): StringKey {
 export function realTimeLabel(ms: number): string {
   return new Intl.DateTimeFormat(t('fmt.localeTag'), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(ms);
 }
+
+/**
+ * Numbers requests so only the newest one's result is used: an older request that finishes late
+ * (a map preview for a seed already typed over) is dropped.
+ */
+export function latestGate(): { next: () => number; isLatest: (id: number) => boolean } {
+  let n = 0;
+  return { next: () => ++n, isLatest: (id) => id === n };
+}

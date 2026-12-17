@@ -93,8 +93,6 @@
   min-height: 0;
   margin-top: calc(8 * var(--u));
   padding-right: calc(8 * var(--u));
-  overflow-y: auto;
-  scrollbar-width: thin;
 }
 .hud-feed__item {
   display: grid;

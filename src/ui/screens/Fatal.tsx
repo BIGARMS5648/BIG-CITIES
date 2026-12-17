@@ -3,6 +3,7 @@ import { Button } from '../kit/Button';
 import { Panel } from '../kit/Panel';
 import { useUi } from '../state';
 import { useScrollEdges } from '../hud/scroll';
+import { playUi } from '../kit/sound';
 
 /** A failure the game cannot continue from (worker crash, map generation): the message and a reload. */
 export function Fatal() {
@@ -17,7 +18,7 @@ export function Fatal() {
         </p>
         {f?.detail && (
           <details class="hud-fatal__details">
-            <summary>{t('fatal.detail')}</summary>
+            <summary onClick={() => playUi('click')}>{t('fatal.detail')}</summary>
             <pre class="hud-fatal__pre hud-scroll" data-scroll="detail" ref={scroll}>
               {f.detail}
             </pre>

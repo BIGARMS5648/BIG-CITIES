@@ -21,8 +21,6 @@
   min-height: calc(120 * var(--u));
   margin-right: calc(-8 * var(--u));
   padding-right: calc(8 * var(--u));
-  overflow-y: auto;
-  scrollbar-width: thin;
 }
 .hud-settings {
   min-height: min(calc(240 * var(--u)), calc(100vh - 280 * var(--u)));

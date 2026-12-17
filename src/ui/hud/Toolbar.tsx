@@ -60,7 +60,7 @@ export function Toolbar() {
       <div class="hud-tools__hint">
         <ToolHintView />
       </div>
-      <div class="hud-tools__group" role="toolbar" aria-label={t('hud.build.undo')} data-widget="edit">
+      <div class="hud-tools__group" role="toolbar" aria-label={t('hud.build.edit')} data-widget="edit">
         <Util icon="icons/board/arrow-counterclockwise" label="hud.build.undo" shortcut={key('undo')} disabled={!game.canUndo.value} onClick={() => game.undo()} />
         <Util icon="icons/board/arrow-clockwise" label="hud.build.redo" shortcut={key('redo')} disabled={!game.canRedo.value} onClick={() => game.redo()} />
         <Util icon="icons/board/arrow-rotate" label="hud.build.rotate" shortcut={key('rotate')} disabled={!active?.rotatable} onClick={() => game.rotate()} />

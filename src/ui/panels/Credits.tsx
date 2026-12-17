@@ -2,6 +2,7 @@ import credits from '../../../assets-src/credits.json';
 import { t } from '../../content/i18n';
 import { Modal } from '../kit/Modal';
 import { useScrollEdges } from '../hud/scroll';
+import { playUi } from '../kit/sound';
 
 interface Entry { id: string; title: string; author: string; source: string; license: string }
 interface Group { author: string; license: string; entries: Entry[] }
@@ -37,7 +38,7 @@ export function CreditsModal({ onClose }: { onClose: () => void }) {
                 {g.entries.map((e, i) => (
                   <span key={e.id}>
                     {i > 0 && ', '}
-                    <a class="hud-credit__link" href={e.source} target="_blank" rel="noopener noreferrer">
+                    <a class="hud-credit__link" href={e.source} target="_blank" rel="noopener noreferrer" onClick={() => playUi('click')}>
                       {e.title}
                     </a>
                   </span>

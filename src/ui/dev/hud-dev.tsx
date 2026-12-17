@@ -6,6 +6,7 @@ import { locale, setLocale } from '../../content/i18n';
 import { currentThumbAtlas, setThumbAtlas, type ThumbAtlas } from '../hud/Thumb';
 import backdropUrl from '../../../tools/hud-dev/backdrop.jpg';
 import { mountUI } from '../mount';
+import { setUiSoundHook } from '../kit/sound';
 import { openModal, type UiState } from '../state';
 import type { BudgetSection } from '../panels/Budget';
 import type { SettingsTab } from '../panels/Settings';
@@ -68,6 +69,10 @@ img.src = backdropUrl;
 img.alt = '';
 document.body.prepend(img);
 
+/** Every UI sound the kit asked for, for hud:check (the dev page has no audio engine). */
+const sounds: string[] = [];
+setUiSoundHook((id) => void sounds.push(id));
+
 const unmount = mountUI(document.getElementById('app') as HTMLElement, game, { setup: screen.ui });
 
 /**
@@ -104,4 +109,4 @@ function unmountProbe(): string[] {
   return problems;
 }
 
-Object.assign(window, { __hud: { game, log, ready: true, unmountProbe } });
+Object.assign(window, { __hud: { game, log, ready: true, unmountProbe, sounds } });

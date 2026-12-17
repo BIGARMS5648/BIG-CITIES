@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { t } from '../../content/i18n';
 import { Button } from '../kit/Button';
 import { IconButton } from '../kit/IconButton';
@@ -10,21 +10,31 @@ import type { MapPresetId } from '../../sim/mapgen/presets';
 import type { PresetView } from '../model';
 import { Segmented, TextField } from '../panels/Fields';
 import { useUi } from '../state';
+import { latestGate } from '../view';
 import { previewUrl } from './mapPreview';
 
 const MAX_SEED = 999999;
+/** Wait this long after the last seed keystroke before asking for a preview. */
+const PREVIEW_DEBOUNCE_MS = 200;
 
 /** One map card: the generated preview, name, difficulty and a short description. */
 function MapCard({ p, seed, selected, onPick }: { p: PresetView; seed: number; selected: boolean; onPick: () => void }) {
   const { game } = useUi();
   const [url, setUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(true);
+  const gate = useMemo(latestGate, []);
+  // Typing a seed asks for a preview only once the typing pauses; the old preview stays until the new
+  // one arrives, and a late answer for an older seed is dropped.
   useEffect(() => {
-    let live = true;
-    setUrl(null);
-    game.mapPreview(p.id, seed).then((img) => live && setUrl(previewUrl(`${p.id}:${seed}`, img)), () => undefined);
-    return () => {
-      live = false;
-    };
+    const id = gate.next();
+    setBusy(true);
+    const timer = setTimeout(() => {
+      game.mapPreview(p.id, seed).then(
+        (img) => gate.isLatest(id) && (setUrl(previewUrl(`${p.id}:${seed}`, img)), setBusy(false)),
+        () => gate.isLatest(id) && setBusy(false),
+      );
+    }, PREVIEW_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
   }, [p.id, seed]);
   const name = t(p.nameKey);
   return (
@@ -38,7 +48,7 @@ function MapCard({ p, seed, selected, onPick }: { p: PresetView; seed: number; s
       }}
     >
       <span class="hud-map__art" aria-hidden="true" />
-      <span class={cx('hud-map__preview', !url && 'is-loading')} role="img" aria-label={t('new.preview', { name })} style={url ? cssVars({ '--img': `url("${url}")` }) : undefined} />
+      <span class={cx('hud-map__preview', !url && 'is-loading', url && busy && 'is-updating')} aria-busy={busy} role="img" aria-label={t('new.preview', { name })} style={url ? cssVars({ '--img': `url("${url}")` }) : undefined} />
       <span class="hud-map__head">
         <strong class="hud-map__name">{name}</strong>
         <span class={`hud-chip hud-chip--diff${p.difficulty}`}>{t(`new.diff.${p.difficulty}`)}</span>
