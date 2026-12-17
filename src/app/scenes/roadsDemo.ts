@@ -1,6 +1,8 @@
 // `roads-demo`: a hand-made world with every kind of road, built with the real road rules (planRoad +
 // commitRoad, planRoundabout + commitRoundabout, the way the sim's commands do) and drawn by RoadLayer.
-// Poses (`?pose=`): default, close (a signalised junction), ramp, bridge, tunnel, roundabout, elevated, oneway, far.
+// Poses (`?pose=`, an unknown name is an error): default, close (a signalised junction), ramp, bridge, tunnel,
+// roundabout, elevated, oneway, far, horizon. `?late=1` proves that roads and previews made after the
+// first frame are drawn (publishes window.__proof).
 // Options: `?ghost=1` previews a valid and an invalid planned road and a bulldoze selection;
 // `?lanes=1` draws the simulation's lane centre lines (lanePoint) as thin lines; `?build=<ms>` builds
 // one street as a delta after start-up and freezes its build animation at that time; `?cam=x,z,d,yaw,pitch`
@@ -8,7 +10,7 @@
 // whole map instead (with `?roads=0` leaving the road layer out, to count its draw calls).
 import { BufferGeometry, Float32BufferAttribute, LineBasicMaterial, LineSegments, MathUtils, Vector3 } from 'three';
 import { LANE_DEBUG_COLOR } from '../../content/palette';
-import { GHOST_TILE_MODEL, roadTileModels } from '../../content/roadTiles';
+import { GHOST_TILE_MODEL, ROAD_BUILD_ANIM, roadTileModels } from '../../content/roadTiles';
 import type { CameraPose } from '../../render/camera';
 import { RENDERER_KITS, Renderer } from '../../render/renderer';
 import { GhostLayer, ghostBulldoze, ghostRoadPlan } from '../../render/world/ghosts';
@@ -43,8 +45,11 @@ function control(w: World, rec: DeltaRecorder, [x, z]: XZ, ctrl: Ctrl): void {
 /** The street built as a delta by `?build=`. */
 const BUILD_STREET: [XZ, XZ] = [[100, 116], [112, 116]];
 
-/** The demo world. `withBuildStreet` = false leaves out BUILD_STREET (it is built later as a delta). */
-export function buildRoadsDemoWorld(withBuildStreet = true): World {
+/**
+ * The demo world. `withBuildStreet` = false leaves out BUILD_STREET (it is built later as a delta);
+ * `withRoads` = false gives the terrain only (an empty network).
+ */
+export function buildRoadsDemoWorld(withBuildStreet = true, withRoads = true): World {
   const w = World.empty();
   w.owned.fill(1);
   const rect = (x0: number, z0: number, x1: number, z1: number, f: (i: number) => void) => {
@@ -62,6 +67,7 @@ export function buildRoadsDemoWorld(withBuildStreet = true): World {
   });
   // A two-level hill (level 3 on level-1 ground) for the tunnel.
   rect(134, 130, 140, 140, (i) => (w.height[i] = 3));
+  if (!withRoads) return w;
 
   const rec = new DeltaRecorder(w);
   // Street grid: crossings, tees, bends and dead ends.
@@ -120,6 +126,8 @@ export const ROADS_DEMO_POSES: Record<string, CameraPose> = {
   elevated: pose(122.5, 138.5, 9, 35, 26),
   oneway: pose(118.5, 106, 7, 160, 38),
   far: pose(123, 124, 170, 20, 55),
+  // Low across the network toward the map edge: grazing-angle markings, sky and fog.
+  horizon: pose(122, 112, 45, 20, 14),
 };
 
 /** The simulation's lane centre lines of every move of every piece, as line segments. */
@@ -157,13 +165,15 @@ registerScene('roads-demo', async (ctx, assets) => {
   const buildAt = ctx.params.get('build');
   const spacing = Number(ctx.params.get('network'));
   const network = spacing > 0;
-  const world = network ? gridNetwork(spacing).w : buildRoadsDemoWorld(buildAt === null);
+  const late = ctx.params.get('late') === '1';
+  const world = network ? gridNetwork(spacing).w : buildRoadsDemoWorld(buildAt === null, !late);
   const renderer = new Renderer(ctx.canvas, assets, world, { quality: ctx.quality });
   if (network) {
     if (ctx.params.get('roads') !== '0') renderer.addLayer(new RoadLayer(world, renderer.assets, renderer.worldMaterial));
     applyPose(renderer, world, ROADS_DEMO_POSES.far);
     return { renderer, home: ROADS_DEMO_POSES.far };
   }
+  if (ctx.params.get('late') === '1') return lateProof(renderer, world);
   const roads = new RoadLayer(world, renderer.assets, renderer.worldMaterial);
   renderer.addLayer(roads);
 
@@ -191,6 +201,56 @@ registerScene('roads-demo', async (ctx, assets) => {
   // `?cam=x,z,distance,yaw,pitch` (degrees) frames any spot for inspection.
   const cam = ctx.params.get('cam')?.split(',').map(Number);
   const free = cam?.length === 5 && cam.every(Number.isFinite) ? pose(cam[0], cam[1], cam[2], cam[3], cam[4]) : undefined;
-  applyPose(renderer, world, free ?? ROADS_DEMO_POSES[ctx.params.get('pose') ?? 'default'] ?? home);
+  applyPose(renderer, world, free ?? demoPose(ctx.params.get('pose')));
   return { renderer, home };
 });
+
+/** The pose named by `?pose=` (default when absent); an unknown name is an error, not a silent default. */
+function demoPose(name: string | null): CameraPose {
+  if (name === null) return ROADS_DEMO_POSES.default;
+  const p = ROADS_DEMO_POSES[name];
+  if (!p) throw new Error(`roads-demo: unknown pose "${name}" (known: ${Object.keys(ROADS_DEMO_POSES).join(', ')})`);
+  return p;
+}
+
+/**
+ * `?late=1`: proof that roads and previews made after the first frame are drawn. Starts with an empty
+ * network and an empty preview, lets two frames render (three fixes each batch's bounds at its first
+ * frustum test), then builds a street as a delta and previews another one, and counts the frames in
+ * which three actually drew each batch (onBeforeRender runs only for objects that pass culling).
+ * Publishes `window.__proof = { ok, drawn }` and logs a console error when a batch was culled.
+ */
+function lateProof(renderer: Renderer, world: World): { renderer: Renderer; home: CameraPose } {
+  const roads = new RoadLayer(world, renderer.assets, renderer.worldMaterial);
+  const ghosts = new GhostLayer(renderer.assets);
+  renderer.addLayer(roads);
+  renderer.addLayer(ghosts);
+  const drawn: Record<string, number> = {};
+  for (const o of [...roads.object.children, ...ghosts.object.children]) {
+    drawn[o.name] = 0;
+    const own = o.onBeforeRender.bind(o);
+    o.onBeforeRender = (...a) => {
+      drawn[o.name]++;
+      own(...a);
+    };
+  }
+  const win = window as unknown as { __proof?: unknown; requestAnimationFrame: typeof requestAnimationFrame };
+  const afterFrames = (n: number, f: () => void) => win.requestAnimationFrame(() => (n <= 1 ? f() : afterFrames(n - 1, f)));
+  afterFrames(3, () => {
+    const rec = new DeltaRecorder(world);
+    lay(world, rec, 'street', [100, 112], [112, 112]);
+    renderer.applyDelta(rec.take()!);
+    roads.pauseAt(ROAD_BUILD_ANIM.maxStaggerMs + ROAD_BUILD_ANIM.dropMs);
+    ghostRoadPlan(ghosts, world, planRoad(world, { type: 'street', from: tileIdx(100, 108), to: tileIdx(112, 108), mode: 'auto' }));
+    ghosts.commit();
+    for (const k of Object.keys(drawn)) drawn[k] = 0;
+    afterFrames(3, () => {
+      const ok = drawn['roads'] > 0 && drawn['road-props'] > 0 && drawn['road-ghost-ok'] > 0;
+      win.__proof = { ok, drawn: { ...drawn } };
+      if (!ok) console.error(`roads-demo late proof: culled after the first frame ${JSON.stringify(drawn)}`);
+    });
+  });
+  const home = pose(106, 110, 18, 15, 45);
+  applyPose(renderer, world, home);
+  return { renderer, home };
+}
