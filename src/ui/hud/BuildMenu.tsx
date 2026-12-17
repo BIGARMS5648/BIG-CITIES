@@ -18,7 +18,7 @@ function ItemCard({ item, active, onPick, shortcut }: { item: BuildItem; active:
     <Tooltip
       title={name}
       lines={[...(item.descKey ? [t(item.descKey)] : []), ...(upkeep ? [upkeep] : []), ...(locked ? [t('build.locked', { n: locked.milestone })] : [])]}
-      cost={locked ? undefined : costLabel(item)}
+      cost={costLabel(item)}
       shortcut={shortcut}
     >
       <button
