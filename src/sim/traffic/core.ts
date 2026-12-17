@@ -184,8 +184,9 @@ export class TrafficCore {
    * The lane to use on element k of `path` (slot `ks`, entered with heading `hin`) coming from
    * lane offset `off`, looking up to LANE_LOOKAHEAD tiles ahead: the first turn decides (right turn
    * → right lane, left → left: a left turn into a two-way street ends in its lane, lanes.ts; on a
-   * roundabout ring the inner lane unless leaving within three tiles); straight on, the lane with
-   * fewer vehicles queued in it up to the next junction; on a tie the closest lane.
+   * roundabout ring the inner lane unless leaving within three tiles), and so does a plain one-lane
+   * tile (the lane lining up with it); straight on, the lane with fewer vehicles queued in it up to
+   * the next junction; on a tie the closest lane.
    */
   chooseLaneOn(path: ArrayLike<number>, n: number, k: number, ks: number, hin: number, off: number): number {
     const rc = this.rc, range = rc.laneRange(ks, hin);
@@ -204,6 +205,12 @@ export class TrafficCore {
         if (turn === 1 && hout === rc.ringOut[sj]) return 1;
         h = hout;
         continue;
+      }
+      // A plain tile ahead with one lane (a one-way running on as a two-way street, no junction
+      // between): line up with that lane, as the lane change onto it would cross the oncoming one.
+      if (j > k && !rc.isJunction(sj)) {
+        const r = rc.laneRange(sj, h);
+        if ((r >> 1) === (r & 1)) return rc.inheritLane(ks, hin, rc.offset(sj, r & 1));
       }
       if (turn === 1 || turn === 2) return 1;
       if (turn === 3) return 0;
