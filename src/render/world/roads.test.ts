@@ -1,0 +1,161 @@
+import { type BatchedMesh, Matrix4, MeshStandardMaterial, Vector3 } from 'three';
+import { describe, expect, test } from 'vitest';
+import { ROAD_BUILD_ANIM as A } from '../../content/roadTiles';
+import { DeltaRecorder, type WorldDelta } from '../../sim/delta';
+import { commitRoad, planRoad } from '../../sim/roads/placement';
+import { bulldozeRect } from '../../sim/roads/pieces';
+import { gridNetwork } from '../../sim/roads/testNetwork';
+import { testWorld, type TestMap } from '../../sim/roads/testWorld';
+import { MAP_W } from '../../sim/types';
+import { roadPlacements, type RoadPlacement } from './roadPlacements';
+import { RoadLayer } from './roads';
+import { fakeAssets } from './testAssets';
+
+/** Builds and commits a road; returns the delta it made (what the mirror world would receive). */
+function build(m: TestMap, from: [number, number], to: [number, number], type: 'street' | 'oneway' | 'highway' | 'dirt' = 'street'): WorldDelta {
+  const plan = planRoad(m.w, { type, from: m.idx(...from), to: m.idx(...to), mode: 'auto' });
+  if (!plan.ok) throw new Error(plan.reason);
+  const rec = new DeltaRecorder(m.w);
+  commitRoad(m.w, rec, plan);
+  return rec.take()!;
+}
+
+const meshes = (l: RoadLayer) => l.object.children as BatchedMesh[];
+/** Every live instance's world position (y) per model, read back from the batches. */
+function instanceYs(l: RoadLayer): number[] {
+  const ys: number[] = [];
+  const m = new Matrix4(), v = new Vector3();
+  for (const b of meshes(l))
+    for (let i = 0; i < b.maxInstanceCount; i++) {
+      try {
+        if (!b.getVisibleAt(i)) continue;
+      } catch {
+        continue; // deleted instance
+      }
+      b.getMatrixAt(i, m);
+      ys.push(v.setFromMatrixPosition(m).y);
+    }
+  return ys.sort((a, b) => a - b);
+}
+const live = (l: RoadLayer) => instanceYs(l).length;
+
+function expected(m: TestMap): RoadPlacement[] {
+  const out: RoadPlacement[] = [];
+  for (const k of m.w.roads.keys()) roadPlacements(m.w, k, out);
+  return out;
+}
+
+describe('RoadLayer', () => {
+  test('draws every placement of every piece, in two batches (flat surfaces, and props that cast shadows)', () => {
+    const m = testWorld('..........\n..........\n..........');
+    build(m, [0, 1], [9, 1]);
+    build(m, [4, 0], [4, 2]);
+    const l = new RoadLayer(m.w, fakeAssets(), new MeshStandardMaterial());
+    expect(meshes(l)).toHaveLength(2);
+    expect(meshes(l).filter((b) => b.castShadow)).toHaveLength(1);
+    expect(live(l)).toBe(expected(m).length);
+    l.dispose();
+  });
+
+  test('applyDelta redraws the changed pieces and their neighbours only, and matches a fresh build', () => {
+    const m = testWorld('..........\n..........\n..........');
+    build(m, [0, 1], [9, 1]);
+    const l = new RoadLayer(m.w, fakeAssets(), new MeshStandardMaterial());
+    const spy = { count: 0 };
+    l.onRedraw = () => spy.count++;
+    l.applyDelta(build(m, [4, 0], [4, 2])); // 2 new tiles + the old tile turned into a junction
+    // Redrawn: the 3 changed keys and the pieces on tiles around them (rows of the street).
+    expect(spy.count).toBeLessThanOrEqual(3 + 6);
+    l.update(10); // finish the animation
+    expect(live(l)).toBe(expected(m).length);
+    l.dispose();
+  });
+
+  test('new pieces drop in staggered along the longer axis, then rest; the idle layer does no per-frame work', () => {
+    const m = testWorld('..........');
+    const l = new RoadLayer(m.w, fakeAssets(), new MeshStandardMaterial());
+    const d = build(m, [0, 0], [9, 0]);
+    l.applyDelta(d);
+    expect(l.animating).toBe(true);
+    const restY = Math.min(...expected(m).map((p) => p.y));
+    l.update(0);
+    // At t = 0 the first tile is still at the top, the last waits up there too.
+    expect(Math.max(...instanceYs(l))).toBeCloseTo(restY + A.drop, 6);
+    l.update((A.dropMs + 1) / 1000); // the first tile has landed, the last (delay 9 × 25 ms) is still high
+    const ys = instanceYs(l);
+    expect(Math.min(...ys)).toBeLessThan(restY + 0.01);
+    expect(Math.max(...ys)).toBeGreaterThan(restY + A.drop * 0.5);
+    l.update((A.dropMs + A.maxStaggerMs) / 1000);
+    expect(l.animating).toBe(false);
+    expect(instanceYs(l).every((y) => Math.abs(y - restY) < 1e-6)).toBe(true);
+    l.dispose();
+  });
+
+  test('removed pieces sink and vanish within the removal time', () => {
+    const m = testWorld('......');
+    build(m, [0, 0], [5, 0]);
+    const l = new RoadLayer(m.w, fakeAssets(), new MeshStandardMaterial());
+    const before = live(l);
+    const rec = new DeltaRecorder(m.w);
+    bulldozeRect(m.w, rec, m.x0, m.z0, m.x0 + 5, m.z0);
+    l.applyDelta(rec.take()!);
+    expect(live(l)).toBe(before); // still visible, sinking
+    l.update((A.removeMs * 0.5) / 1000);
+    expect(Math.max(...instanceYs(l))).toBeLessThan(0.02);
+    l.update((A.removeMs * 0.6) / 1000);
+    expect(live(l)).toBe(0);
+    expect(l.animating).toBe(false);
+    l.dispose();
+  });
+
+  test('pauseAt freezes the build animation at a time after the last delta', () => {
+    const m = testWorld('..........');
+    const l = new RoadLayer(m.w, fakeAssets(), new MeshStandardMaterial());
+    l.applyDelta(build(m, [0, 0], [9, 0]));
+    l.pauseAt(100);
+    const a = instanceYs(l);
+    l.update(1);
+    expect(instanceYs(l)).toEqual(a);
+    expect(new Set(a.map((y) => y.toFixed(4))).size).toBeGreaterThan(2); // caught mid-flight
+    l.dispose();
+  });
+
+  test('a terrain change under a road redraws it (a pier or a kind may change)', () => {
+    const m = testWorld('....');
+    build(m, [0, 0], [3, 0]);
+    const l = new RoadLayer(m.w, fakeAssets(), new MeshStandardMaterial());
+    let redraws = 0;
+    l.onRedraw = () => redraws++;
+    l.applyDelta({ layers: [{ name: 'height', idx: new Uint32Array([m.idx(1, 0)]), val: new Int32Array([0]) }] });
+    expect(redraws).toBeGreaterThanOrEqual(3);
+    l.dispose();
+  });
+});
+
+describe('RoadLayer performance guards (13,500 road tiles of gridNetwork(8))', () => {
+  test('builds in < 200 ms; a 20-piece delta applies in < 4 ms (median of 5)', () => {
+    const net = gridNetwork(8);
+    expect(net.w.roads.size).toBe(13_500);
+    const t0 = performance.now();
+    const l = new RoadLayer(net.w, fakeAssets(), new MeshStandardMaterial());
+    const build = performance.now() - t0;
+    expect(build).toBeLessThan(200);
+    const times: number[] = [];
+    for (let r = 0; r < 5; r++) {
+      // A 20-tile street between two grid roads (fresh rows each round), applied to the layer.
+      const z = net.zs[2 + r] + 2;
+      const plan = planRoad(net.w, { type: 'street', from: z * MAP_W + net.xs[3], to: z * MAP_W + net.xs[3] + 19, mode: 'auto' });
+      expect(plan.ok).toBe(true);
+      const rec = new DeltaRecorder(net.w);
+      commitRoad(net.w, rec, plan);
+      const d = rec.take()!;
+      expect((d.roadsSet?.length ?? 0)).toBeGreaterThanOrEqual(20);
+      const s = performance.now();
+      l.applyDelta(d);
+      times.push(performance.now() - s);
+    }
+    times.sort((a, b) => a - b);
+    expect(times[2]).toBeLessThan(4);
+    l.dispose();
+  });
+});
