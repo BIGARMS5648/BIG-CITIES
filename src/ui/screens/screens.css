@@ -241,6 +241,14 @@
 .hud-setrow__control .hud-seg {
   flex-wrap: nowrap;
 }
+.hud-setrow__control:has(> [data-clamped]) {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(4 * var(--u));
+}
+.hud-setrow__control > [data-clamped] {
+  margin: 0;
+}
 
 /* Loading */
 .hud-loading {
