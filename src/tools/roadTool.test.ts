@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { GhostLayer, ghostRoadPlan } from '../render/world/ghosts';
 import { planPlacements } from '../render/world/roadPlacements';
+import { fakeAssets } from '../render/world/testAssets';
 import { planRoad } from '../sim/roads/placement';
 import { testWorld } from '../sim/roads/testWorld';
 import { roadKey } from '../sim/types';
@@ -84,7 +86,14 @@ describe('road tool: hover and drag', () => {
     r.tools.pointer(drag(r.at(6, 0))); // ends in water
     r.tools.update();
     expect(r.tools.hint.value).toEqual({ textKey: 'err.road.water', ok: false });
-    expect(r.ghosts.counts().bad).toBeGreaterThan(0);
+    // All of it red (it will not be built), the failing tiles with their slab: as ghostRoadPlan(…, 'bad') draws it.
+    const plan = planRoad(m.w, { type: 'street', from: m.idx(0, 0), to: m.idx(6, 0), mode: 'auto' });
+    const want = new GhostLayer(fakeAssets());
+    ghostRoadPlan(want, m.w, plan, 'bad');
+    want.commit();
+    expect(want.counts().bad).toBeGreaterThan(plan.tiles.filter((t) => !t.valid).length);
+    expect(r.ghosts.counts()).toEqual(want.counts());
+    expect(r.ghosts.counts().ok).toBe(0);
     r.tools.pointer(up(r.at(6, 0)));
     expect(r.sent).toEqual([]);
     expect(r.sounds).toEqual(['build.denied']);

@@ -9,7 +9,7 @@
 // command's `via` tile — so the road can bend the other way round or bend twice.
 import { TOOL_CURSORS, TOOL_KEYS, TOOL_SFX, cursorCss } from '../content/tools';
 import { ghostRoadPlan, type GhostLayer } from '../render/world/ghosts';
-import { planPlacements, roadSurfaceY } from '../render/world/roadPlacements';
+import { roadSurfaceY } from '../render/world/roadPlacements';
 import { planRoad, type RoadBuildSpec, type RoadPlan } from '../sim/roads/placement';
 import { tileIdx, type RoadTypeId, type TileIndex } from '../sim/types';
 import type { ToolHint } from '../ui/model';
@@ -144,11 +144,8 @@ export class RoadTool implements Tool {
   drawGhost(g: GhostLayer): void {
     const plan = this.shownPlan();
     if (plan) {
-      if (plan.ok && plan.cost > this.ctx.funds()) {
-        for (const { placements } of planPlacements(this.ctx.world, plan.pieces)) for (const p of placements) g.add(p, 'bad');
-      } else {
-        ghostRoadPlan(g, this.ctx.world, plan);
-      }
+      // A road that will not be built (refused, or more than the city has) is all red.
+      ghostRoadPlan(g, this.ctx.world, plan, plan.ok && plan.cost <= this.ctx.funds() ? 'ok' : 'bad');
       return;
     }
     const h = this.hover ?? this.start;

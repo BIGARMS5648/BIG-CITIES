@@ -12,6 +12,7 @@ import { Ctrl, Dir, Q_H, roadKey, tileX, tileZ, type RoadPiece } from '../../sim
 import type { World } from '../../sim/world';
 import type { RenderLayer } from '../renderer';
 import { PlacementBatch } from './placementBatch';
+import { roadGeometry } from './roadModels';
 import { planPlacements, roadPlacements, type RoadPlacement } from './roadPlacements';
 
 export type GhostTint = 'ok' | 'bad' | 'remove';
@@ -29,7 +30,7 @@ export class GhostLayer implements RenderLayer {
 
   constructor(assets: AssetStore) {
     this.ids = [...roadTileModels(), GHOST_TILE_MODEL];
-    const geos = new Map(this.ids.map((id) => [id, assets.geometry(id)] as const));
+    const geos = new Map(this.ids.map((id) => [id, roadGeometry(assets, id)] as const));
     for (const tint of TINTS) {
       const color = new Color(GHOST_TINT[tint]);
       const mat = new MeshStandardMaterial({
@@ -118,12 +119,16 @@ function plannedPieces(w: World, plan: RoadPlan): RoadPiece[] {
   });
 }
 
-/** Adds the preview of a road plan: valid tiles white, invalid ones red with a slab under them. */
-export function ghostRoadPlan(g: GhostLayer, w: World, plan: RoadPlan): void {
+/**
+ * Adds the preview of a road plan: valid tiles in `rest` (default white), invalid ones red with a
+ * slab under them. The road tool passes 'bad' for a plan that will not be built (refused, or too
+ * dear), so all of it reads as refused while the slabs still mark the tiles that make it fail.
+ */
+export function ghostRoadPlan(g: GhostLayer, w: World, plan: RoadPlan, rest: GhostTint = 'ok'): void {
   const valid = new Map(plan.tiles.map((t) => [roadKey(t.idx, t.q), t.valid]));
   for (const { piece, placements } of planPlacements(w, plannedPieces(w, plan))) {
     const ok = valid.get(roadKey(piece.idx, piece.q)) ?? true;
-    for (const p of placements) g.add(p, ok ? 'ok' : 'bad');
+    for (const p of placements) g.add(p, ok ? rest : 'bad');
     if (!ok) g.addTile(tileX(piece.idx), tileZ(piece.idx), piece.q * Q_H + ROAD_LOOK.lift + ROAD_LOOK.surface, 'bad');
   }
 }

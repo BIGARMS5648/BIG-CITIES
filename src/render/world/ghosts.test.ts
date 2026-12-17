@@ -79,6 +79,21 @@ describe('ghostRoadPlan / ghostBulldoze', () => {
     g.dispose();
   });
 
+  test("with rest = 'bad' the whole plan is red; the failing tiles keep their slab", () => {
+    const m = testWorld('..B...');
+    const plan = planRoad(m.w, { type: 'street', from: m.idx(0, 0), to: m.idx(5, 0), mode: 'auto' });
+    const g = new GhostLayer(fakeAssets());
+    ghostRoadPlan(g, m.w, plan, 'bad');
+    g.commit();
+    const usual = new GhostLayer(fakeAssets());
+    ghostRoadPlan(usual, m.w, plan);
+    usual.commit();
+    expect(count(g, 'ok')).toBe(0);
+    expect(count(g, 'bad')).toBe(count(usual, 'ok') + count(usual, 'bad'));
+    g.dispose();
+    usual.dispose();
+  });
+
   test('a bulldoze plan tints what goes orange and what stays red', () => {
     const m = testWorld('......');
     commitRoad(m.w, new DeltaRecorder(m.w), planRoad(m.w, { type: 'street', from: m.idx(0, 0), to: m.idx(5, 0), mode: 'auto' }));
