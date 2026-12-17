@@ -8,7 +8,7 @@
 // sideways, and faded where it cuts content; every control named, reachable by Tab, Tab in reading order
 // and kept inside an open dialog.
 // Once per language and size: the keyboard shortcuts change the fake game's state, and the pause menu's
-// quit question goes back to the menu on Cancel and on Esc.
+// quit question goes back to the menu on Cancel and on Esc; F5 never reloads (pause menu, text field, held).
 // Screenshots go to .shots/hud/<screen>-<lang>-<w>-<scale>.png. Exits non-zero on any violation.
 import { mkdirSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
@@ -116,6 +116,30 @@ async function shortcuts(page, c) {
   await expect('Escape', (b, a) => a.modal && a.speed === 0, 'open the pause menu');
   await expect('Digit2', (b, a) => a.speed === 0, 'stay ignored while a modal is open');
   await expect('Escape', (b, a) => !a.modal && a.speed === 1, 'close the pause menu and resume');
+  // F5 must never reach the browser during play. Headless Chromium does not reload on F5, so a listener
+  // added after the UI's own stands in for the browser: it reloads unless the UI cancelled the default.
+  // A marker on window must survive; with a dialog open or while typing, F5 is swallowed without saving.
+  await page.evaluate(() => {
+    window.__marker = 'alive';
+    window.addEventListener('keydown', (e) => { if (e.code === 'F5' && !e.defaultPrevented) location.reload(); });
+  });
+  const alive = async (what) => { if ((await page.evaluate(() => window.__marker).catch(() => null)) !== 'alive') fail(c, `F5 ${what} reached the browser (page reloaded)`); };
+  await expect('Escape', (b, a) => a.modal, 'open the pause menu');
+  await expect('F5', (b, a) => a.modal && a.quickSaves === b.quickSaves, 'stay swallowed without saving while the pause menu is open', 250);
+  await alive('with the pause menu open');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(60);
+  {
+    const before = await state();
+    await page.keyboard.down('F5');
+    await page.keyboard.down('F5'); // auto-repeat
+    await page.keyboard.down('F5');
+    await page.keyboard.up('F5');
+    await page.waitForTimeout(400);
+    const after = await state();
+    if (after.quickSaves !== before.quickSaves + 1) fail(c, `held F5 saved ${after.quickSaves - before.quickSaves} times, not once`);
+    await alive('held down');
+  }
   // Typing in a field must not trigger shortcuts: open the save dialog and type into the name field.
   const save = page.locator('.hud-app [data-widget=util] button').nth(3);
   if (await save.count()) {
@@ -124,6 +148,11 @@ async function shortcuts(page, c) {
     if (await field.count()) {
       await field.focus();
       await expect('KeyB', (b, a) => a.tool === b.tool, 'stay ignored while typing');
+      await expect('F5', (b, a) => a.quickSaves === b.quickSaves, 'stay swallowed without saving in the save-name field', 250);
+      await alive('in the save-name field');
+      const typed = await field.inputValue();
+      await page.keyboard.type('b1 ');
+      if ((await field.inputValue()) !== typed + 'b1 ') fail(c, 'typing letters, digits and Space into the save-name field did not edit it');
     } else fail(c, 'save dialog has no name field');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
