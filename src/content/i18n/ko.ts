@@ -11,6 +11,10 @@ export const ko = {
 
   'boot.unsupported': '이 브라우저는 WebGL2를 지원하지 않아 게임을 실행할 수 없습니다. 최신 브라우저로 열어 주세요.',
   'boot.contextLost': '그래픽 장치와의 연결이 끊겼습니다. 복구되면 화면이 자동으로 다시 그려집니다.',
+  'boot.loading': '도시를 불러오는 중…',
+  'boot.startFailed': '게임을 시작하지 못했습니다.',
+  'boot.fatal': '시뮬레이션이 멈췄습니다. 화면을 다시 불러와 주세요.',
+  'boot.reload': '다시 불러오기',
 
   'map.plains.name': '넓은 평원',
   'map.plains.desc': '탁 트인 평지에 강 하나가 흐릅니다. 처음 시작하기에 가장 무난한 땅입니다.',

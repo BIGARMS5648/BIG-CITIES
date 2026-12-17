@@ -13,6 +13,10 @@ export const en: Record<StringKey, string> = {
 
   'boot.unsupported': 'This browser does not support WebGL2, so the game cannot run. Please use an up-to-date browser.',
   'boot.contextLost': 'The connection to the graphics device was lost. The view will redraw automatically once it recovers.',
+  'boot.loading': 'Loading your city…',
+  'boot.startFailed': 'The game could not start.',
+  'boot.fatal': 'The simulation has stopped. Please reload the page.',
+  'boot.reload': 'Reload',
 
   'map.plains.name': 'Wide Plains',
   'map.plains.desc': 'Open flat land with a single river. The easiest ground to start on.',

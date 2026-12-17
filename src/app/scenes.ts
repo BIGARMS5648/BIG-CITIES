@@ -7,6 +7,7 @@ import type { CameraPose } from '../render/camera';
 import { type QualityId } from '../render/quality';
 import type { Renderer, RenderStats } from '../render/renderer';
 import { attachCameraControls } from './cameraControls';
+import type { Game } from './game';
 
 export interface SceneContext {
   canvas: HTMLCanvasElement;
@@ -35,6 +36,7 @@ declare global {
   interface Window {
     __ready?: boolean;
     __stats?: RenderStats;
+    __game?: Game;
   }
 }
 
