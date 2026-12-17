@@ -66,6 +66,15 @@ describe('showNotice', () => {
     expect(onReload).toHaveBeenCalledOnce();
   });
 
+  it('load failure: its own message, the reason and a reload button', () => {
+    const { doc, ui, root } = fakeDoc();
+    showNotice(doc, ui, 'loadFailed', { detail: 'No save in slot nope', onReload: () => {} });
+    const box = root.children[0]!;
+    expect(box.attrs.role).toBe('alert');
+    expect(texts(box)).toEqual(expect.arrayContaining([t('boot.loadFailed'), 'No save in slot nope', t('boot.reload')]));
+    expect(button(box)).toBeDefined();
+  });
+
   it('fatal: its own message and a reload button; the backdrop lets the last image show through', () => {
     const { doc, ui, root } = fakeDoc();
     showNotice(doc, ui, 'fatal', { onReload: () => {} });

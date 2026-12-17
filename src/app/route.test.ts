@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseRoute } from './route';
+import { parseRoute, parseSeed } from './route';
 
 describe('parseRoute', () => {
   it('starts a new valley game by default', () => {
@@ -44,5 +44,19 @@ describe('parseRoute', () => {
     expect(() => parseRoute('?seed=abc')).toThrow(/invalid seed "abc"/);
     expect(() => parseRoute('?seed=1.5')).toThrow(/invalid seed/);
     expect(() => parseRoute('?seed=-3')).toThrow(/invalid seed/);
+  });
+
+  it('?load=<slot> starts a game from that slot, whatever else is given', () => {
+    expect(parseRoute('?load=manual-test')).toMatchObject({ kind: 'game', start: { loadSlot: 'manual-test' } });
+    expect(parseRoute('?load=auto-1&preset=nope')).toMatchObject({ start: { loadSlot: 'auto-1' } });
+    expect(parseRoute('?load=')).toMatchObject({ start: { preset: 'valley' } });
+  });
+});
+
+describe('parseSeed', () => {
+  it('defaults to 1 and rejects anything but a whole number', () => {
+    expect(parseSeed(null)).toBe(1);
+    expect(parseSeed('77')).toBe(77);
+    expect(() => parseSeed('abc')).toThrow(/invalid seed "abc"/);
   });
 });

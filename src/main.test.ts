@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { setLocale, t } from './content/i18n';
-import { boot, hasWebGL2 } from './main';
+import { boot, hasWebGL2, resolveStart, SaveLoadError } from './main';
 
 interface FakeEl {
   tag: string;
@@ -79,5 +79,29 @@ describe('boot', () => {
     } finally {
       setLocale('ko');
     }
+  });
+});
+
+describe('resolveStart', () => {
+  it('passes a new-game start through and never reads a slot', async () => {
+    const read = vi.fn();
+    const start = { seed: 1, preset: 'valley', sandbox: false } as const;
+    expect(await resolveStart(start, read)).toBe(start);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('reads the slot and starts from its data', async () => {
+    const data = { version: 1, meta: {}, state: {} } as never;
+    const read = vi.fn(async () => data);
+    expect(await resolveStart({ loadSlot: 'manual-3' }, read)).toEqual({ load: data });
+    expect(read).toHaveBeenCalledWith('manual-3');
+  });
+
+  it('a missing, corrupt or too-new slot becomes a SaveLoadError carrying the reason', async () => {
+    const cause = Object.assign(new Error('No save in slot nope'), { name: 'SaveError', kind: 'not-found' });
+    const err = await resolveStart({ loadSlot: 'nope' }, async () => { throw cause; }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SaveLoadError);
+    expect((err as Error).message).toBe('No save in slot nope');
+    expect((err as Error).cause).toBe(cause);
   });
 });

@@ -15,6 +15,7 @@ export const ko = {
   'boot.startFailed': '게임을 시작하지 못했습니다.',
   'boot.fatal': '시뮬레이션이 멈췄습니다. 화면을 다시 불러와 주세요.',
   'boot.reload': '다시 불러오기',
+  'boot.loadFailed': '저장 파일을 불러오지 못했습니다. 저장 칸은 그대로 두었습니다.',
 
   'map.plains.name': '넓은 평원',
   'map.plains.desc': '탁 트인 평지에 강 하나가 흐릅니다. 처음 시작하기에 가장 무난한 땅입니다.',

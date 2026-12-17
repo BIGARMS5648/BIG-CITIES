@@ -1,6 +1,7 @@
 // Page routing from the query string. Pure: `parseRoute` reads only its argument.
 //   (none)            a new game (`?preset=valley&seed=1&sandbox=1`)
 //   ?gallery          the UI component gallery (also `?scene=gallery`)
+//   ?load=<slot>      load a save slot (`auto-0`, `manual-3`, ...)
 //   ?scene=<name>     a development / screenshot scene (`game-<preset>` starts a real game)
 // Shared options: `?quality=`, `?inline=1` (simulation on the main thread), `?lang=ko|en`, `?scale=`.
 import type { Locale } from '../content/i18n';
@@ -20,10 +21,10 @@ export interface RouteOptions {
 }
 
 export type Route = RouteOptions &
-  ({ kind: 'gallery' } | { kind: 'scene'; name: string } | { kind: 'game'; start: GameStart });
+  ({ kind: 'gallery' } | { kind: 'scene'; name: string } | { kind: 'game'; start: GameStart | { loadSlot: string } });
 
 /** Whole number the URL may carry for a seed; anything else is an error the player can read. */
-function parseSeed(raw: string | null): number {
+export function parseSeed(raw: string | null): number {
   if (raw === null || raw === '') return DEFAULT_SEED;
   const n = Number(raw);
   if (!Number.isSafeInteger(n) || n < 0) throw new Error(`invalid seed "${raw}" (expected a whole number)`);
@@ -44,6 +45,8 @@ export function parseRoute(search: string): Route {
   const scene = p.get('scene');
   if (p.has('gallery') || scene === 'gallery') return { ...options, kind: 'gallery' };
   if (scene) return { ...options, kind: 'scene', name: scene };
+  const load = p.get('load');
+  if (load) return { ...options, kind: 'game', start: { loadSlot: load } };
   const preset = p.get('preset') ?? DEFAULT_PRESET;
   if (!(PRESET_IDS as readonly string[]).includes(preset)) {
     throw new Error(`unknown map preset "${preset}" (known: ${PRESET_IDS.join(', ')})`);

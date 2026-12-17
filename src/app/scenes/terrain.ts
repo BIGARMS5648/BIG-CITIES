@@ -1,9 +1,6 @@
 // `terrain-<preset>`: a generated map, framed on the start parcel and its water.
-import { MathUtils, Vector3 } from 'three';
-import type { CameraPose } from '../../render/camera';
 import { RENDERER_KITS, Renderer } from '../../render/renderer';
 import { PRESETS, PRESET_IDS } from '../../sim/mapgen/presets';
-import { MAP_W, PARCEL } from '../../sim/types';
 import { World } from '../../sim/world';
 import { registerScene } from '../scenes';
 

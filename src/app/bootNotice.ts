@@ -3,7 +3,7 @@
 // stylesheet is there). The HUD task replaces these with full screens later.
 import { t } from '../content/i18n';
 
-export type NoticeKind = 'loading' | 'startFailed' | 'fatal' | 'unsupported';
+export type NoticeKind = 'loading' | 'startFailed' | 'loadFailed' | 'fatal' | 'unsupported';
 
 export interface NoticeOptions {
   /** Small type under the message, e.g. the message of the error that stopped the start. */
@@ -26,6 +26,7 @@ const CSS = `
 const BACKDROP: Record<NoticeKind, string> = {
   loading: 'transparent',
   startFailed: 'rgba(18,21,27,0.86)',
+  loadFailed: 'rgba(18,21,27,0.86)',
   fatal: 'rgba(18,21,27,0.55)',
   unsupported: 'rgba(18,21,27,0.86)',
 };
@@ -52,6 +53,7 @@ export function showNotice(doc: Document, parent: HTMLElement, kind: NoticeKind,
   message.textContent =
     kind === 'loading' ? t('boot.loading')
     : kind === 'startFailed' ? t('boot.startFailed')
+    : kind === 'loadFailed' ? t('boot.loadFailed')
     : kind === 'fatal' ? t('boot.fatal')
     : t('boot.unsupported');
   card.append(message);
@@ -68,7 +70,7 @@ export function showNotice(doc: Document, parent: HTMLElement, kind: NoticeKind,
     card.append(detail);
   }
   let button: HTMLButtonElement | null = null;
-  if (kind === 'startFailed' || kind === 'fatal') {
+  if (kind === 'startFailed' || kind === 'loadFailed' || kind === 'fatal') {
     button = doc.createElement('button');
     button.className = 'boot-notice__btn';
     button.type = 'button';

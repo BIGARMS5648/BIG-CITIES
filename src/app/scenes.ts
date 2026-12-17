@@ -25,6 +25,8 @@ export interface SceneContext {
   mode?: HostMode;
   /** Called once, after the first frame was rendered. */
   onFirstFrame?(): void;
+  /** Removes the loading notice (a game that stops before its first frame calls it). */
+  hideLoading?(): void;
 }
 
 export interface SceneSetup {

@@ -3,6 +3,8 @@
 import { setLocale } from './content/i18n';
 import { parseRoute, type Route } from './app/route';
 import { showNotice } from './app/bootNotice';
+import type { GameStart } from './app/game';
+import type { SaveData } from './sim/save/format';
 import './ui/kit/kit.css';
 
 /**
@@ -40,6 +42,27 @@ export async function boot(doc: Document = document): Promise<HTMLCanvasElement 
 function applyOptions(doc: Document, route: Route): void {
   if (route.locale) setLocale(route.locale);
   if (route.uiScale) doc.documentElement.style.setProperty('--ui-scale', String(route.uiScale));
+}
+
+/** A save slot that could not be read (missing, corrupt, from a newer version): its own notice text. */
+export class SaveLoadError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'SaveLoadError';
+  }
+}
+
+/** Turns `{ loadSlot }` into `{ load: SaveData }` by reading the slot (which is left untouched); other starts pass through. */
+export async function resolveStart(
+  start: GameStart | { loadSlot: string },
+  read: (slot: string) => Promise<SaveData>,
+): Promise<GameStart> {
+  if (!('loadSlot' in start)) return start;
+  try {
+    return { load: await read(start.loadSlot) };
+  } catch (err) {
+    throw new SaveLoadError(err instanceof Error ? err.message : String(err), { cause: err });
+  }
 }
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -85,11 +108,12 @@ export async function startApp(doc: Document = document, win: Window = window): 
       import('./app/scenes/game'),
     ]);
     await import('./app/scenes/index'); // registers every scene
-    const ctx = { canvas, ui, quality: route.quality, mode: route.mode, assetsUrl, onFirstFrame: hideLoading };
+    const ctx = { canvas, ui, quality: route.quality, mode: route.mode, assetsUrl, onFirstFrame: hideLoading, hideLoading };
     if (route.kind === 'scene') {
       await runScene(route.name, { ...ctx, params: new URLSearchParams(win.location.search) });
     } else if (route.kind === 'game') {
-      await launchGame({ ...ctx, params: new URLSearchParams() }, createAssetStore(assetsUrl), route.start);
+      const start = await resolveStart(route.start, async (slot) => (await (await import('./save/slots')).openSlotStore()).read(slot));
+      await launchGame({ ...ctx, params: new URLSearchParams() }, createAssetStore(assetsUrl), start);
     }
   } catch (err) {
     hideLoading();
@@ -100,7 +124,7 @@ export async function startApp(doc: Document = document, win: Window = window): 
 function showFailure(doc: Document, err: unknown): void {
   console.error(err);
   const ui = doc.getElementById('ui') ?? doc.body.appendChild(Object.assign(doc.createElement('div'), { id: 'ui' }));
-  showNotice(doc, ui as HTMLElement, 'startFailed', { detail: errorText(err) });
+  showNotice(doc, ui as HTMLElement, err instanceof SaveLoadError ? 'loadFailed' : 'startFailed', { detail: errorText(err) });
 }
 
 if (typeof document !== 'undefined') {

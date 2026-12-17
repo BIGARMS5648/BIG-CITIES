@@ -17,6 +17,7 @@ export const en: Record<StringKey, string> = {
   'boot.startFailed': 'The game could not start.',
   'boot.fatal': 'The simulation has stopped. Please reload the page.',
   'boot.reload': 'Reload',
+  'boot.loadFailed': 'The save could not be loaded. The slot was left untouched.',
 
   'map.plains.name': 'Wide Plains',
   'map.plains.desc': 'Open flat land with a single river. The easiest ground to start on.',
