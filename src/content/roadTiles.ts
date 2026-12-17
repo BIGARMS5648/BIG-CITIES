@@ -112,6 +112,8 @@ export const ROAD_FURNITURE = {
   arrow: { model: 'factory-kit/indicator-special-arrow', faces: Dir.W },
   /** One segment of a bridge pier, ROAD_LOOK.pillarStep tall. */
   pillar: { model: `${CK}bridge-pillar-wide`, faces: Dir.N },
+  /** One q step (Q_H) of embankment under a ramp that starts above the ground (elevated approaches). */
+  fill: { model: `${CK}tile-high`, faces: Dir.N },
 } as const;
 
 /** Numbers of the road look (world units: 1 tile = 1). */

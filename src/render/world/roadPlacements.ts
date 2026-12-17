@@ -1,0 +1,176 @@
+// Road pieces → model placements. The one place that decides what a road piece looks like: the
+// built roads (RoadLayer), the previews (GhostLayer via planPlacements) and anything else that
+// draws roads go through roadPlacements, so they can never differ. Pure: reads the World only.
+//
+// Coordinates: a placement is the model's origin in world units (x, z: tile centre for tiles; y: the
+// model's origin), rotY a three.js rotation about +Y (−clockwise quarter turns · π/2), scale uniform
+// and `sy` an extra vertical stretch.
+import { ROAD_FURNITURE, ROAD_LOOK, ROAD_TILES, ROUNDABOUT_TILE } from '../../content/roadTiles';
+import { ROADS } from '../../content/roads';
+import { forEachRoadAt, roadNeighbour, roundaboutCentreOf } from '../../sim/roads/network';
+import { pieceKind, ringQ, ringTiles, sideCount } from '../../sim/roads/pieces';
+import { roadShape } from '../../sim/roads/shape';
+import * as T from '../../sim/types';
+import { Ctrl, Dir, Water, opposite, rightOf, roadKey, tileX, tileZ, type RoadPiece } from '../../sim/types';
+import type { World } from '../../sim/world';
+
+const { DX, DZ, Q_H, LEVEL_H } = T;
+const HALF_PI = Math.PI / 2;
+
+export interface RoadPlacement {
+  /** Model id. */
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  /** Rotation about +Y in radians. */
+  rotY: number;
+  scale: number;
+  /** Vertical stretch on top of `scale` (default 1). */
+  sy?: number;
+}
+
+/** World Y of the carriageway of a piece at road height q (the vehicle renderer drives on it). */
+export function roadSurfaceY(q: number): number {
+  return q * Q_H + ROAD_LOOK.lift + ROAD_LOOK.surface;
+}
+
+/** rotY of `turns` clockwise quarter turns. */
+const rotOf = (turns: number): number => -((turns & 3) * HALF_PI);
+/** rotY that turns a model facing `faces` as authored to face `to`. */
+const facing = (faces: Dir, to: Dir): number => rotOf(to - faces);
+
+/** Appends the placements of the piece `key` (the piece itself and its furniture) to `out`. */
+export function roadPlacements(w: World, key: number, out: RoadPlacement[]): void {
+  const p = w.roads.get(key);
+  if (!p) return;
+  const cx = tileX(p.idx) + 0.5, cz = tileZ(p.idx) + 0.5;
+
+  // A roundabout ring is one 3×3 model at its centre, drawn by the first ring tile.
+  const centre = roundaboutCentreOf(w, p.idx);
+  if (centre >= 0 && p.q === ringQ(w, centre)) {
+    if (ringTiles(centre)[0] === p.idx)
+      out.push({ id: ROUNDABOUT_TILE.model, x: tileX(centre) + 0.5, y: roadSurfaceY(p.q) - ROAD_LOOK.surface, z: tileZ(centre) + 0.5, rotY: rotOf(ROUNDABOUT_TILE.rot), scale: 1 });
+    return;
+  }
+
+  const { shape, rot } = roadShape(w, key);
+  const t = ROAD_TILES[p.type][shape];
+  if (!t.model) return;
+  const sy = t.sy ?? 1;
+  const y = roadSurfaceY(p.q) - (t.surface ?? ROAD_LOOK.surface) * sy;
+  out.push({ id: t.model, x: cx, y, z: cz, rotY: rotOf(t.rot + rot), scale: 1, ...(t.sy ? { sy } : {}) });
+  for (const e of t.extras ?? []) out.push({ id: e.model, x: cx, y, z: cz, rotY: rotOf(e.rot + rot), scale: 1 });
+
+  const ground = w.height[p.idx] * LEVEL_H;
+  if (shape === 'bridge') piers(w, p, key, y, ground, out);
+  else if (shape === 'ramp1' || shape === 'ramp2') embankment(p, ground, out);
+  else if (shape === 'straight') {
+    if (p.type === 'street' || p.type === 'oneway') streetLight(p, cx, cz, out);
+  }
+  if ((shape === 'straight' || shape === 'bridge') && ROADS[p.type].oneWay) arrows(w, p, key, cx, cz, out);
+  if ((shape === 'tee' || shape === 'cross') && p.ctrl !== Ctrl.None) junctionPosts(p, cx, cz, out);
+}
+
+/** Stacked pier segments under a bridge deck: both ends of a run and every n-th tile, none over another road. */
+function piers(w: World, p: RoadPiece, key: number, frameY: number, ground: number, out: RoadPlacement[]): void {
+  let others = 0;
+  forEachRoadAt(w, p.idx, () => others++);
+  if (others > 1) return;
+  const alongX = (p.conn & (1 << Dir.E)) !== 0;
+  const along = alongX ? tileX(p.idx) : tileZ(p.idx);
+  let end = false;
+  for (let d = 0; d < 4; d++) {
+    if (!((p.conn >> d) & 1)) continue;
+    const n = roadNeighbour(w, key, d as Dir);
+    const np = n === -1 ? undefined : w.roads.get(n);
+    if (!np || np.ramp !== 0 || pieceKind(w, np) !== 'bridge') end = true;
+  }
+  if (!end && along % ROAD_LOOK.pillarEvery !== 0) return;
+  const floor = w.water[p.idx] !== Water.None ? ground - ROAD_LOOK.pillarBelowWater : ground;
+  const n = Math.ceil((frameY - floor) / ROAD_LOOK.pillarStep - 1e-3);
+  const x = tileX(p.idx) + 0.5, z = tileZ(p.idx) + 0.5;
+  for (let i = 1; i <= n; i++) out.push({ id: ROAD_FURNITURE.pillar.model, x, y: frameY - i * ROAD_LOOK.pillarStep, z, rotY: 0, scale: 1 });
+}
+
+/** Fill blocks (one per q step) between the ground and a ramp that starts above it. */
+function embankment(p: RoadPiece, ground: number, out: RoadPlacement[]): void {
+  const gq = Math.round(ground / Q_H);
+  const x = tileX(p.idx) + 0.5, z = tileZ(p.idx) + 0.5;
+  for (let q = gq; q < p.q; q++) out.push({ id: ROAD_FURNITURE.fill.model, x, y: q * Q_H + ROAD_LOOK.lift, z, rotY: 0, scale: 1 });
+}
+
+/** A street light on every n-th tile along a straight street, sides alternating, its arm over the road. */
+function streetLight(p: RoadPiece, cx: number, cz: number, out: RoadPlacement[]): void {
+  const alongX = (p.conn & (1 << Dir.E)) !== 0;
+  const along = alongX ? tileX(p.idx) : tileZ(p.idx);
+  const every = ROAD_LOOK.lightEvery;
+  if (along % every !== 0) return;
+  const flip = (Math.floor(along / every) & 1) === 1;
+  const side: Dir = alongX ? (flip ? Dir.S : Dir.N) : flip ? Dir.W : Dir.E;
+  const r = ROAD_LOOK.lightInset;
+  out.push({
+    id: ROAD_FURNITURE.light.model, x: cx + DX[side] * r, y: roadSurfaceY(p.q) - ROAD_LOOK.surface, z: cz + DZ[side] * r,
+    rotY: facing(ROAD_FURNITURE.light.faces, opposite(side)), scale: 1,
+  });
+}
+
+/** One-way arrows, one per lane, on every n-th tile and on the tile after a junction. */
+function arrows(w: World, p: RoadPiece, key: number, cx: number, cz: number, out: RoadPlacement[]): void {
+  if (sideCount(p.exits) !== 1) return;
+  const d = (31 - Math.clz32(p.exits)) as Dir;
+  const along = d === Dir.E || d === Dir.W ? tileX(p.idx) : tileZ(p.idx);
+  let afterJunction = false;
+  const back = roadNeighbour(w, key, opposite(d));
+  if (back !== -1) afterJunction = sideCount(w.roads.get(back)!.conn) >= 3;
+  if (!afterJunction && along % ROAD_LOOK.arrowEvery !== 0) return;
+  const r = rightOf(d), y = roadSurfaceY(p.q) + ROAD_LOOK.arrowLift;
+  for (const o of ROADS[p.type].laneOffsets)
+    out.push({ id: ROAD_FURNITURE.arrow.model, x: cx + DX[r] * o, y, z: cz + DZ[r] * o, rotY: facing(ROAD_FURNITURE.arrow.faces, d), scale: ROAD_LOOK.arrowScale });
+}
+
+/** Traffic lights or stop signs at the kerb corner right of each approach, facing the approaching driver. */
+function junctionPosts(p: RoadPiece, cx: number, cz: number, out: RoadPlacement[]): void {
+  const post = p.ctrl === Ctrl.Signal ? ROAD_FURNITURE.signal : ROAD_FURNITURE.stop;
+  const a = ROAD_LOOK.postInset, y = roadSurfaceY(p.q) - ROAD_LOOK.surface;
+  for (let s = 0; s < 4; s++) {
+    if (!((p.conn >> s) & 1)) continue;
+    if (p.ctrl === Ctrl.StopNS && s !== Dir.N && s !== Dir.S) continue;
+    if (p.ctrl === Ctrl.StopEW && s !== Dir.E && s !== Dir.W) continue;
+    const r = rightOf(opposite(s as Dir));
+    out.push({ id: post.model, x: cx + a * (DX[s] + DX[r]), y, z: cz + a * (DZ[s] + DZ[r]), rotY: facing(post.faces, s as Dir), scale: 1 });
+  }
+}
+
+/** A road map that shows `over` on top of `base` (for pieces that are planned, not built). */
+class OverlayRoads extends Map<number, RoadPiece> {
+  constructor(private readonly base: Map<number, RoadPiece>, private readonly over: Map<number, RoadPiece>) {
+    super();
+  }
+  override get(k: number): RoadPiece | undefined {
+    return this.over.get(k) ?? this.base.get(k);
+  }
+  override has(k: number): boolean {
+    return this.over.has(k) || this.base.has(k);
+  }
+}
+
+/** A read-only view of `w` with `pieces` built (shares everything else with `w`). */
+export function plannedWorld(w: World, pieces: readonly RoadPiece[]): World {
+  const view = Object.create(w) as World;
+  view.roads = new OverlayRoads(w.roads, new Map(pieces.map((p) => [roadKey(p.idx, p.q), p])));
+  return view;
+}
+
+/**
+ * Placements of pieces that are not in the world yet (e.g. a planRoad result's pieces), each drawn
+ * as if they were built: exactly what roadPlacements gives once they are committed. Leaves `w` alone.
+ */
+export function planPlacements(w: World, pieces: readonly RoadPiece[]): { piece: RoadPiece; placements: RoadPlacement[] }[] {
+  const view = plannedWorld(w, pieces);
+  return pieces.map((piece) => {
+    const placements: RoadPlacement[] = [];
+    roadPlacements(view, roadKey(piece.idx, piece.q), placements);
+    return { piece, placements };
+  });
+}
