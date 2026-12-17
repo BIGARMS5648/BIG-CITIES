@@ -6,7 +6,8 @@ import { commitRoad, planRoad } from '../roads/placement';
 import { layRoad } from '../roads/testNetwork';
 import { Rng } from '../rng';
 import { Sim } from '../sim';
-import { Ctrl, roadKey, tileIdx } from '../types';
+import { Ctrl, Dir, roadKey, tileIdx } from '../types';
+import { ROUNDABOUT_DEF } from '../../content/roads';
 import type { World } from '../world';
 import { Harness, assertNoOverlap, assertSane } from './testSupport';
 import { blockGrid, buildScenario, edit, emptyWorld, k0 } from './testScenarios';
@@ -175,5 +176,54 @@ describe('through Sim', () => {
     }
     holdersConsistent(sim.traffic);
     expect(sim.traffic.count).toBeGreaterThan(100);
+  });
+
+  test('every road edit reaches the vehicles exactly once: build, roundabout, control, bulldoze, undo, redo', () => {
+    const { sim } = gridSim();
+    let calls = 0;
+    const orig = sim.traffic.onRoadsChanged.bind(sim.traffic);
+    sim.traffic.onRoadsChanged = (keys) => { calls++; orig(keys); };
+    const graphMatchesWorld = () => {
+      for (const k of sim.world.roads.keys()) expect(sim.roads.slot(k)).toBeGreaterThanOrEqual(0);
+      let n = 0;
+      for (let s = 0; s < sim.roads.slotCount; s++) if (sim.roads.keys[s] >= 0) { n++; expect(sim.world.roads.has(sim.roads.keys[s])).toBe(true); }
+      expect(n).toBe(sim.world.roads.size);
+    };
+    const once = (cmd: Parameters<Sim['apply']>[0]) => {
+      calls = 0;
+      expect(sim.apply(cmd).ok, JSON.stringify(cmd)).toBe(true);
+      expect(calls, JSON.stringify(cmd)).toBe(1);
+      graphMatchesWorld();
+    };
+    once({ t: 'road.build', type: 'street', from: tileIdx(150, 110), to: tileIdx(150, 130), mode: 'auto' });
+    once({ t: 'place', def: ROUNDABOUT_DEF, x: 160, z: 160, rot: Dir.N });
+    once({ t: 'road.setControl', key: k0(120, 120), ctrl: Ctrl.Signal });
+    once({ t: 'bulldoze', x0: 120, z0: 115, x1: 120, z1: 117 });
+    once({ t: 'undo' });
+    once({ t: 'redo' });
+    calls = 0;
+    sim.apply({ t: 'debug.spawn', from: k0(102, 110), to: k0(138, 130), kind: 'car' });
+    for (let k = 0; k < 40; k++) sim.step();
+    expect(calls).toBe(0);
+  });
+
+  test('after edits that free and reuse graph slots, a loaded game has the same slot layout and runs on identically', () => {
+    const { sim, keys } = gridSim();
+    const rng = new Rng(5);
+    for (let k = 0; k < 200; k++) { topUp(sim, rng, 300, keys); sim.step(); }
+    expect(sim.apply({ t: 'bulldoze', x0: 120, z0: 103, x1: 120, z1: 106 }).ok).toBe(true);
+    for (let k = 0; k < 100; k++) { topUp(sim, rng, 300, keys); sim.step(); }
+    expect(sim.apply({ t: 'road.build', type: 'street', from: tileIdx(150, 110), to: tileIdx(150, 125), mode: 'auto' }).ok).toBe(true);
+    expect(sim.apply({ t: 'road.build', type: 'oneway', from: tileIdx(120, 103), to: tileIdx(120, 106), mode: 'auto' }).ok).toBe(true);
+    for (let k = 0; k < 100; k++) { topUp(sim, rng, 300, keys); sim.step(); }
+    // The layout is not the ascending one a fresh build would give.
+    const fresh = new RoadGraph(sim.world);
+    expect(Array.from(fresh.keys.subarray(0, fresh.slotCount))).not.toEqual(Array.from(sim.roads.keys.subarray(0, sim.roads.slotCount)));
+    const copy = Sim.load(structuredClone(sim.save()));
+    expect(Array.from(copy.roads.keys.subarray(0, copy.roads.slotCount))).toEqual(Array.from(sim.roads.keys.subarray(0, sim.roads.slotCount)));
+    expect(copy.hash()).toBe(sim.hash());
+    for (let k = 0; k < 400; k++) { sim.step(); copy.step(); }
+    expect(copy.hash()).toBe(sim.hash());
+    expect(Array.from(copy.frame().data)).toEqual(Array.from(sim.frame().data));
   });
 });
