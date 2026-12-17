@@ -134,10 +134,11 @@ export class Renderer {
     const assets = gradeAssets(rawAssets);
     this.assets = assets;
     this.worldMaterial = (assets.material as MeshStandardMaterial).clone();
-    patchOwnership(this.worldMaterial, this.shared, true, 'world-own-v2');
+    patchOwnership(this.worldMaterial, this.shared, true, 'world-own-v4');
     this.setOwned(world.owned);
 
     this.lighting = new Lighting(this.scene);
+    this.shared.uShadowFade.value = this.lighting.shadowFade; // the same vector: updated by fitShadow
     this.terrain = new TerrainLayer(world, createTerrainKit(assets), this.worldMaterial, this.shared);
     this.scene.add(this.terrain.object);
     this.nature = new NatureLayer(world, assets, this.worldMaterial);
@@ -252,8 +253,8 @@ export class Renderer {
     if (this.lost) return;
     this.resize();
     this.gl.info.reset();
-    if (this.post) this.post.render();
-    else this.gl.render(this.scene, this.view);
+    // Every tier draws through its chain (set by setQuality in the constructor).
+    this.post?.render();
     const r = this.gl.info.render;
     this.stats = { drawCalls: r.calls, triangles: r.triangles, fps: Math.round(this.fps * 10) / 10 };
   }
