@@ -149,6 +149,37 @@ describe('road tool: click-click, cancel, modes', () => {
     expect(r.sent).toEqual([{ t: 'road.build', type: 'street', from: m.idx(1, 2), to: m.idx(7, 0), mode: 'auto' }]);
   });
 
+  it('the first click of click-click plays ui.click; the elevate key plays ui.toggle', () => {
+    const m = flat();
+    const r = toolRig(m);
+    r.tools.select('road.street');
+    r.tools.pointer(down(r.at(1, 2)));
+    expect(r.sounds).toEqual([]);
+    r.tools.pointer(up(r.at(1, 2)));
+    expect(r.sounds).toEqual(['ui.click']);
+    r.tools.key(keyDown('KeyT'));
+    expect(r.sounds).toEqual(['ui.click', 'ui.toggle']);
+    r.tools.key({ ...keyDown('KeyT'), repeat: true });
+    expect(r.sounds).toEqual(['ui.click', 'ui.toggle']); // a held key toggles once
+  });
+
+  it('a road that is all there already says so softly while dragging and on release, with a sound, and sends nothing', async () => {
+    const m = flat();
+    const r = toolRig(m);
+    expect(r.sim.apply({ t: 'road.build', type: 'street', from: m.idx(0, 1), to: m.idx(6, 1), mode: 'auto' }).ok).toBe(true);
+    r.tools.select('road.street');
+    r.tools.pointer(down(r.at(1, 1)));
+    r.tools.pointer(drag(r.at(5, 1)));
+    expect(r.tools.hint.value).toEqual({ textKey: 'hint.road.exists', ok: true });
+    r.tools.pointer(up(r.at(5, 1)));
+    await r.settle();
+    expect(r.sent).toEqual([]);
+    expect(r.sounds).toEqual(['ui.error']);
+    expect(r.tools.hint.value).toEqual({ textKey: 'hint.road.exists', ok: true }); // until the pointer moves on
+    r.tools.pointer(hover(r.at(2, 3)));
+    expect(r.tools.hint.value?.textKey).toBe('hint.road.start');
+  });
+
   it('Escape or a right click (tools.cancel) drops the drag: the release then builds nothing', () => {
     const m = flat();
     const r = toolRig(m);

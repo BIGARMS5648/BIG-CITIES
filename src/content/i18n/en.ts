@@ -234,6 +234,7 @@ export const en: Record<StringKey, string> = {
   'hint.road.start': 'Drag, or click the start and then the end, to lay a road',
   'hint.road.startElevated': 'Elevated road: drag, or click the start and then the end',
   'hint.road.elevated': 'Elevated, {n} tiles long',
+  'hint.road.exists': 'This road is already there',
   'hint.roundabout': 'Pick the tile at the centre of the roundabout',
   'hint.control.signal': 'Click to put up traffic lights',
   'hint.control.stopNS': 'Click for stop signs on the north–south road',

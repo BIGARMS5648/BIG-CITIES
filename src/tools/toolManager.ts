@@ -1,17 +1,19 @@
 // The active build tool: selects tools by their catalog id, routes pointer and key input to it,
 // publishes its hint for the HUD and draws its preview into the GhostLayer (at most once a frame).
 //
-// Escape (TOOL_KEYS.cancel): the first press cancels what the tool is doing (a drag, a started
-// road), the next one puts the tool away. A right click cancels only (see input.ts).
+// Escape (TOOL_KEYS.cancel, fresh presses only, not a held key's repeats): the first press cancels
+// what the tool is doing (a drag, a started road), the next one puts the tool away. A right click
+// cancels only (see input.ts). Both play TOOL_SFX.close when they do something.
 import { signal, type ReadonlySignal } from '@preact/signals';
 import type { SfxId } from '../content/sfx';
-import { BULLDOZE_TOOL_ID, CONTROL_TOOL_ID, ROAD_TOOL_TYPES, ROUNDABOUT_TOOL_ID, TOOL_KEYS } from '../content/tools';
+import { BULLDOZE_TOOL_ID, CONTROL_TOOL_ID, ROAD_TOOL_TYPES, ROUNDABOUT_TOOL_ID, TOOL_KEYS, TOOL_SFX } from '../content/tools';
 import type { GhostLayer } from '../render/world/ghosts';
 import type { Command, CommandResult } from '../sim/protocol';
 import type { World } from '../sim/world';
 import type { ToolHint } from '../ui/model';
 import { BulldozeTool } from './bulldozeTool';
 import { ControlTool } from './controlTool';
+import { sameHint } from './hint';
 import { RoadTool } from './roadTool';
 import { RoundaboutTool } from './roundaboutTool';
 import type { Tool, ToolContext, ToolKeyEvent, ToolPointerEvent } from './types';
@@ -115,7 +117,7 @@ export class ToolManager {
   /** A key press or release; returns whether the tools used it (the caller then prevents its default). */
   key(e: ToolKeyEvent): boolean {
     if (!this.tool) return false;
-    if (e.code === TOOL_KEYS.cancel) return e.type === 'down' ? this.back() : false;
+    if (e.code === TOOL_KEYS.cancel) return e.type === 'down' && !e.repeat ? this.back() : false;
     return this.tool.onKey?.(e) ?? false;
   }
 
@@ -123,6 +125,7 @@ export class ToolManager {
   cancel(): boolean {
     if (!this.tool?.busy) return false;
     this.tool.cancel();
+    this.opts.sound(TOOL_SFX.close);
     this.changed();
     return true;
   }
@@ -130,7 +133,10 @@ export class ToolManager {
   /** Escape: cancels what the tool is doing, or else puts the tool away. False when there is no tool. */
   back(): boolean {
     if (!this.tool) return false;
-    if (!this.cancel()) this.set(null);
+    if (!this.cancel()) {
+      this.set(null);
+      this.opts.sound(TOOL_SFX.close);
+    }
     return true;
   }
 
@@ -157,7 +163,8 @@ export class ToolManager {
   }
 
   private changed(): void {
-    this.hintValue.value = this.tool?.hint ?? null;
+    const hint = this.tool?.hint ?? null;
+    if (!sameHint(this.hintValue.peek(), hint)) this.hintValue.value = hint;
     this.dirty = true;
   }
 }

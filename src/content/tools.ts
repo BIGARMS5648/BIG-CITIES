@@ -65,4 +65,12 @@ export const TOOL_SFX = {
   bulldoze: 'build.bulldoze',
   /** A plan or a command was refused. */
   denied: 'build.denied',
+  /** A release that changes nothing (the road is all there already). */
+  nothing: 'ui.error',
+  /** The first click of a click-click road: its start is set. */
+  anchor: 'ui.click',
+  /** A tool key switched a mode (the road tool's elevate key). */
+  toggle: 'ui.toggle',
+  /** A cancel (Escape, a right click), or Escape putting the tool away. */
+  close: 'ui.close',
 } as const satisfies Record<string, SfxId>;

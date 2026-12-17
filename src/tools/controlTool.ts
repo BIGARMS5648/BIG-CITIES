@@ -55,13 +55,17 @@ export function controlTarget(w: World, idx: TileIndex, q: number): ControlTarge
 
 export class ControlTool implements Tool {
   readonly cursor = cursorCss(TOOL_CURSORS.control);
-  readonly busy = false;
   private hover: TilePick | null = null;
   private target: ControlTarget | null = null;
   private pressing = false;
   private refused: ToolHint | null = null;
 
   constructor(readonly id: string, private readonly ctx: ToolContext) {}
+
+  /** The button is down on a tile: a right click or Escape drops the click before its release. */
+  get busy(): boolean {
+    return this.pressing;
+  }
 
   get hint(): ToolHint | null {
     if (this.refused) return this.refused;

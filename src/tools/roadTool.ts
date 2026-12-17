@@ -16,6 +16,9 @@ import type { ToolHint } from '../ui/model';
 import { refusal } from './hint';
 import type { TilePick, Tool, ToolContext, ToolKeyEvent, ToolPointerEvent } from './types';
 
+/** The hint of a road that is all there already: nothing to build (not a refusal). */
+const EXISTS: ToolHint = { textKey: 'hint.road.exists', ok: true };
+
 const isFixCorner = (code: string) => (TOOL_KEYS.fixCorner as readonly string[]).includes(code);
 const sameSpec = (a: RoadBuildSpec | null, b: RoadBuildSpec) =>
   a !== null && a.type === b.type && a.from === b.from && a.to === b.to && a.via === b.via && a.mode === b.mode;
@@ -38,7 +41,7 @@ export class RoadTool implements Tool {
   private elevated = false;
   private spec: RoadBuildSpec | null = null;
   private plan: RoadPlan | null = null;
-  /** The last refusal (of a release or of the simulation), shown until the pointer moves on. */
+  /** The last refusal (of a release or of the simulation), or a release that built nothing, shown until the pointer moves on. */
   private refused: ToolHint | null = null;
 
   constructor(readonly id: string, readonly type: RoadTypeId, private readonly ctx: ToolContext) {}
@@ -52,6 +55,7 @@ export class RoadTool implements Tool {
     const plan = this.shownPlan();
     if (plan) {
       if (!plan.ok) return refusal(plan.reason);
+      if (!plan.pieces.length) return EXISTS;
       if (plan.cost > this.ctx.funds()) return refusal('err.noMoney', plan.cost);
       return { textKey: this.elevated ? 'hint.road.elevated' : 'hint.road', params: { n: plan.tiles.length }, cost: plan.cost, ok: true };
     }
@@ -86,8 +90,10 @@ export class RoadTool implements Tool {
         this.pressing = false;
         if (e.tile) this.pointAt(e.tile);
         // Released without leaving the start tile: a click. The road ends at the next click.
-        if (!this.anchored && !this.movedOff) this.anchored = true;
-        else this.commit();
+        if (!this.anchored && !this.movedOff) {
+          this.anchored = true;
+          this.ctx.sound(TOOL_SFX.anchor);
+        } else this.commit();
         break;
       case 'leave':
         this.hover = null;
@@ -105,6 +111,7 @@ export class RoadTool implements Tool {
       if (e.repeat) return true;
       this.elevated = !this.elevated;
       this.refused = null;
+      this.ctx.sound(TOOL_SFX.toggle);
       this.replan();
       this.ctx.changed();
       return true;
@@ -195,7 +202,13 @@ export class RoadTool implements Tool {
     if (!plan.ok) return this.refuse(plan.reason);
     const funds = this.ctx.funds();
     if (plan.cost > funds) return this.refuse('err.noMoney', plan.cost);
-    if (!plan.pieces.length) return; // the road is there already: nothing to build
+    if (!plan.pieces.length) {
+      // The road is all there already: nothing to build, said softly.
+      this.refused = EXISTS;
+      this.ctx.sound(TOOL_SFX.nothing);
+      this.ctx.changed();
+      return;
+    }
     this.ctx.send({ t: 'road.build', ...spec }).then(
       (r) => {
         if (!r.ok) this.refuse(r.reason, r.cost);

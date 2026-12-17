@@ -232,6 +232,7 @@ export const ko = {
   'hint.road.start': '끌거나 시작점과 끝점을 차례로 눌러 도로를 놓으세요',
   'hint.road.startElevated': '고가 도로: 끌거나 시작점과 끝점을 차례로 눌러 놓으세요',
   'hint.road.elevated': '고가 길이 {n}타일',
+  'hint.road.exists': '이미 놓인 도로입니다',
   'hint.roundabout': '회전교차로의 가운데가 될 칸을 고르세요',
   'hint.control.signal': '누르면 신호등을 세웁니다',
   'hint.control.stopNS': '누르면 남북 방향 도로에 정지 표지를 세웁니다',

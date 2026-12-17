@@ -56,6 +56,19 @@ describe('junction-control tool', () => {
     expect(r.sounds).toEqual(['build.place', 'build.place', 'build.place', 'build.place']);
   });
 
+  it('a right click (tools.cancel) while the button is down drops the click', async () => {
+    const { m, r, key } = crossing();
+    r.tools.select('road.control');
+    r.tools.pointer(hover(r.at(3, 2)));
+    r.tools.pointer(down(r.at(3, 2)));
+    expect(r.tools.cancel()).toBe(true);
+    r.tools.pointer(up(r.at(3, 2)));
+    await r.settle();
+    expect(r.sent).toEqual([]);
+    expect(m.w.roads.get(key)!.ctrl).toBe(Ctrl.None);
+    expect(r.tools.cancel()).toBe(false); // nothing held any more
+  });
+
   it('a road that is not a junction is red with the reason; clicking it is refused without a command', () => {
     const { r } = crossing();
     r.tools.select('road.control');
@@ -120,6 +133,20 @@ describe('roundabout tool', () => {
     expect(r.sounds).toEqual(['money.spend', 'build.place']);
     // The centre is taken now: the same spot is refused.
     expect(r.tools.hint.value?.ok).toBe(false);
+  });
+
+  it('a right click (tools.cancel) while the button is down drops the click', async () => {
+    const m = flat();
+    const r = toolRig(m);
+    r.tools.select('road.roundabout');
+    r.tools.pointer(hover(r.at(4, 2)));
+    expect(r.tools.cancel()).toBe(false); // only hovering: nothing to cancel
+    r.tools.pointer(down(r.at(4, 2)));
+    expect(r.tools.cancel()).toBe(true);
+    r.tools.pointer(up(r.at(4, 2)));
+    await r.settle();
+    expect(r.sent).toEqual([]);
+    expect(r.tools.active.value).toBe('road.roundabout');
   });
 
   it('a spot that does not fit is nine red tiles with the reason; a click is refused without a command', () => {

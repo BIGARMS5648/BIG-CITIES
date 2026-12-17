@@ -1,3 +1,4 @@
+import { effect } from '@preact/signals';
 import { describe, expect, it, vi } from 'vitest';
 import { TOOL_IDS } from '../content/tools';
 import { GhostLayer } from '../render/world/ghosts';
@@ -98,6 +99,65 @@ describe('ToolManager', () => {
     expect(s.m.key(key('Escape'))).toBe(true);
     expect(s.m.active.value).toBeNull();
     expect(t.log.filter((l) => l === 'cancel')).toHaveLength(3); // right click, first Escape, put away
+  });
+
+  it('Escape acts on a fresh press only: a held key\'s repeats neither cancel nor put the tool away', () => {
+    const s = setup();
+    s.m.select('ta');
+    const t = s.made[0];
+    t.busy = true;
+    expect(s.m.key(key('Escape'))).toBe(true); // the fresh press cancels the drag
+    const repeat = { ...key('Escape'), repeat: true };
+    expect(s.m.key(repeat)).toBe(false);
+    expect(s.m.key(repeat)).toBe(false);
+    expect(s.m.active.value).toBe('ta');
+    expect(t.log.filter((l) => l === 'cancel')).toHaveLength(1);
+  });
+
+  it('a cancel (right click, Escape) and putting the tool away with Escape play ui.close; nothing to cancel is silent', () => {
+    const s = setup();
+    s.m.select('ta');
+    const t = s.made[0];
+    expect(s.m.cancel()).toBe(false);
+    expect(s.sound).not.toHaveBeenCalled();
+    t.busy = true;
+    s.m.cancel();
+    expect(s.sound.mock.calls).toEqual([['ui.close']]);
+    t.busy = true;
+    s.m.key(key('Escape'));
+    s.m.key(key('Escape'));
+    expect(s.m.active.value).toBeNull();
+    expect(s.sound.mock.calls).toEqual([['ui.close'], ['ui.close'], ['ui.close']]);
+    s.m.select('tb');
+    s.m.select(null); // the HUD putting a tool away is not a cancel
+    expect(s.sound).toHaveBeenCalledTimes(3);
+  });
+
+  it('publishes the hint only when it changes: an equal hint keeps the signal still', () => {
+    const s = setup();
+    s.m.select('ta');
+    const t = s.made[0];
+    let published = 0;
+    const stop = effect(() => {
+      void s.m.hint.value;
+      published++;
+    });
+    published = 0;
+    const first = s.m.hint.value;
+    s.m.pointer(move);
+    t.ctx.changed();
+    t.hint = { textKey: 'hint.road', params: { n: 1 }, ok: true }; // a new object, the same hint
+    t.ctx.changed();
+    expect(published).toBe(0);
+    expect(s.m.hint.value).toBe(first);
+    t.hint = { textKey: 'hint.road', params: { n: 2 }, ok: true };
+    t.ctx.changed();
+    t.hint = { textKey: 'hint.road', params: { n: 2 }, cost: 5, ok: true };
+    t.ctx.changed();
+    t.hint = { textKey: 'err.noMoney', params: { n: 2 }, cost: 5, ok: false };
+    t.ctx.changed();
+    expect(published).toBe(3);
+    stop();
   });
 
   it('draws the preview at most once per update, and only after a change', () => {
