@@ -4,8 +4,9 @@ import { render } from 'preact';
 import { locale, setLocale } from '../content/i18n';
 import { ToastHost } from './kit/Toast';
 import { Hud } from './hud/Hud';
-import { actionFor, bindingOf, escapeTarget, isTypingTarget } from './keys';
+import { bindingOf, decideKey, escapeTarget, isTypingTarget } from './keys';
 import type { UiGame } from './model';
+import { saveErrorKey } from './view';
 import { CreditsModal } from './panels/Credits';
 import { SaveLoadModal } from './panels/SaveLoad';
 import { SettingsModal } from './panels/Settings';
@@ -62,16 +63,20 @@ function escape(game: UiGame, ui: UiState): void {
 }
 
 function onShortcut(e: KeyboardEvent, game: UiGame, ui: UiState): void {
-  if (e.defaultPrevented || e.repeat || game.phase.value !== 'playing' || isTypingTarget(e.target)) return;
-  const action = actionFor(bindingOf(e), game.settings.value.keys);
+  if (e.defaultPrevented) return;
+  const dialog = document.querySelector('.bc-modal [role=dialog]');
+  const target = e.target instanceof Element ? e.target : null;
+  const d = decideKey(bindingOf(e), game.settings.value.keys, {
+    playing: game.phase.value === 'playing',
+    typing: isTypingTarget(e.target),
+    dialogOpen: ui.modals.value.length > 0,
+    onDialogControl: !!(dialog && target && dialog.contains(target) && target.matches('button, a[href], [role=tab], [role=switch], [role=slider], summary')),
+    repeat: e.repeat,
+  });
+  if (d.preventDefault) e.preventDefault();
+  const action = d.run;
   if (!action) return;
-  if (action === 'cancel') {
-    e.preventDefault();
-    escape(game, ui);
-    return;
-  }
-  if (ui.modals.value.length > 0) return; // dialogs own the keyboard
-  e.preventDefault();
+  if (action === 'cancel') return escape(game, ui);
   switch (action) {
     case 'pause':
       return togglePause(game, ui);
@@ -89,7 +94,7 @@ function onShortcut(e: KeyboardEvent, game: UiGame, ui: UiState): void {
     case 'redoAlt':
       return game.canRedo.value ? game.redo() : undefined;
     case 'quickSave':
-      void game.quickSave().then(() => say('save.quick', 'good'), () => say('save.err.io', 'bad'));
+      void game.quickSave().then(() => say('save.quick', 'good'), (err: unknown) => say(saveErrorKey(err), 'bad'));
       return;
     case 'infoViews':
       return game.toggleInfoViews?.();

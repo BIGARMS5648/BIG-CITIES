@@ -16,7 +16,7 @@ export const ACTION_IDS: readonly ActionId[] = ['pause', 'speed1', 'speed2', 'sp
  * A binding is a physical key (`KeyboardEvent.code`, so it works the same with a Korean IME or another
  * layout), optionally prefixed with modifiers in the fixed order `Ctrl+Shift+Alt+`.
  */
-export const DEFAULT_KEYS: Readonly<Record<ActionId, string>> = {
+export const DEFAULT_KEYS: Readonly<Record<ActionId, string>> = Object.freeze({
   pause: 'Space',
   speed1: 'Digit1',
   speed2: 'Digit2',
@@ -29,7 +29,7 @@ export const DEFAULT_KEYS: Readonly<Record<ActionId, string>> = {
   redoAlt: 'Ctrl+Shift+KeyZ',
   quickSave: 'F5',
   infoViews: 'KeyI',
-};
+});
 
 /** Camera keys (read-only, owned by the camera): shown in the controls tab and reserved against rebinding. */
 export const CAMERA_KEYS: readonly { id: 'pan' | 'turn' | 'zoom'; keys: readonly string[] }[] = [
@@ -66,16 +66,25 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   quality: 'auto',
   renderScale: 1,
   uiScale: 1,
-  volumes: { master: 0.8, music: 0.6, ambience: 0.6, sfx: 0.8, ui: 0.7 },
+  volumes: Object.freeze({ master: 0.8, music: 0.6, ambience: 0.6, sfx: 0.8, ui: 0.7 }),
   edgeScroll: false,
   autosaveMin: 10,
   palette: 'default',
-  keys: { ...DEFAULT_KEYS },
-});
+  keys: Object.freeze({ ...DEFAULT_KEYS }),
+}) as Readonly<Settings>;
 
 export const SETTINGS_KEY = 'bigcities.settings';
 
 const BINDING = /^(?:Ctrl\+)?(?:Shift\+)?(?:Alt\+)?(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2])|Space|Escape|Enter|Tab|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Arrow(?:Up|Down|Left|Right)|Minus|Equal|BracketLeft|BracketRight|Semicolon|Quote|Comma|Period|Slash|Backslash|Backquote|Numpad[0-9])$/;
+
+/** Keys no action may take: Tab and Enter move and activate focus (any modifiers). */
+export const RESERVED_CODES: readonly string[] = ['Tab', 'Enter'];
+
+/** True when `binding` is a camera key or uses a reserved code (Tab, Enter): no action may take it. */
+export function isReservedBinding(binding: string): boolean {
+  const code = binding.split('+').at(-1) ?? '';
+  return RESERVED_CODES.includes(code) || CAMERA_KEYS.some((c) => c.keys.includes(binding));
+}
 
 /** True for a string this module accepts as a key binding. */
 export function isBinding(v: unknown): v is string {
@@ -93,10 +102,17 @@ export function sanitizeSettings(raw: unknown): Settings {
   const keysIn = isObject(r.keys) ? r.keys : {};
   const keys = { ...DEFAULT_KEYS };
   for (const id of ACTION_IDS) if (isBinding(keysIn[id])) keys[id] = keysIn[id] as string;
-  // Two actions on one key, or an action on a camera key: both affected actions go back to their defaults.
-  const reserved = new Set(CAMERA_KEYS.flatMap((c) => c.keys));
-  const clashing = ACTION_IDS.filter((id) => reserved.has(keys[id]) || ACTION_IDS.some((o) => o !== id && keys[o] === keys[id]));
-  for (const id of clashing) keys[id] = DEFAULT_KEYS[id];
+  // Two actions on one key, or an action on a reserved key: the affected actions go back to their
+  // defaults. Repeated until no clash is left (a reset can clash again); as a last resort all keys reset.
+  for (let round = 0; ; round++) {
+    const clashing = ACTION_IDS.filter((id) => isReservedBinding(keys[id]) || ACTION_IDS.some((o) => o !== id && keys[o] === keys[id]));
+    if (clashing.length === 0) break;
+    if (round > ACTION_IDS.length) {
+      Object.assign(keys, DEFAULT_KEYS);
+      break;
+    }
+    for (const id of clashing) keys[id] = DEFAULT_KEYS[id];
+  }
   return {
     locale: r.locale === 'ko' || r.locale === 'en' ? r.locale : d.locale,
     quality: QUALITIES.includes(r.quality as Quality) ? (r.quality as Quality) : d.quality,
@@ -112,7 +128,8 @@ export function sanitizeSettings(raw: unknown): Settings {
 
 type Store = Pick<Storage, 'getItem' | 'setItem'>;
 
-function defaultStore(): Store | undefined {
+/** The browser's storage, or undefined where it is missing or blocked. Exported for tests. */
+export function defaultStore(): Store | undefined {
   try {
     return typeof localStorage === 'undefined' ? undefined : localStorage;
   } catch {

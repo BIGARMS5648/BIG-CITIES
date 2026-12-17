@@ -389,7 +389,7 @@ export const ko = {
   'set.keys.change': '{action} 키 바꾸기',
   'set.keys.conflict.body': '{key} 키는 “{action}”에 쓰고 있습니다. 두 동작의 키를 맞바꿀까요?',
   'set.keys.swap': '맞바꾸기',
-  'set.keys.reserved': '{key} 키는 카메라 조작에 쓰여 바꿀 수 없습니다.',
+  'set.keys.reserved': '{key} 키는 카메라 조작이나 버튼 이동에 쓰여 쓸 수 없습니다.',
   'action.pause': '일시 정지·계속',
   'action.speed1': '보통 속도',
   'action.speed2': '빠르게',

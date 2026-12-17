@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { setLocale } from '../content/i18n';
 import { DEFAULT_KEYS } from '../settings/settings';
-import { actionFor, bindingOf, escapeTarget, findConflict, isTypingTarget, keyCaps, keyLabel, rebind } from './keys';
+import { actionFor, bindingOf, decideKey, escapeTarget, findConflict, isTypingTarget, keyCaps, keyLabel, rebind } from './keys';
 
 const press = (code: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }> = {}) => ({ code, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods });
 
@@ -106,5 +106,39 @@ describe('labels', () => {
     expect(keyLabel('Space')).toBe('Space');
     setLocale('ko');
     expect(keyLabel('Space')).toBe('스페이스');
+  });
+});
+
+describe('decideKey: browser defaults during play', () => {
+  const ctx = (o: Partial<Parameters<typeof decideKey>[2]> = {}) => ({ playing: true, typing: false, dialogOpen: false, onDialogControl: false, repeat: false, ...o });
+  test('a bound key runs and is swallowed', () => {
+    expect(decideKey('F5', DEFAULT_KEYS, ctx())).toEqual({ run: 'quickSave', preventDefault: true });
+    expect(decideKey('Space', DEFAULT_KEYS, ctx())).toEqual({ run: 'pause', preventDefault: true });
+  });
+  test('F5 is swallowed but does not save while a dialog is open, while typing, or when held', () => {
+    expect(decideKey('F5', DEFAULT_KEYS, ctx({ dialogOpen: true }))).toEqual({ run: null, preventDefault: true });
+    expect(decideKey('F5', DEFAULT_KEYS, ctx({ dialogOpen: true, onDialogControl: true }))).toEqual({ run: null, preventDefault: true });
+    expect(decideKey('F5', DEFAULT_KEYS, ctx({ typing: true }))).toEqual({ run: null, preventDefault: true });
+    expect(decideKey('F5', DEFAULT_KEYS, ctx({ repeat: true }))).toEqual({ run: null, preventDefault: true });
+  });
+  test('reload keys are swallowed even when F5 is rebound away', () => {
+    const keys = { ...DEFAULT_KEYS, quickSave: 'F9' };
+    for (const b of ['F5', 'Ctrl+F5', 'Shift+F5', 'Ctrl+KeyR', 'Ctrl+Shift+KeyR']) {
+      expect(decideKey(b, keys, ctx()).preventDefault).toBe(true);
+      expect(decideKey(b, keys, ctx({ typing: true })).preventDefault).toBe(true);
+    }
+  });
+  test('typing keys keep their editing default in a text field', () => {
+    for (const b of ['KeyB', 'Digit1', 'Space', 'Backspace', 'Ctrl+KeyZ', 'KeyR']) expect(decideKey(b, DEFAULT_KEYS, ctx({ typing: true }))).toEqual({ run: null, preventDefault: false });
+  });
+  test('Space and Enter on a dialog control keep activating it', () => {
+    expect(decideKey('Space', DEFAULT_KEYS, ctx({ dialogOpen: true, onDialogControl: true }))).toEqual({ run: null, preventDefault: false });
+    expect(decideKey('Space', DEFAULT_KEYS, ctx({ dialogOpen: true }))).toEqual({ run: null, preventDefault: true });
+  });
+  test('only cancel runs with a dialog open; nothing outside play', () => {
+    expect(decideKey('Escape', DEFAULT_KEYS, ctx({ dialogOpen: true })).run).toBe('cancel');
+    expect(decideKey('KeyB', DEFAULT_KEYS, ctx({ dialogOpen: true })).run).toBeNull();
+    expect(decideKey('F5', DEFAULT_KEYS, ctx({ playing: false }))).toEqual({ run: null, preventDefault: false });
+    expect(decideKey('KeyQ', DEFAULT_KEYS, ctx())).toEqual({ run: null, preventDefault: false });
   });
 });

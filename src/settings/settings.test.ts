@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'vitest';
-import { DEFAULT_KEYS, DEFAULT_SETTINGS, SETTINGS_KEY, isBinding, loadSettings, sanitizeSettings, saveSettings, type Settings } from './settings';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { DEFAULT_KEYS, DEFAULT_SETTINGS, SETTINGS_KEY, defaultStore, isBinding, isReservedBinding, loadSettings, sanitizeSettings, saveSettings, type Settings } from './settings';
 
 function memoryStore(initial?: string) {
   const map = new Map<string, string>();
@@ -118,5 +118,63 @@ describe('renderScale', () => {
   });
   test.each([1, 0.75, 0.5])('%s is kept', (v) => {
     expect(sanitizeSettings({ renderScale: v }).renderScale).toBe(v);
+  });
+});
+
+
+describe('review fixes', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  test('an own "__proto__" key from JSON.parse is dropped and pollutes nothing', () => {
+    const raw = JSON.parse('{"locale":"en","__proto__":{"polluted":1,"locale":"ko"},"keys":{"__proto__":{"pause":"KeyP"}}}');
+    expect(Object.prototype.hasOwnProperty.call(raw, '__proto__')).toBe(true);
+    const s = sanitizeSettings(raw);
+    expect(s.locale).toBe('en');
+    expect(s.keys.pause).toBe(DEFAULT_KEYS.pause);
+    expect(Object.prototype.hasOwnProperty.call(s, '__proto__')).toBe(false);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  test('clashes are resolved until none is left', () => {
+    // Round 1 resets speed1 and bulldoze (both on B); speed1's default Digit1 then clashes with rotate.
+    const s = sanitizeSettings({ keys: { speed1: 'KeyB', bulldoze: 'KeyB', rotate: 'Digit1' } });
+    const bound = Object.values(s.keys);
+    expect(new Set(bound).size).toBe(bound.length);
+    expect(s.keys).toEqual(DEFAULT_KEYS);
+  });
+
+  test('stored keys always end clash-free, whatever the input', () => {
+    const codes = ['KeyB', 'Digit1', 'Digit2', 'KeyR', 'Space', 'F5', 'Escape', 'KeyI'];
+    for (let n = 0; n < 200; n++) {
+      const keys = Object.fromEntries(Object.keys(DEFAULT_KEYS).map((id, i) => [id, codes[(n * 7 + i * (n % 5 + 1)) % codes.length]]));
+      const bound = Object.values(sanitizeSettings({ keys }).keys);
+      expect(new Set(bound).size).toBe(bound.length);
+    }
+  });
+
+  test.each(['Tab', 'Enter', 'Shift+Tab', 'Ctrl+Enter'])('reserved key %s is refused and sanitized away', (key) => {
+    expect(isReservedBinding(key)).toBe(true);
+    expect(sanitizeSettings({ keys: { pause: key } }).keys.pause).toBe(DEFAULT_KEYS.pause);
+  });
+
+  test('camera keys are reserved, ordinary keys are not', () => {
+    expect(isReservedBinding('KeyW')).toBe(true);
+    expect(isReservedBinding('KeyP')).toBe(false);
+  });
+
+  test('defaultStore and loadSettings survive a storage that throws on access', () => {
+    vi.stubGlobal('localStorage', undefined);
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: () => { throw new Error('SecurityError'); } });
+    expect(defaultStore()).toBeUndefined();
+    expect(loadSettings()).toEqual(defaults());
+    expect(() => saveSettings(defaults())).not.toThrow();
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+  });
+
+  test('the defaults are frozen all the way down', () => {
+    expect(Object.isFrozen(DEFAULT_SETTINGS)).toBe(true);
+    expect(Object.isFrozen(DEFAULT_SETTINGS.volumes)).toBe(true);
+    expect(Object.isFrozen(DEFAULT_SETTINGS.keys)).toBe(true);
+    expect(Object.isFrozen(DEFAULT_KEYS)).toBe(true);
   });
 });

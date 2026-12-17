@@ -132,14 +132,14 @@ function Controls() {
       </ul>
       {pending && (
         <div class="hud-confirm" role="alert">
-          {pending.conflict.kind === 'camera' ? (
-            <p>{t('set.keys.reserved', { key: keyLabel(pending.binding) })}</p>
-          ) : (
+          {pending.conflict.kind === 'action' ? (
             <p>{t('set.keys.conflict.body', { key: keyLabel(pending.binding), action: t(`action.${pending.conflict.action}`) })}</p>
+          ) : (
+            <p>{t('set.keys.reserved', { key: keyLabel(pending.binding) })}</p>
           )}
           <div class="hud-confirm__actions">
             <Button size="sm" onClick={() => setPending(null)}>
-              {pending.conflict.kind === 'camera' ? t('common.ok') : t('common.cancel')}
+              {pending.conflict.kind === 'action' ? t('common.cancel') : t('common.ok')}
             </Button>
             {pending.conflict.kind === 'action' && (
               <Button

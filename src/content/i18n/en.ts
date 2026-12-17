@@ -391,7 +391,7 @@ export const en: Record<StringKey, string> = {
   'set.keys.change': 'Change the key for {action}',
   'set.keys.conflict.body': '{key} is used for “{action}”. Swap the two keys?',
   'set.keys.swap': 'Swap',
-  'set.keys.reserved': '{key} moves the camera and cannot be used.',
+  'set.keys.reserved': '{key} is kept for the camera or for moving between buttons, so it cannot be used.',
   'action.pause': 'Pause / resume',
   'action.speed1': 'Normal speed',
   'action.speed2': 'Fast',
