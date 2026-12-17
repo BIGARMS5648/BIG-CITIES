@@ -20,7 +20,8 @@ import { FRAME_STRIDE, F_HEADING, F_ID, F_MODEL, F_X, F_Z } from '../src/sim/pro
 import { GRAPH_TYPES } from '../src/sim/roads/graph';
 import { Ctrl, type Dir } from '../src/sim/types';
 import { lanePoint } from '../src/sim/traffic/lanes';
-import { SPEED } from '../src/sim/traffic/roadCache';
+import { RC_RING, SPEED } from '../src/sim/traffic/roadCache';
+import { ringPointInto } from '../src/sim/traffic/ringLanes';
 import { frame, overlaps, summary } from '../src/sim/traffic/testSupport';
 import { SCENARIOS, buildScenario, type Scenario, type ScenarioName } from '../src/sim/traffic/testScenarios';
 import type { Traffic } from '../src/sim/traffic/vehicles';
@@ -76,7 +77,12 @@ function svgOf(sc: Scenario): string {
           const r = t.rc.laneRange(s, hin);
           if (lane < r >> 1 || lane > (r & 1)) continue;
           const pts: string[] = [];
-          for (let k = 0; k <= 8; k++) { const q = lanePoint(p, hin as Dir, hout as Dir, lane, k / 8); pts.push(`${X(q[0])},${Z(q[2])}`); }
+          const ring = (t.rc.flags[s] & RC_RING) !== 0, q4 = [0, 0, 0, 0];
+          for (let k = 0; k <= 8; k++) {
+            if (ring) ringPointInto(q4, 0, t.rc.centre[s], p.idx, 0, hin as Dir, hout as Dir, t.rc.offset(s, lane), k / 8);
+            const q = ring ? q4 : lanePoint(p, hin as Dir, hout as Dir, lane, k / 8);
+            pts.push(`${X(q[0])},${Z(q[2])}`);
+          }
           parts.push(`<polyline points="${pts.join(' ')}" fill="none" stroke="#d8d8c8" stroke-width="0.6" stroke-dasharray="2 2"/>`);
         }
       }

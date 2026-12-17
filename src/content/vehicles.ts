@@ -87,6 +87,22 @@ export const HARD_GAP = 0.05;
 /** Speed cap on steep ramps, tiles/s (gentle ramps have none). */
 export const STEEP_RAMP_SPEED = 1.8;
 
+// Roundabout ring lanes, from the painted 3×3 model (city-kit-roads/road-roundabout, measured in its
+// vertices): radii in tiles from the centre of the middle tile. Island kerb to 0.35, gutter to
+// 0.45, carriageway 0.45–1.05 with the lane divider at 0.74–0.76, gutter to 1.15, kerb to 1.25.
+/** Lane centre radius: inner lane (on the island side), outer lane. */
+export const RING_LANE_R: readonly [number, number] = [0.6, 0.9];
+/** The painted carriageway, island side and outer side. */
+export const RING_CARRIAGEWAY_R: readonly [number, number] = [0.45, 1.05];
+/**
+ * Angle of the ring a corner tile covers (an edge-middle tile covers the rest of its quarter, 38°).
+ * Wider than an even 45° so that the inner corner lane (0.6 × 52° ≈ 0.545 tiles) holds the longest
+ * vehicle (0.483) clear of the junction tile behind it while it waits for the next one: a vehicle
+ * sticking out holds that junction, and four of them lock the ring. Not wider, so that entries and
+ * exits on an edge-middle tile keep apart.
+ */
+export const RING_CORNER_SWEEP = (52 / 180) * Math.PI;
+
 // --- Junctions ----------------------------------------------------------------------------
 /** Ticks of green per signal phase (N–S, then E–W). */
 export const SIGNAL_GREEN = 100;

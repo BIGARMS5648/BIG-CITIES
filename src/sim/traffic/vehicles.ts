@@ -18,6 +18,7 @@ import { rebuildIndex } from './rebuild';
 import { layoutValid, restoreLayout } from './graphLayout';
 import { crowded, dropChangedHolds, fitLanes, drawnOffset } from './roadEdits';
 import * as R from './roadCache';
+import { ringPointInto } from './ringLanes';
 import { place } from './spawn';
 import * as S from './state';
 import { KINDS, KIND_INDEX, SPAWN_ARRIVED, SPAWN_BUSY, SPAWN_NO_ROUTE, type TripSpec, type VehicleInfo } from './types';
@@ -28,7 +29,8 @@ const { F_FLAGS, F_HEADING, F_ID, F_MODEL, F_PITCH, F_X, FLAG_BRAKING, FLAG_TUNN
 const { PATH_BUDGET, REROUTE_BUDGET, REROUTE_WAIT_TICKS, SIGNAL_CYCLE, STUCK_TICKS, VEHICLES } = CV;
 const { lanePointInto } = L;
 const { GONE_ARRIVED, GONE_FAILED, ROUTE_NOW, commit, lookAhead, plan } = M;
-const { RC_TUNNEL, SPEED } = R;
+const { RC_RING, RC_TUNNEL, SPEED } = R;
+const QH = Q_H;
 const { F_BRAKING, F_REROUTE, F_WAIT_ROUTED, HOLDS, NO_LANE } = S;
 
 export { SPAWN_ARRIVED, SPAWN_BUSY, SPAWN_NO_ROUTE, type TripSpec, type VehicleInfo };
@@ -254,10 +256,13 @@ export class Traffic extends TrafficCore {
   private writeOne(i: number, out: Float32Array, o: number): void {
     const st = this.st, rc = this.rc, pt = this.point, slot = st.slot[i];
     const len = st.len[i], t = st.s[i] / len;
-    lanePointInto(pt, 0, this.world, st.key[i], st.hin[i] as Dir, st.hout[i] as Dir, st.lane[i], t);
+    const from = st.fromOff[i], ring = (rc.flags[slot] & RC_RING) !== 0;
+    if (ring) {
+      // The ring's own curves carry the lane change (ringLanes.ts).
+      ringPointInto(pt, 0, rc.centre[slot], st.key[i] & 0xffff, (st.key[i] >> 16) * QH, st.hin[i] as Dir, st.hout[i] as Dir, rc.offset(slot, st.lane[i]), t, from);
+    } else lanePointInto(pt, 0, this.world, st.key[i], st.hin[i] as Dir, st.hout[i] as Dir, st.lane[i], t);
     let x = pt[0], z = pt[2], heading = pt[3];
-    const from = st.fromOff[i];
-    if (!Number.isNaN(from)) {
+    if (!ring && !Number.isNaN(from)) {
       // Lateral blend from the old lane offset (smoothstep over the tile), along the heading's right.
       const tc = t < 0 ? 0 : t > 1 ? 1 : t;
       const delta = from - rc.offset(slot, st.lane[i]);

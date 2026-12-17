@@ -7,6 +7,7 @@ import { ROADS, TURN_SPEED } from '../../content/roads';
 import { STEEP_RAMP_SPEED } from '../../content/vehicles';
 import { GRAPH_TYPES, type RoadGraph } from '../roads/graph';
 import { laneLength } from './lanes';
+import { ringMoveLength } from './ringLanes';
 import { pieceKind, ringOutward, ringTiles } from '../roads/pieces';
 import { MAP_H, MAP_W, MAX_Q, roadKey, tileIdx, tileX, tileZ } from '../types';
 import { roundaboutCentreOf } from '../roads/network';
@@ -66,7 +67,9 @@ export class RoadCache {
   /** roadKey each slot's facts were read for (−1: none), to find slots the graph re-assigned. */
   private keyAt = new Int32Array(0);
   /** Roundabout centre tile of a ring slot, else −1. */
-  private centre = new Int32Array(0);
+  centre = new Int32Array(0);
+  /** Move lengths of ring slots along the painted ring lanes (ringLanes.ts), indexed as MOVE_LEN within a type. */
+  private ringLen = new Map<number, Float64Array>();
   private dirty = new Uint8Array(0);
 
   /** Reads every slot again. */
@@ -83,6 +86,7 @@ export class RoadCache {
     }
     this.keyAt.fill(-1);
     this.flags.fill(0);
+    this.ringLen.clear();
     for (let s = 0; s < g.slotCount; s++) this.read(w, g, s, sigCycle);
     this.relist(g);
   }
@@ -112,7 +116,7 @@ export class RoadCache {
     for (let s = 0; s < g.slotCount; s++) {
       if (!dirty[s]) continue;
       dirty[s] = 0;
-      if (g.keys[s] < 0) { this.keyAt[s] = -1; this.flags[s] = 0; this.ringOut[s] = -1; this.centre[s] = -1; }
+      if (g.keys[s] < 0) { this.keyAt[s] = -1; this.flags[s] = 0; this.ringOut[s] = -1; this.centre[s] = -1; this.ringLen.delete(s); }
       else this.read(w, g, s, sigCycle);
     }
     this.relist(g);
@@ -122,7 +126,7 @@ export class RoadCache {
   private read(w: World, g: RoadGraph, s: number, sigCycle: number): void {
     const key = g.keys[s];
     this.keyAt[s] = key;
-    if (key < 0) { this.flags[s] = 0; this.ringOut[s] = -1; this.centre[s] = -1; return; }
+    if (key < 0) { this.flags[s] = 0; this.ringOut[s] = -1; this.centre[s] = -1; this.ringLen.delete(s); return; }
     const p = w.roads.get(key)!;
     this.type[s] = g.typeIx[s];
     this.ramp[s] = p.ramp;
@@ -142,6 +146,13 @@ export class RoadCache {
     } else centre = -1;
     this.ringOut[s] = out;
     this.centre[s] = centre;
+    if (centre >= 0) {
+      const lens = new Float64Array(32), t = this.type[s];
+      for (let h = 0; h < 4; h++) for (let d = 0; d < 4; d++) for (let l = 0; l < 2; l++) {
+        lens[(h * 4 + d) * 2 + l] = ringMoveLength(centre, p.idx, h as Dir, d as Dir, OFFSETS[t * 2 + l]);
+      }
+      this.ringLen.set(s, lens);
+    } else this.ringLen.delete(s);
     if (pieceKind(w, p) === 'tunnel') f |= RC_TUNNEL;
     this.flags[s] = f;
   }
@@ -197,6 +208,7 @@ export class RoadCache {
   }
 
   moveLen(slot: number, hin: number, hout: number, lane: number): number {
+    if (this.flags[slot] & RC_RING) return this.ringLen.get(slot)![(hin * 4 + hout) * 2 + lane];
     return MOVE_LEN[((this.type[slot] * 4 + hin) * 4 + hout) * 2 + lane];
   }
 
