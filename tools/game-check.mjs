@@ -29,7 +29,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
-import { countDraws, dragTiles, drawn, findRoundabout, findRuns, frames, piecesAt, resetDrawn, tileOnScreen } from './lib/game-tools.mjs';
+import { countDraws, dragTiles, drawn, findRoundabout, findRuns, frames, ghostShown, piecesAt, pointOnScreen, resetDrawn, tileOnScreen } from './lib/game-tools.mjs';
 import { root, startPreview } from './lib/preview.mjs';
 
 const results = [];
@@ -311,16 +311,30 @@ async function saveChecks(browser, base) {
 }
 
 /** Mean colour [r, g, b] of a 9×9 pixel patch of the page around each point. */
-async function patchMeans(page, pts) {
+async function patchMeans(page, pts, r = 4) {
   const out = [];
   for (const p of pts) {
-    const png = PNG.sync.read(await page.screenshot({ clip: { x: Math.round(p.x) - 4, y: Math.round(p.y) - 4, width: 9, height: 9 } }));
+    const png = PNG.sync.read(await page.screenshot({ clip: { x: Math.round(p.x) - r, y: Math.round(p.y) - r, width: 2 * r + 1, height: 2 * r + 1 } }));
     const m = [0, 0, 0];
     for (let i = 0; i < png.data.length; i += 4) for (let c = 0; c < 3; c++) m[c] += png.data[i + c] / (png.data.length / 4);
     out.push(m);
   }
   return out;
 }
+
+/** Mean absolute difference (0..255, per channel) of two same-sized PNG buffers. */
+function meanDiff(a, b) {
+  const pa = PNG.sync.read(a), pb = PNG.sync.read(b);
+  let s = 0;
+  for (let i = 0; i < pa.data.length; i += 4) for (let c = 0; c < 3; c++) s += Math.abs(pa.data[i + c] - pb.data[i + c]);
+  return s / ((pa.data.length / 4) * 3);
+}
+
+/** The page clip around screen points (a margin of `m` CSS px). */
+const clipAround = (pts, m) => {
+  const x = Math.round(Math.min(...pts.map((p) => p.x)) - m), y = Math.round(Math.min(...pts.map((p) => p.y)) - m);
+  return { x, y, width: Math.round(Math.max(...pts.map((p) => p.x)) + m) - x, height: Math.round(Math.max(...pts.map((p) => p.y)) + m) - y };
+};
 
 /** p: the build tools, driven with the real mouse; every tile is found on the running map. */
 async function toolChecks(browser, base) {
@@ -329,6 +343,11 @@ async function toolChecks(browser, base) {
   const shot = (name) => page.screenshot({ path: path.join(SHOTS, `game-check-tools-${name}.png`) });
   const hint = () => page.evaluate(() => window.__game.tools.hint.value);
   const roadCount = () => page.evaluate(() => window.__game.world.roads.size);
+  /** Polls `fn` until it returns true; false after `ms`. */
+  const until = async (fn, ms = 8000) => {
+    for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) if (await fn()) return true;
+    return false;
+  };
   const select = (id) => page.evaluate((id) => window.__game.tools.select(id), id);
   /** Waits until the mirror's road count is no longer `n` (a command's delta arrived); false on timeout. */
   const roadsChange = async (n, ms = 8000) => {
@@ -366,15 +385,35 @@ async function toolChecks(browser, base) {
     const runTile = (i) => (alongX ? [run.from[0] + i, run.from[1]] : [run.from[0], run.from[1] + i]);
     const mids = [];
     for (let i = 2; i <= 5; i++) mids.push(await tileOnScreen(page, ...runTile(i)));
+    // The same run previewed as a highway first: the two previews must differ on screen (the models'
+    // own colours show: lane lines vs the median barrier), not be one glowing shape.
+    const runPts = [];
+    for (let i = 0; i < 8; i++) runPts.push(await tileOnScreen(page, ...runTile(i)));
+    const runClip = clipAround(runPts.filter(Boolean), 10);
+    await select('road.highway');
+    await dragTiles(page, run.from, run.to, { release: false });
+    await frames(page, 3);
+    const highwayClip = await page.screenshot({ clip: runClip });
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await select('road.street');
     await page.mouse.move(2, 2); // the cursor's tile marker away from the run
     await frames(page, 3);
     const groundPx = await patchMeans(page, mids);
+    const groundClip = await page.screenshot({ clip: runClip });
     const h0 = await hash(page), n0 = await roadCount();
     await dragTiles(page, run.from, run.to, { release: false });
     const dragDraws = await drawsNow();
     const during = await hint();
+    const okGhost = await ghostShown(page, 'ok');
+    const streetClip = await page.screenshot({ clip: runClip });
     check('p. street drag: the hint shows the length and the cost while dragging', during?.ok === true && during.textKey === 'hint.road' && during.cost === run.cost && during.params?.n === 8, JSON.stringify(during));
-    check('p. street drag: the white preview is drawn', dragDraws['road-ghost-ok'] > 0 && dragDraws['road-ghost-bad'] === 0, JSON.stringify(dragDraws));
+    const covered = Array.from({ length: 8 }, (_, i) => runTile(i)).filter(([x, z]) => okGhost.shown.some((p) => p.id !== okGhost.slab && Math.floor(p.x) === x && Math.floor(p.z) === z));
+    check('p. street drag: the preview is drawn, a road piece on every tile of the run, nothing refused', dragDraws['road-ghost-ok'] > 0 && dragDraws['road-ghost-bad'] === 0 && dragDraws['road-ghost-fail'] === 0 && covered.length === 8, `${covered.length}/8 tiles; ${JSON.stringify(dragDraws)}`);
+    const typeDiff = meanDiff(streetClip, highwayClip), previewDiff = meanDiff(streetClip, groundClip);
+    // Measured at the default pose (fix round 1 of task 12B): built roads 0.20 of their contrast with the
+    // ground, the previews 0.17; the old glowing white previews 0.03.
+    check('p. street vs highway preview: they differ on screen (over a tenth of the preview\'s contrast with the bare ground)', typeDiff > 0.1 * previewDiff && previewDiff > 4, `mean |street − highway| ${typeDiff.toFixed(2)}, |street − ground| ${previewDiff.toFixed(2)} (per channel, 0–255, over the run)`);
     await shot('drag');
     await page.mouse.up();
     const built = await roadsChange(n0);
@@ -388,15 +427,30 @@ async function toolChecks(browser, base) {
     const moved = groundPx.map((a, i) => Math.hypot(a[0] - roadPx[i][0], a[1] - roadPx[i][1], a[2] - roadPx[i][2]));
     check('p. street drag: the new road is drawn (its tiles changed colour on screen; road batches drawn)', moved.every((d) => d > 25) && builtDraws.roads > 0, `colour change ${moved.map((d) => d.toFixed(0)).join(',')}; ${JSON.stringify(builtDraws)}`);
 
-    // A refused drag.
-    const [bad] = await findRuns(page, { len: 6, count: 1, filter: 'refused', within: 16, avoid: [run.from, run.to, spare.from, spare.to] });
+    // A refused drag, with tiles that pass and tiles that fail.
+    const [bad] = await findRuns(page, { len: 6, count: 1, filter: 'partial', within: 16, avoid: [run.from, run.to, spare.from, spare.to] });
     if (!bad) check('p. refused drag: a refused run near the screen centre', false, 'none found');
     else {
       const nb = await roadCount();
       await dragTiles(page, bad.from, bad.to, { release: false });
       const badDraws = await drawsNow();
       const hb = await hint();
-      check('p. refused drag: red preview with the simulation\'s refusal key', hb?.ok === false && hb.textKey === bad.reason && badDraws['road-ghost-bad'] > 0 && badDraws['road-ghost-ok'] === 0, `${JSON.stringify(hb)} (plan: ${bad.reason}); ${JSON.stringify(badDraws)}`);
+      check('p. refused drag: a muted preview, its failing tiles marked, with the simulation\'s refusal key', hb?.ok === false && hb.textKey === bad.reason && badDraws['road-ghost-bad'] > 0 && badDraws['road-ghost-fail'] > 0 && badDraws['road-ghost-ok'] === 0, `${JSON.stringify(hb)} (plan: ${bad.reason}); ${JSON.stringify(badDraws)}`);
+      // On screen, a failing tile stands out from a passing one: opaque red against the muted road.
+      // The markers are read where the preview put them (lifted to the highest road surface of their
+      // tile); a tile is about 10 px wide at this pose, so the patches are 5 px.
+      const marks = await ghostShown(page, 'fail');
+      const failing = bad.plan.filter((t) => !t.valid);
+      const marked = failing.filter((t) => marks.shown.some((p) => p.id === marks.slab && Math.floor(p.x) === t.x && Math.floor(p.z) === t.z));
+      const passPts = (await Promise.all(bad.plan.filter((t) => t.valid).map((t) => pointOnScreen(page, t.x + 0.5, t.q * 0.25 + 0.02, t.z + 0.5)))).filter(Boolean);
+      const failPts = (await Promise.all(marks.shown.map((p) => pointOnScreen(page, p.x, p.y, p.z)))).filter(Boolean);
+      const passPx = await patchMeans(page, passPts, 2), failPx = await patchMeans(page, failPts, 2);
+      const red = (c) => c[0] - Math.max(c[1], c[2]);
+      const gap = Math.min(...failPx.flatMap((f) => passPx.map((p) => Math.hypot(f[0] - p[0], f[1] - p[1], f[2] - p[2]))));
+      const fmt = (cs) => cs.map((c) => c.map(Math.round).join(',')).join(' ');
+      // Measured at the default pose (fix round 1 of task 12B): before, passing (233,105,59) against
+      // failing (244,79,60), a gap of about 28; after, a gap over 130.
+      check('p. refused drag: every failing tile is marked and reads apart from every passing tile on screen (red marker vs muted road)', marked.length === failing.length && passPx.length > 0 && failPx.length > 0 && gap > 60 && failPx.every((c) => red(c) > 90), `${marked.length}/${failing.length} failing tiles marked; pass ${fmt(passPx)} | fail ${fmt(failPx)}; nearest gap ${gap.toFixed(0)}`);
       await shot('refused');
       await page.mouse.up();
       await sleep(800);
@@ -436,9 +490,10 @@ async function toolChecks(browser, base) {
       const hj = await hint();
       const states = [];
       for (let i = 0; i < 4; i++) {
+        const want = (i + 1) % 4;
         await page.mouse.down();
         await page.mouse.up();
-        await sleep(500);
+        await until(async () => (await piecesAt(page, ...mid))[0]?.ctrl === want);
         states.push((await piecesAt(page, ...mid))[0]?.ctrl);
         if (i === 0) await shot('signal');
       }
@@ -472,6 +527,11 @@ async function toolChecks(browser, base) {
     const dDraws = await drawsNow();
     const hbz = await hint();
     check('p. bulldoze: the rectangle previews what goes (count in the hint)', hbz?.ok === true && hbz.textKey === 'hint.bulldoze' && hbz.params?.n === 3 && dDraws['road-ghost-remove'] > 0, `${JSON.stringify(hbz)}; ${JSON.stringify(dDraws)}`);
+    // The outline alone would pass the check above: the street's own pieces must be in the remove tint too.
+    const rm = await ghostShown(page, 'remove');
+    const goes = [0, 1, 2].map((i) => runTile(i)).filter(([x, z]) => rm.shown.some((p) => p.id !== rm.slab && Math.floor(p.x) === x && Math.floor(p.z) === z));
+    const outline = rm.shown.filter((p) => p.id === rm.slab).length;
+    check('p. bulldoze: the three street pieces themselves are previewed as going, apart from the outline', goes.length === 3 && outline === 6, `${goes.length}/3 pieces; ${outline} outline tiles`);
     await shot('bulldoze');
     await page.mouse.up();
     await roadsChange(nd);

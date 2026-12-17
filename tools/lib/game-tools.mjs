@@ -19,7 +19,9 @@ export function tileOnScreen(page, x, z) {
 /**
  * Straight runs of `len` tiles (east-west and north-south), judged by the simulation's own roadPlan
  * query, nearest to the screen centre first; every tile of a run is visible and picks as itself.
- * `filter`: 'any' (a new road on dry open ground), 'bridge' (a new road over water), 'refused'.
+ * `filter`: 'any' (a new road on dry open ground), 'bridge' (a new road over water), 'refused', or
+ * 'partial' (refused, with tiles that pass and tiles that fail). Each run carries its plan's tiles
+ * ({ x, z, q, valid }, from `from` to `to`).
  * Runs keep 2 tiles away from the ends in `avoid` and from each other. `mode`: the road's height mode
  * ('auto', or 'elevated' for a run one level up).
  */
@@ -56,9 +58,15 @@ export async function findRuns(page, { len = 8, type = 'street', count = 1, filt
       // any: a new road on open ground; bridge: one that crosses at least two water tiles; refused: any plan the simulation refuses.
       const wet = plan.tiles.filter((t) => w.water[t.idx] !== 0).length;
       const fresh = plan.tiles.every((t) => t.cost > 0);
-      const want = filter === 'any' ? plan.ok && fresh && wet === 0 : filter === 'bridge' ? plan.ok && fresh && wet >= 2 : filter === 'refused' ? !plan.ok : false;
+      const passing = plan.tiles.filter((t) => t.valid).length;
+      const want = filter === 'any' ? plan.ok && fresh && wet === 0
+        : filter === 'bridge' ? plan.ok && fresh && wet >= 2
+        : filter === 'refused' ? !plan.ok
+        : filter === 'partial' ? !plan.ok && passing >= 2 && passing < plan.tiles.length
+        : false;
       if (!want) continue;
-      out.push({ from: [c.x, c.z], to: [x1, z1], ok: plan.ok, reason: plan.reason ?? null, cost: plan.cost, tiles: plan.tiles.length });
+      const tiles = plan.tiles.map((t) => ({ x: t.idx % 240, z: Math.floor(t.idx / 240), q: t.q, valid: t.valid }));
+      out.push({ from: [c.x, c.z], to: [x1, z1], ok: plan.ok, reason: plan.reason ?? null, cost: plan.cost, tiles: plan.tiles.length, plan: tiles });
       avoid = [...avoid, [c.x, c.z], [x1, z1]];
     }
     return out;
@@ -75,6 +83,27 @@ export async function dragTiles(page, a, b, { steps = 8, release = true } = {}) 
   if (release) await page.mouse.up();
   return { pa, pb };
 }
+
+/** Client position of world point (x, y, z), or null off screen (no pick: a point on a road above the ground, a marker). */
+export function pointOnScreen(page, x, y, z) {
+  return page.evaluate(([x, y, z]) => {
+    const r = window.__game.renderer, rect = r.gl.domElement.getBoundingClientRect();
+    const v = new r.view.position.constructor(x, y, z).project(r.view);
+    if (Math.abs(v.x) > 0.95 || Math.abs(v.y) > 0.95 || v.z > 1) return null;
+    return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
+  }, [x, y, z]);
+}
+
+/**
+ * What the road previews show in style `tint` ('ok', 'bad', 'fail', 'remove', 'under'): { id, x, y, z }
+ * per instance, and `slab`, the model id of the tile slabs (GhostLayer.addTile).
+ */
+export const ghostShown = (page, tint) =>
+  page.evaluate((tint) => {
+    const g = window.__game.renderer.layers.find((l) => l.object?.children?.some((c) => c.name === 'road-ghost-ok'));
+    if (!g) throw new Error('no road preview layer');
+    return { slab: g.models().at(-1), shown: g.shown(tint).map((p) => ({ id: p.id, x: p.x, y: p.y, z: p.z })) };
+  }, tint);
 
 /** Waits for `n` animation frames in the page. */
 export const frames = (page, n = 2) =>
@@ -94,7 +123,7 @@ export const piecesAt = (page, x, z) =>
  */
 export const countDraws = (page) =>
   page.evaluate(() => {
-    const names = ['roads', 'road-props', 'road-ghost-ok', 'road-ghost-bad', 'road-ghost-remove'];
+    const names = ['roads', 'road-props', 'road-ghost-ok', 'road-ghost-bad', 'road-ghost-fail', 'road-ghost-remove', 'road-ghost-under'];
     window.__drawn = Object.fromEntries(names.map((n) => [n, 0]));
     for (const n of names) {
       const o = window.__game.renderer.scene.getObjectByName(n);
