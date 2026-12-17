@@ -133,13 +133,21 @@ describe('RoadLayer', () => {
 });
 
 describe('RoadLayer performance guards (13,500 road tiles of gridNetwork(8))', () => {
-  test('builds in < 200 ms; a 20-piece delta applies in < 4 ms (median of 5)', () => {
+  test('builds in < 200 ms (median of 3 after a warm-up); a 20-piece delta applies in < 4 ms (median of 5)', () => {
     const net = gridNetwork(8);
     expect(net.w.roads.size).toBe(13_500);
-    const t0 = performance.now();
-    const l = new RoadLayer(net.w, fakeAssets(), new MeshStandardMaterial());
-    const build = performance.now() - t0;
-    expect(build).toBeLessThan(200);
+    // One warm-up build (JIT), then the median of 3 (as the other performance guards of the repo do).
+    new RoadLayer(net.w, fakeAssets(), new MeshStandardMaterial()).dispose();
+    const builds: number[] = [];
+    let l!: RoadLayer;
+    for (let r = 0; r < 3; r++) {
+      l?.dispose();
+      const t0 = performance.now();
+      l = new RoadLayer(net.w, fakeAssets(), new MeshStandardMaterial());
+      builds.push(performance.now() - t0);
+    }
+    builds.sort((a, b) => a - b);
+    expect(builds[1]).toBeLessThan(200);
     const times: number[] = [];
     for (let r = 0; r < 5; r++) {
       // A 20-tile street between two grid roads (fresh rows each round), applied to the layer.
