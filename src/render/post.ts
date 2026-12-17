@@ -1,9 +1,14 @@
-// Render chain of every quality tier: RenderPass into a (multisampled where the tier asks) half-float
-// target → GTAOPass (contact shading, 'high'+) → UnrealBloomPass (gentle, 'medium'+) → OutputPass
-// (AgX tone mapping + sRGB) → SMAAPass ('medium'+). 'low' is RenderPass (4× MSAA) → OutputPass.
+// Render chain of every quality tier. HDR tiers: RenderPass into a (multisampled where the tier asks)
+// half-float target → GTAOPass (contact shading, 'high'+) → UnrealBloomPass (gentle, 'medium'+) →
+// OutputPass (AgX tone mapping + sRGB) → SMAAPass ('medium'+). 8-bit ('low', or any tier where
+// half-float is not colour-renderable): RenderPass into an 8-bit target that the materials write
+// tone mapped and sRGB-encoded (as they would the canvas) → a plain copy to the canvas (or SMAA).
 import {
-  DepthTexture, HalfFloatType, type PerspectiveCamera, type Scene, ShaderChunk, Vector2, type WebGLRenderer, WebGLRenderTarget,
+  DepthTexture, HalfFloatType, type PerspectiveCamera, type Scene, ShaderChunk, SRGBColorSpace, UnsignedByteType, Vector2,
+  type WebGLRenderer, WebGLRenderTarget,
 } from 'three';
+import { CopyShader } from 'three/examples/jsm/shaders/CopyShader.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -33,16 +38,39 @@ export function installAgxLook(): void {
   );
 }
 
-/** Pass names of a tier's chain, in order. */
-export type PostPassId = 'render' | 'ao' | 'bloom' | 'output' | 'smaa';
+/** Pass names of a chain, in order ('present' = plain copy of an already display-ready image). */
+export type PostPassId = 'render' | 'ao' | 'bloom' | 'output' | 'present' | 'smaa';
 
-export function postPasses(q: QualitySettings): PostPassId[] {
+/** Whether the scene target is half-float: the tier asks for it and the GPU can render to it. */
+export function useHdrTarget(q: QualitySettings, halfFloatRenderable: boolean): boolean {
+  return q.hdr && halfFloatRenderable;
+}
+
+/** Can this context render into half-float colour targets? */
+export function halfFloatRenderable(renderer: WebGLRenderer): boolean {
+  return renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
+}
+
+export function postPasses(q: QualitySettings, hdr = q.hdr): PostPassId[] {
+  if (!hdr) return q.smaa ? ['render', 'smaa'] : ['render', 'present'];
   const out: PostPassId[] = ['render'];
   if (q.ao) out.push('ao');
   if (q.bloom) out.push('bloom');
   out.push('output');
   if (q.smaa) out.push('smaa');
   return out;
+}
+
+/**
+ * An 8-bit scene target that materials write display-ready (tone mapped, sRGB-encoded in the shader,
+ * like the canvas). three applies the renderer's tone mapping and the texture's colour space to
+ * render targets flagged as XR targets, and stores them as plain RGBA8 (no hardware sRGB, so the
+ * multisample buffer and its resolve texture share one format).
+ */
+function displayTarget(t: WebGLRenderTarget): void {
+  t.texture.colorSpace = SRGBColorSpace;
+  t.texture.internalFormat = 'RGBA8';
+  (t as WebGLRenderTarget & { isXRRenderTarget: boolean }).isXRRenderTarget = true;
 }
 
 export class PostChain {
@@ -54,15 +82,29 @@ export class PostChain {
   private readonly bloom: UnrealBloomPass | null = null;
   private wasDisposed = false;
 
-  constructor(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, q: QualitySettings) {
+  /** Whether the scene target is half-float (else 8-bit display-ready). */
+  readonly hdr: boolean;
+
+  constructor(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, q: QualitySettings, floatOk = halfFloatRenderable(renderer)) {
     const size = renderer.getDrawingBufferSize(new Vector2());
+    this.hdr = useHdrTarget(q, floatOk);
+    this.passes = postPasses(q, this.hdr);
+    if (!this.hdr) {
+      const target = new WebGLRenderTarget(size.x, size.y, { type: UnsignedByteType, samples: q.samples, depthBuffer: true });
+      displayTarget(target);
+      this.composer = new EffectComposer(renderer, target);
+      // The composer's second buffer is a clone, which does not keep the flag.
+      displayTarget(this.composer.renderTarget2);
+      this.composer.addPass(new RenderPass(scene, camera));
+      this.composer.addPass(q.smaa ? new SMAAPass() : new ShaderPass(CopyShader));
+      return;
+    }
     // The scene pass writes a depth texture that GTAO reuses, so AO costs no second scene render.
     // EffectComposer clones the target (depth texture included) for its ping-pong buffer.
     const target = new WebGLRenderTarget(size.x, size.y, {
       type: HalfFloatType, samples: q.samples, depthBuffer: true,
       depthTexture: q.ao ? new DepthTexture(size.x, size.y) : null,
     });
-    this.passes = postPasses(q);
     this.composer = new EffectComposer(renderer, target);
     this.composer.addPass(new RenderPass(scene, camera));
     if (q.ao) {
@@ -103,6 +145,11 @@ export class PostChain {
     this.composer.render(dt);
   }
 
+  /** Colour type of the scene targets (both ping-pong buffers). */
+  get targetType(): number {
+    return this.composer.renderTarget1.texture.type === this.composer.renderTarget2.texture.type ? this.composer.renderTarget1.texture.type : -1;
+  }
+
   /** MSAA samples of the scene targets (both ping-pong buffers). */
   get samples(): number {
     return Math.min(this.composer.renderTarget1.samples, this.composer.renderTarget2.samples);
@@ -127,7 +174,8 @@ export class PostChain {
 /** Replaces a chain by the one for tier `q` (the old one is disposed first; render targets are freed). */
 export function switchPostChain(
   old: PostChain | null, renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, q: QualitySettings,
+  floatOk = halfFloatRenderable(renderer),
 ): PostChain {
   old?.dispose();
-  return new PostChain(renderer, scene, camera, q);
+  return new PostChain(renderer, scene, camera, q, floatOk);
 }
