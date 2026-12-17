@@ -93,7 +93,8 @@ export function fitLanes(tr: TrafficCore, i: number, merged: number[]): boolean 
 /**
  * Reservations ahead that touch a changed piece are given up (with the promised exit room) and
  * asked for again under the new rules — unless the vehicle's front is already in the junction.
- * False when that junction was re-typed or its moves changed shape under its front (the vehicle has to go).
+ * False when that junction was re-typed, its moves changed shape under its front or the vehicle's way
+ * out of it is now another (the vehicle has to go).
  */
 export function dropChangedHolds(tr: TrafficCore, i: number, changed: ReadonlySet<number>): boolean {
   const st = tr.st, b = i * HOLDS, pos = st.pos[i], path = st.paths[i], n = st.pathLen[i];
@@ -103,10 +104,11 @@ export function dropChangedHolds(tr: TrafficCore, i: number, changed: ReadonlySe
     const p = st.holdPos[b + h];
     if (p <= pos) continue;
     if (frontIn && p === pos + 1) {
-      // Its front is in that junction already: it goes on, unless the junction was re-typed or
-      // its move there changed shape.
+      // Its front is in that junction already: it goes on, unless the junction was re-typed, its
+      // move there changed shape, or the move it would make now is another one (on the path's last
+      // tile the way on follows the rules: an edit that makes straight on legal ends a turn).
       const js = tr.graph.slot(path[p]), m = st.holdMove[b + h];
-      if (js < 0 || m >> TYPE_SHIFT !== tr.rc.type[js] || moveChanged(tr, js, codeHout(m))) return false;
+      if (js < 0 || m >> TYPE_SHIFT !== tr.rc.type[js] || moveChanged(tr, js, codeHout(m)) || codeHout(m) !== tr.outDir(i, p)) return false;
       continue;
     }
     if (changed.has(path[p]) || (p + 1 < n && changed.has(path[p + 1]))) touched = true;
