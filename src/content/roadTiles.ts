@@ -125,8 +125,6 @@ export const ROAD_LOOK = {
   surface: 0.01,
   /** Every road model is lifted this much above its structural height (q × Q_H) against z-fighting with the ground. */
   lift: 0.003,
-  /** Height of the frame under a road-bridge deck (its origin is this far below the deck). */
-  bridgeFrame: 0.5,
   /** Height of one bridge-pillar segment. */
   pillarStep: 0.5,
   /** Piers stand under every n-th deck tile of a bridge run (and under both ends). */
@@ -167,7 +165,7 @@ export const ROAD_BUILD_ANIM = {
   removeMs: 150,
 } as const;
 
-/** Every model the road layers may draw (tiles, extras, roundabout, furniture, preview slab), without duplicates. */
+/** Every model the built roads may draw (tiles, extras, roundabout, furniture), without duplicates. Previews add GHOST_TILE_MODEL. */
 export function roadTileModels(): string[] {
   const ids = new Set<string>();
   for (const row of Object.values(ROAD_TILES))
@@ -177,6 +175,5 @@ export function roadTileModels(): string[] {
     }
   ids.add(ROUNDABOUT_TILE.model);
   for (const f of Object.values(ROAD_FURNITURE)) ids.add(f.model);
-  ids.add(GHOST_TILE_MODEL);
   return [...ids];
 }

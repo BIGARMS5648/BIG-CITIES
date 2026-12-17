@@ -7,7 +7,7 @@
 // water or reservation changed. New pieces drop in, removed ones sink (buildAnim.ts); with nothing
 // animating, update() returns at once. After a WebGL context restore three re-uploads the batches'
 // geometry and textures lazily, so there is no restore hook (like NatureLayer).
-import { BatchedMesh, Group, type Material, Matrix4, Quaternion, Vector3 } from 'three';
+import { Group, type Material } from 'three';
 import type { AssetStore } from '../../assets/store';
 import { ROAD_FURNITURE, ROAD_TILES, ROUNDABOUT_TILE, roadTileModels } from '../../content/roadTiles';
 import type { WorldDelta } from '../../sim/delta';
@@ -16,6 +16,7 @@ import * as T from '../../sim/types';
 import type { World } from '../../sim/world';
 import type { RenderLayer } from '../renderer';
 import { dropOffset, sinkOffset, staggerDelays } from './buildAnim';
+import { PlacementBatch } from './placementBatch';
 import { roadPlacements, type RoadPlacement } from './roadPlacements';
 
 const { MAP_W, MAP_H } = T;
@@ -28,7 +29,7 @@ export const FLAT_ROAD_MODELS: ReadonlySet<string> = new Set([
 ]);
 
 interface Instance {
-  mesh: BatchedMesh;
+  batch: PlacementBatch;
   id: number;
 }
 interface Drawn {
@@ -36,59 +37,39 @@ interface Drawn {
   pl: RoadPlacement[];
 }
 
-/** BatchedMesh pair with one geometry slot per model; placements in, instance handles out. */
+/** Two PlacementBatches (flat surfaces; props that cast shadows); placements in, instance handles out. */
 export class RoadBatches {
   readonly group = new Group();
-  readonly flat: BatchedMesh;
-  readonly props: BatchedMesh;
-  private readonly slots = new Map<string, { mesh: BatchedMesh; gid: number }>();
-  private readonly m = new Matrix4();
-  private readonly q = new Quaternion();
-  private readonly p = new Vector3();
-  private readonly s = new Vector3();
-  private readonly up = new Vector3(0, 1, 0);
+  readonly flat: PlacementBatch;
+  readonly props: PlacementBatch;
 
   constructor(assets: AssetStore, material: Material, models: readonly string[], capacity: number, flatModels: ReadonlySet<string>) {
-    const make = (ids: string[], cap: number) => {
-      let verts = 0, idx = 0;
-      for (const id of ids) {
-        const g = assets.geometry(id);
-        verts += g.getAttribute('position').count;
-        idx += g.getIndex()?.count ?? g.getAttribute('position').count;
-      }
-      const mesh = new BatchedMesh(Math.max(16, cap), Math.max(1, verts), Math.max(1, idx), material);
-      for (const id of ids) this.slots.set(id, { mesh, gid: mesh.addGeometry(assets.geometry(id)) });
-      return mesh;
-    };
-    this.flat = make(models.filter((id) => flatModels.has(id)), capacity);
-    this.props = make(models.filter((id) => !flatModels.has(id)), Math.ceil(capacity / 2));
-    this.flat.receiveShadow = true;
-    this.props.castShadow = true;
-    this.props.receiveShadow = true;
-    this.flat.name = 'roads';
-    this.props.name = 'road-props';
-    this.group.add(this.flat, this.props);
+    const geos = (ids: string[]) => new Map(ids.map((id) => [id, assets.geometry(id)] as const));
+    this.flat = new PlacementBatch(geos(models.filter((id) => flatModels.has(id))), capacity, material);
+    this.props = new PlacementBatch(geos(models.filter((id) => !flatModels.has(id))), Math.ceil(capacity / 2), material);
+    const flat = this.flat.mesh, props = this.props.mesh;
+    flat.receiveShadow = true;
+    props.castShadow = true;
+    props.receiveShadow = true;
+    // Opaque: draw order does not matter, so skip three's per-frame depth sort of every instance.
+    flat.sortObjects = false;
+    props.sortObjects = false;
+    flat.name = 'roads';
+    props.name = 'road-props';
+    this.group.add(flat, props);
   }
 
   add(pl: RoadPlacement, dy = 0): Instance {
-    const slot = this.slots.get(pl.id);
-    if (!slot) throw new Error(`RoadBatches: model "${pl.id}" was not declared`);
-    const mesh = slot.mesh;
-    if (mesh.instanceCount >= mesh.maxInstanceCount) mesh.setInstanceCount(Math.ceil(mesh.maxInstanceCount * 1.5));
-    const inst = { mesh, id: mesh.addInstance(slot.gid) };
-    this.place(inst, pl, dy);
-    return inst;
+    const batch = this.flat.has(pl.id) ? this.flat : this.props;
+    return { batch, id: batch.add(pl, dy) };
   }
 
   place(inst: Instance, pl: RoadPlacement, dy: number): void {
-    this.q.setFromAxisAngle(this.up, pl.rotY);
-    this.p.set(pl.x, pl.y + dy, pl.z);
-    this.s.set(pl.scale, pl.scale * (pl.sy ?? 1), pl.scale);
-    inst.mesh.setMatrixAt(inst.id, this.m.compose(this.p, this.q, this.s));
+    inst.batch.place(inst.id, pl, dy);
   }
 
   remove(inst: Instance): void {
-    inst.mesh.deleteInstance(inst.id);
+    inst.batch.remove(inst.id);
   }
 
   dispose(): void {

@@ -8,7 +8,7 @@
 // whole map instead (with `?roads=0` leaving the road layer out, to count its draw calls).
 import { BufferGeometry, Float32BufferAttribute, LineBasicMaterial, LineSegments, MathUtils, Vector3 } from 'three';
 import { LANE_DEBUG_COLOR } from '../../content/palette';
-import { roadTileModels } from '../../content/roadTiles';
+import { GHOST_TILE_MODEL, roadTileModels } from '../../content/roadTiles';
 import type { CameraPose } from '../../render/camera';
 import { RENDERER_KITS, Renderer } from '../../render/renderer';
 import { GhostLayer, ghostBulldoze, ghostRoadPlan } from '../../render/world/ghosts';
@@ -152,7 +152,7 @@ function laneLines(w: World): LineSegments {
 
 registerScene('roads-demo', async (ctx, assets) => {
   const kits = new Set<string>(RENDERER_KITS);
-  for (const id of roadTileModels()) kits.add(id.slice(0, id.indexOf('/')));
+  for (const id of [...roadTileModels(), GHOST_TILE_MODEL]) kits.add(id.slice(0, id.indexOf('/')));
   await assets.load([...kits]);
   const buildAt = ctx.params.get('build');
   const spacing = Number(ctx.params.get('network'));

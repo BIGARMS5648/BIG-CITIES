@@ -10,7 +10,7 @@ import { createIO } from '../../tools/assets/lib/glbio.mjs';
 import type { RoadShapeName } from '../sim/roads/shape';
 import type { RoadTypeId } from '../sim/types';
 import { ROADS } from './roads';
-import { ROAD_FURNITURE, ROAD_SHAPES, ROAD_TILES, ROUNDABOUT_TILE, roadTileModels } from './roadTiles';
+import { GHOST_TILE_MODEL, ROAD_FURNITURE, ROAD_SHAPES, ROAD_TILES, ROUNDABOUT_TILE, roadTileModels } from './roadTiles';
 
 const ROOT = resolve(__dirname, '../..');
 const manifest = JSON.parse(readFileSync(resolve(ROOT, 'public/assets/manifest.json'), 'utf8')) as {
@@ -172,6 +172,9 @@ describe('ROAD_TILES table', () => {
     for (const id of ids) expect(MODEL_IDS.has(id), id).toBe(true);
     for (const f of Object.values(ROAD_FURNITURE)) expect(ids).toContain(f.model);
     expect(ids).toContain(ROUNDABOUT_TILE.model);
+    // The preview slab exists but is not a built-road model (the road batches would carry it unused).
+    expect(MODEL_IDS.has(GHOST_TILE_MODEL)).toBe(true);
+    expect(ids).not.toContain(GHOST_TILE_MODEL);
   });
 });
 
