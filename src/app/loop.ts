@@ -1,5 +1,5 @@
-// Fixed-step timing and frame interpolation. Pure: callers pass all times in, so both hosts
-// (and tests) share it.
+// Fixed-step timing, frame interpolation and the animation-frame loop. Pure: callers pass all
+// times (and the window) in, so both hosts, the scenes, the game and tests share it.
 
 /**
  * Turns real elapsed time into a whole number of fixed simulation steps. Catch-up after a stall
@@ -72,4 +72,38 @@ export class FrameInterp<F extends { tick: number }> {
     const a = (now - this.tCur) / duration;
     return a <= 0 ? 0 : a >= 1 ? 1 : a;
   }
+}
+
+/** The part of `window` the frame loop needs. */
+export interface FrameWindow {
+  requestAnimationFrame(cb: (now: number) => void): number;
+  cancelAnimationFrame(id: number): void;
+}
+
+/** The longest frame step passed on to `frame`, in seconds: a stalled tab must not jump the camera or effects. */
+export const MAX_FRAME_DT = 0.1;
+
+/**
+ * Runs `frame(dtSeconds, nowMs)` on every animation frame (the first with dt = 1/60). Returns a
+ * function that stops the loop; stopping from inside `frame` is fine. To resume after a stop
+ * (e.g. a restored WebGL context), start a new loop.
+ */
+export function startFrameLoop(win: FrameWindow, frame: (dtSeconds: number, nowMs: number) => void): () => void {
+  let raf = 0;
+  let last: number | null = null;
+  let stopped = false;
+  const step = (now: number) => {
+    raf = 0;
+    if (stopped) return;
+    const dt = last !== null ? Math.min(MAX_FRAME_DT, (now - last) / 1000) : 1 / 60;
+    last = now;
+    frame(dt, now);
+    if (!stopped) raf = win.requestAnimationFrame(step);
+  };
+  raf = win.requestAnimationFrame(step);
+  return () => {
+    stopped = true;
+    if (raf) win.cancelAnimationFrame(raf);
+    raf = 0;
+  };
 }

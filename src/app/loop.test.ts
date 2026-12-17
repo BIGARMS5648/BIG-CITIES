@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { FixedStepper, FrameInterp, SNAP_GAP_MS } from './loop';
+import { FixedStepper, FrameInterp, SNAP_GAP_MS, startFrameLoop } from './loop';
 
 describe('FixedStepper', () => {
   test('FixedStepper caps catch-up and drops the backlog', () => {
@@ -105,5 +105,61 @@ describe('FrameInterp', () => {
     expect(fi.push(c, 100, 1)).toBe(a);
     expect(fi.prev).toBe(b);
     expect(fi.cur).toBe(c);
+  });
+});
+
+describe('startFrameLoop', () => {
+  function fakeWin() {
+    let next = 1;
+    const pending = new Map<number, (t: number) => void>();
+    return {
+      requestAnimationFrame: (cb: (t: number) => void) => { pending.set(next, cb); return next++; },
+      cancelAnimationFrame: (id: number) => { pending.delete(id); },
+      pendingCount: () => pending.size,
+      run(t: number) {
+        const cbs = [...pending.values()];
+        pending.clear();
+        for (const cb of cbs) cb(t);
+      },
+    };
+  }
+
+  test('calls the frame with dt in seconds (first frame 1/60) and the timestamp', () => {
+    const win = fakeWin();
+    const calls: Array<[number, number]> = [];
+    startFrameLoop(win, (dt, now) => calls.push([dt, now]));
+    win.run(1000);
+    win.run(1016);
+    expect(calls[0]![0]).toBeCloseTo(1 / 60);
+    expect(calls[1]).toEqual([expect.closeTo(0.016, 6), 1016]);
+  });
+
+  test('clamps dt to 0.1 s after a stall', () => {
+    const win = fakeWin();
+    const dts: number[] = [];
+    startFrameLoop(win, (dt) => dts.push(dt));
+    win.run(0);
+    win.run(5000);
+    expect(dts[1]).toBe(0.1);
+  });
+
+  test('stop cancels the pending frame and nothing runs afterwards', () => {
+    const win = fakeWin();
+    let n = 0;
+    const stop = startFrameLoop(win, () => { n++; });
+    win.run(0);
+    stop();
+    expect(win.pendingCount()).toBe(0);
+    win.run(16);
+    expect(n).toBe(1);
+    stop(); // twice is fine
+  });
+
+  test('stopping from inside the frame does not schedule another one', () => {
+    const win = fakeWin();
+    let stop = () => {};
+    stop = startFrameLoop(win, () => stop());
+    win.run(0);
+    expect(win.pendingCount()).toBe(0);
   });
 });
