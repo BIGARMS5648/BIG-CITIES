@@ -21,6 +21,13 @@ export interface PathOptions {
   congestion?: Float32Array;
   /** Heading of a vehicle already moving on `from`: no immediate U-turn (except on a dead end). */
   startHeading?: Dir;
+  /**
+   * Out: the tile rectangle [minX, minZ, maxX, maxZ] of every slot the search read (the start, the
+   * target and every state it reached). A road change that re-derives no slot inside it cannot change
+   * the result (a route memo uses this, src/sim/city/routes.ts). Left as it was when the search
+   * returns before reading the graph (`from` or `to` not a road, or in different components).
+   */
+  touched?: Int32Array;
 }
 
 const START = -2;
@@ -113,6 +120,9 @@ export function findPath(g: RoadGraph, from: number, to: number, opts: PathOptio
   const cong = opts.vehicle === 'service' ? null : opts.congestion ?? null;
   const tx = sx[ts], tz = sz[ts];
   let best = Infinity, bestState = -1;
+  // Tile rectangle of everything read (PathOptions.touched).
+  let minX = sx[fs] < tx ? sx[fs] : tx, maxX = sx[fs] < tx ? tx : sx[fs];
+  let minZ = sz[fs] < tz ? sz[fs] : tz, maxZ = sz[fs] < tz ? tz : sz[fs];
 
   // The virtual start state is expanded first; then states in heap order.
   const sh = opts.startHeading;
@@ -133,6 +143,9 @@ export function findPath(g: RoadGraph, from: number, to: number, opts: PathOptio
         }
         const ng = wg + c;
         const st = ns * 4 + wd;
+        const nx = sx[ns], nz = sz[ns];
+        if (nx < minX) minX = nx; else if (nx > maxX) maxX = nx;
+        if (nz < minZ) minZ = nz; else if (nz > maxZ) maxZ = nz;
         if (closed[st] === stamp || (seen[st] === stamp && ng >= gCost[st])) break;
         seen[st] = stamp;
         gCost[st] = ng;
@@ -145,7 +158,7 @@ export function findPath(g: RoadGraph, from: number, to: number, opts: PathOptio
         const sole = only[st];
         if (sole === ONLY_NONE) break;
         if (sole === ONLY_MANY) {
-          const h = (Math.abs(sx[ns] - tx) + Math.abs(sz[ns] - tz)) * H_STEP;
+          const h = (Math.abs(nx - tx) + Math.abs(nz - tz)) * H_STEP;
           heapPush(st, ng + h, h);
           break;
         }
@@ -166,6 +179,8 @@ export function findPath(g: RoadGraph, from: number, to: number, opts: PathOptio
     closed[cur] = stamp;
     s = cur >> 2; e = cur & 3; base = gCost[cur]; back = (e + 2) & 3;
   }
+  const out = opts.touched;
+  if (out) { out[0] = minX; out[1] = minZ; out[2] = maxX; out[3] = maxZ; }
   if (bestState < 0) return null;
 
   let len = 1;
@@ -196,7 +211,7 @@ export function pathHeadings(w: World, path: readonly number[]): Dir[] {
  * Cost of `path` under the same model as findPath (seconds at the given congestion); 0 for a
  * single key, Infinity when a step is not a legal move.
  */
-export function pathCost(g: RoadGraph, path: readonly number[], opts: PathOptions): number {
+export function pathCost(g: RoadGraph, path: ArrayLike<number>, opts: PathOptions): number {
   let total = 0;
   let from: Dir | -1 = opts.startHeading ?? -1;
   for (let i = 0; i + 1 < path.length; i++) {
