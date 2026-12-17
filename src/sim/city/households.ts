@@ -788,8 +788,8 @@ export class Population {
     const now = this.now;
     if (now - this.lastMoveIn < Population.moveInterval(v)) return;
     this.lastMoveIn = now;
-    const out = this.outside(), g = this.roads;
-    const oc = out >= 0 ? g.component(out) : -1;
+    const entry = this.outside(), g = this.roads;
+    const oc = entry >= 0 ? g.component(entry) : -1;
     let home = -1;
     if (oc >= 0) {
       const start = this.rng.int(n), a = this.freeHomeList.a;
@@ -797,7 +797,7 @@ export class Population {
         const id = a[(start + k) % n];
         if (g.component(this.access[id]) === oc) { home = id; break; }
       }
-      if (home >= 0 && out !== this.access[home] && !this.routes.get(out, this.access[home])) home = -1;
+      if (home >= 0 && entry !== this.access[home] && !this.routes.get(entry, this.access[home])) home = -1;
     }
     if (home < 0) {
       if (!this.noRouteNotified) {
@@ -833,7 +833,7 @@ export class Population {
 
   /** Differences between the derived data and a fresh rebuild, plus broken state rules (tests). */
   checkInvariants(): string[] {
-    const out: string[] = [];
+    const problems: string[] = [];
     const before = {
       totals: [this.nHouseholds, this.nPop, this.nWorkers, this.nUnemployed, this.satTotal, this.nVacancies, this.nFreeHomes, ...this.jobsByKind],
       per: [...this.host.world.buildings.keys()].sort((a, b) => a - b).map((id) =>
@@ -854,11 +854,11 @@ export class Population {
       owner: [...fresh.trips.owner.entries()].sort((a, b) => a[0] - b[0]),
     };
     for (const k of Object.keys(before) as (keyof typeof before)[]) {
-      if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) out.push(`derived ${k} differs from a rebuild`);
+      if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) problems.push(`derived ${k} differs from a rebuild`);
     }
     const why = populationProblem(this.save(), [...this.host.world.buildings.values()], this.now, tripRefs(this.host.traffic.saveState()));
-    if (why) out.push(why);
-    return out;
+    if (why) problems.push(why);
+    return problems;
   }
 }
 

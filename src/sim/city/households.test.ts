@@ -15,12 +15,12 @@ import { en } from '../../content/i18n/en';
 
 /** Worker owners (h × 4 + slot) of resident households whose job is `id`. */
 function workersOf(p: Population, id: number): number[] {
-  const out: number[] = [];
+  const list: number[] = [];
   for (let h = 0; h < p.hwm; h++) {
     if (p.hh.state[h] !== 2) continue;
-    for (let s = 0; s < p.hh.workers[h]; s++) if (p.own.job[h * 4 + s] === id) out.push(h * 4 + s);
+    for (let s = 0; s < p.hh.workers[h]; s++) if (p.own.job[h * 4 + s] === id) list.push(h * 4 + s);
   }
-  return out;
+  return list;
 }
 
 describe('jobs and demand (plan Task 17 step 1)', () => {
@@ -285,9 +285,9 @@ describe('moving out', () => {
     expect(p.moves.out).toBe(0);
     for (let i = 0; i < TICKS_PER_DAY; i++) sim.step(); // the fifth
     expect(p.moves.out).toBe(10);
-    const out = spawns.filter((s) => s.spec.purpose === 'move-out');
-    expect(out.map((s) => s.spec.origin).sort((a, b) => a - b)).toEqual([...cars.keys()].sort((a, b) => a - b));
-    for (const s of out) {
+    const leaving = spawns.filter((s) => s.spec.purpose === 'move-out');
+    expect(leaving.map((s) => s.spec.origin).sort((a, b) => a - b)).toEqual([...cars.keys()].sort((a, b) => a - b));
+    for (const s of leaving) {
       expect(s.spec.model).toBe(cars.get(s.spec.origin));
       expect(s.spec.to).toBe(p.outside());
       expect(s.spec.from).toBe(p.accessOf(s.spec.origin));

@@ -179,8 +179,8 @@ export function findPath(g: RoadGraph, from: number, to: number, opts: PathOptio
     closed[cur] = stamp;
     s = cur >> 2; e = cur & 3; base = gCost[cur]; back = (e + 2) & 3;
   }
-  const out = opts.touched;
-  if (out) { out[0] = minX; out[1] = minZ; out[2] = maxX; out[3] = maxZ; }
+  const rect = opts.touched;
+  if (rect) { rect[0] = minX; rect[1] = minZ; rect[2] = maxX; rect[3] = maxZ; }
   if (bestState < 0) return null;
 
   let len = 1;

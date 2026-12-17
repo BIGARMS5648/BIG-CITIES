@@ -20,17 +20,17 @@ const PLAN_TOWN = {
 
 /** Employed workers of resident households: owner index, car owner, beyond walking distance. */
 function employed(p: Population): { o: number; car: boolean; far: boolean }[] {
-  const out: { o: number; car: boolean; far: boolean }[] = [];
+  const list: { o: number; car: boolean; far: boolean }[] = [];
   for (let h = 0; h < p.hwm; h++) {
     if (p.hh.state[h] !== 2) continue;
     for (let s = 0; s < p.hh.workers[h]; s++) {
       const job = p.own.job[h * 4 + s];
       if (job === 0) continue;
       const far = keyDistance(p.accessOf(p.hh.home[h]), p.accessOf(job)) > MODE.walkMaxTiles;
-      out.push({ o: h * 4 + s, car: p.hh.car[h] === 1, far });
+      list.push({ o: h * 4 + s, car: p.hh.car[h] === 1, far });
     }
   }
-  return out;
+  return list;
 }
 
 describe('the commute (plan Task 17 step 1)', () => {
@@ -77,14 +77,14 @@ describe('the commute (plan Task 17 step 1)', () => {
 function watchArrivals(p: Population): () => number[] {
   let prev = new Uint8Array(0);
   return () => {
-    const n = p.hwm * 4, out: number[] = [];
+    const n = p.hwm * 4, arrived: number[] = [];
     if (prev.length < n) { const q = new Uint8Array(n); q.set(prev); prev = q; }
     for (let o = 0; o < n; o++) {
       const leg = p.own.leg[o];
-      if (leg === Leg.Away && prev[o] !== Leg.Away) out.push(o);
+      if (leg === Leg.Away && prev[o] !== Leg.Away) arrived.push(o);
       prev[o] = leg;
     }
-    return out;
+    return arrived;
   };
 }
 

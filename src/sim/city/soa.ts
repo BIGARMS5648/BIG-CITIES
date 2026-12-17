@@ -6,28 +6,28 @@ export type Columns<T extends FieldTable> = { [K in keyof T]: InstanceType<T[K]>
 
 /** Fresh columns of length n (zero-filled, then each field's `fill` value). */
 export function allocColumns<T extends FieldTable>(t: T, n: number, fill: Partial<Record<keyof T, number>> = {}): Columns<T> {
-  const out = {} as Record<string, Uint8Array | Uint16Array | Int32Array | Float64Array>;
+  const cols = {} as Record<string, Uint8Array | Uint16Array | Int32Array | Float64Array>;
   for (const k of Object.keys(t)) {
     const a = new t[k](n);
     const f = fill[k as keyof T];
     if (f) a.fill(f);
-    out[k] = a;
+    cols[k] = a;
   }
-  return out as unknown as Columns<T>;
+  return cols as unknown as Columns<T>;
 }
 
 /** Columns of length n holding the first `keep` entries of `cols` (the rest at their fill value). */
 export function growColumns<T extends FieldTable>(t: T, cols: Columns<T>, n: number, keep: number, fill: Partial<Record<keyof T, number>> = {}): Columns<T> {
-  const out = allocColumns(t, n, fill);
-  for (const k of Object.keys(t)) (out[k] as Int32Array).set((cols[k] as Int32Array).subarray(0, keep));
-  return out;
+  const grown = allocColumns(t, n, fill);
+  for (const k of Object.keys(t)) (grown[k] as Int32Array).set((cols[k] as Int32Array).subarray(0, keep));
+  return grown;
 }
 
 /** Copies of the first n entries of every column (a save section). */
 export function saveColumns<T extends FieldTable>(t: T, cols: Columns<T>, n: number): Columns<T> {
-  const out = {} as Record<string, unknown>;
-  for (const k of Object.keys(t)) out[k] = (cols[k] as Int32Array).slice(0, n);
-  return out as Columns<T>;
+  const copy = {} as Record<string, unknown>;
+  for (const k of Object.keys(t)) copy[k] = (cols[k] as Int32Array).slice(0, n);
+  return copy as Columns<T>;
 }
 
 /** Typed-array check that survives realm boundaries (no `instanceof`). */
@@ -43,9 +43,9 @@ export function badColumn<T extends FieldTable>(t: T, data: Record<string, unkno
 
 /** Loads saved columns (checked with badColumn first) into fresh columns of capacity `cap` ≥ n. */
 export function loadColumns<T extends FieldTable>(t: T, data: Columns<T>, n: number, cap: number, fill: Partial<Record<keyof T, number>> = {}): Columns<T> {
-  const out = allocColumns(t, cap, fill);
-  for (const k of Object.keys(t)) (out[k] as Int32Array).set((data[k] as Int32Array).subarray(0, n));
-  return out;
+  const cols = allocColumns(t, cap, fill);
+  for (const k of Object.keys(t)) (cols[k] as Int32Array).set((data[k] as Int32Array).subarray(0, n));
+  return cols;
 }
 
 /** Two-lane FNV-1a over float64 bit patterns (as the traffic hash). */

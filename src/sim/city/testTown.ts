@@ -139,13 +139,13 @@ export function runTo(sim: Sim, day: number, minute: number): void {
 
 /** Every successful spawn (and its result) from now on. */
 export function recordSpawns(sim: Sim): { spec: TripSpec; id: number }[] {
-  const out: { spec: TripSpec; id: number }[] = [];
+  const seen: { spec: TripSpec; id: number }[] = [];
   const t = sim.traffic;
   const spawn = t.spawn.bind(t);
   t.spawn = (spec: TripSpec) => {
     const id = spawn(spec);
-    if (id >= 0) out.push({ spec, id });
+    if (id >= 0) seen.push({ spec, id });
     return id;
   };
-  return out;
+  return seen;
 }
