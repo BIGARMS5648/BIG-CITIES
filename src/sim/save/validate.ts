@@ -149,8 +149,8 @@ const CITY_FIELDS: Record<keyof CitySave, Pred> = {
 
 /**
  * Checks the `city` part of the state against the (already checked) world: every building def is a
- * zone building def or a facility def; a facility has its def's footprint and is `active`; one timer
- * record per zone building and none for facilities; ids below nextId.
+ * zone building def or a facility def; a facility has its def's footprint, is `active`, level 1 and
+ * progress 1; one timer record per zone building and none for facilities; ids below nextId.
  */
 function validateCity(c: unknown, world: { buildings: Building[] }): void {
   checkRecord('city', c, CITY_FIELDS);
@@ -161,6 +161,7 @@ function validateCity(c: unknown, world: { buildings: Building[] }): void {
     if (facility) {
       if (b.w !== facility.w || b.d !== facility.d) corrupt(`world.buildings entry ${b.id}: footprint of ${b.def}`);
       if (b.state !== 'active') corrupt(`world.buildings entry ${b.id}: state of ${b.def}`);
+      if (b.level !== 1 || b.progress !== 1) corrupt(`world.buildings entry ${b.id}: level or progress of ${b.def}`);
     } else if (BUILDING_BY_ID.has(b.def)) {
       zoneIds.add(b.id);
     } else {

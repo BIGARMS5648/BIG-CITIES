@@ -374,7 +374,7 @@ describe('saves with facilities', () => {
     expect(facilities(back)).toEqual(facilities(sim));
   });
 
-  test('a facility with a wrong footprint, a wrong state, an unknown def or city timers is corrupt', () => {
+  test('a facility with a wrong footprint, state, level or progress, an unknown def or city timers is corrupt', () => {
     const data = savedTown().save();
     const broken = (edit: (s: State) => void) => {
       const d = structuredClone(data);
@@ -385,6 +385,8 @@ describe('saves with facilities', () => {
     expect(broken((s) => { solar(s).w = 3; })).toThrow(/corrupt/i);
     expect(broken((s) => { solar(s).d = 1; })).toThrow(/corrupt/i);
     expect(broken((s) => { solar(s).state = 'building'; })).toThrow(/corrupt/i);
+    expect(broken((s) => { solar(s).level = 2; })).toThrow(/corrupt/i);
+    expect(broken((s) => { solar(s).progress = 0.5; })).toThrow(/corrupt/i);
     expect(broken((s) => { solar(s).def = 'power.fusion'; })).toThrow(/corrupt/i);
     const life = (id: number) => ({ id, start: 0, end: 0, levelSince: 0, noUtil: 0, lowSat: 0, lowJobs: 0, noGoods: 0, abandoned: 0 });
     expect(broken((s) => { s.city.lives.push(life(solar(s).id)); })).toThrow(/corrupt/i);

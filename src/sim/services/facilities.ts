@@ -53,7 +53,9 @@ export const facilityOutput = (def: FacilityDef, level: number): number => def.o
 /**
  * The road a footprint at terrain `level` feeds: a serving piece (isServingPiece) beside a footprint
  * tile at that level. Sides in the order front (`rot`), then clockwise; within a side the lowest
- * tile index. −1 when there is none.
+ * tile index. −1 when there is none. This is the road a facility links to when it has none; a placed
+ * facility keeps a still-valid access (facilityAccessValid), so one touching two networks keeps
+ * feeding the one it linked to first, even when this would now prefer the other.
  */
 function accessOf(w: World, f: Footprint, level: number): number {
   const [sx, sz] = lotExtent(f);
