@@ -22,8 +22,9 @@ export interface TrafficState {
   paths: Int32Array;
   trips: (TripSpec | null)[];
   pendingArrived: TripSpec[];
-  /** The road graph's slot layout (graphLayout.ts); absent in early saves (ascending keys then). */
+  /** The road graph's slot layout and capacity (graphLayout.ts); absent in early saves (ascending keys then). */
   graphKeys?: Int32Array;
+  graphCapacity?: number;
   /** Removed-by-edit count and the removals not yet taken; absent in early saves. */
   removedByEdit?: number;
   removals?: TripSpec[];
@@ -49,6 +50,7 @@ export function saveTraffic(tr: TrafficCore): TrafficState {
     pendingArrived: tr.pendingArrived.map((t) => ({ ...t })),
     congestion: tr.cong.exportState(),
     graphKeys: saveLayout(tr.graph),
+    graphCapacity: tr.graph.capacity,
     removedByEdit: tr.removedByEdit,
     removals: tr.removals.map((t) => ({ ...t })),
   } as Record<string, unknown>;

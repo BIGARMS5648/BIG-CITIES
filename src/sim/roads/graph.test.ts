@@ -214,6 +214,49 @@ describe('RoadGraph slots, versions and incremental rebuild', () => {
   });
 });
 
+describe('RoadGraph.restoreSlots', () => {
+  test('a graph given another graph\'s slots and capacity is that graph: same slots, tables, and growth on the next edit', () => {
+    const { w } = testWorld('', { x0: 0, z0: 0, owned: Array.from({ length: PARCEL_COUNT }, (_, i) => i) });
+    const rng = new Rng(5);
+    const g = new RoadGraph(w);
+    const edit = () => {
+      const rec = new DeltaRecorder(w);
+      const x = 100 + rng.int(20), z = 100 + rng.int(20);
+      if (rng.int(3) === 0) bulldozeRect(w, rec, x, z, x + rng.int(3), z + rng.int(3));
+      else {
+        const plan = planRoad(w, { type: 'street', from: tileIdx(x, z), to: tileIdx(x + 1 + rng.int(8), z), mode: 'auto' });
+        if (plan.ok) commitRoad(w, rec, plan);
+      }
+      const d = rec.take();
+      return d ? [...(d.roadsDel ?? []), ...(d.roadsSet ?? []).map((p) => roadKey(p.idx, p.q))] : [];
+    };
+    for (let i = 0; i < 60; i++) g.rebuild(edit());
+    const copy = new RoadGraph(w);
+    copy.restoreSlots(g.keys.slice(0, g.slotCount), g.capacity);
+    const same = () => {
+      expect(copy.capacity).toBe(g.capacity);
+      expect(copy.slotCount).toBe(g.slotCount);
+      const n = g.slotCount;
+      expect(copy.keys.slice(0, n)).toEqual(g.keys.slice(0, n));
+      expect(copy.next.slice(0, n * 4)).toEqual(g.next.slice(0, n * 4));
+      expect(copy.only.slice(0, n * 4)).toEqual(g.only.slice(0, n * 4));
+      expect(copy.typeIx.slice(0, n)).toEqual(g.typeIx.slice(0, n));
+    };
+    same();
+    // Later edits keep them equal, capacity growth included.
+    let grew = false;
+    for (let i = 0; i < 200; i++) {
+      const cap = g.capacity, keys = edit();
+      g.rebuild(keys); copy.rebuild(keys);
+      if (g.capacity !== cap) grew = true;
+      same();
+    }
+    expect(grew).toBe(true);
+    expect(() => copy.restoreSlots(Int32Array.of(g.keys[0], g.keys[0]), 64)).toThrow();
+    expect(() => copy.restoreSlots(g.keys.slice(0, g.slotCount), g.slotCount - 1)).toThrow();
+  });
+});
+
 describe('RoadGraph turn times', () => {
   test.each(['dirt', 'street', 'oneway', 'highway'] as const)('%s: straight < right < left < U-turn, all from the ruled formula', (type) => {
     // A crossing and a dead end of this type (one-way: eastbound row and southbound column).

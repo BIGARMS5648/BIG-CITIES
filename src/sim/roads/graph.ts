@@ -30,7 +30,8 @@ import { canExit, roadNeighbour } from './network';
 
 const { DX, DZ, MAP_H, MAP_W, MAX_Q } = T;
 /** Every possible roadKey is below this. */
-const KEY_SPACE = 65536 * (MAX_Q + 1);
+/** Number of possible roadKeys (65,536 tiles × the road heights). */
+export const KEY_SPACE = 65536 * (MAX_Q + 1);
 
 export type VehicleClass = 'car' | 'truck' | 'service';
 export interface GraphNeighbor { key: number; dir: Dir; cost: number }
@@ -159,6 +160,41 @@ export class RoadGraph {
     else this.rebuildAll();
     this.ver++;
     this.compDirty = true;
+  }
+
+  /**
+   * Gives the graph a saved slot layout: `keys` (roadKey of each slot, −1 for a free one, as in
+   * `keys.slice(0, slotCount)`) and `capacity` (as `capacity`), then re-derives every piece. Both
+   * matter to a game that must run on identically after a load: slots order ties in the path search,
+   * and the capacity decides at which edit the per-slot tables grow. Keys without a piece in the
+   * world become free slots; pieces the layout lacks take the lowest free slots, as an edit gives
+   * them. Throws on a layout that is not one (a key twice, or more slots than `capacity`).
+   */
+  restoreSlots(keys: ArrayLike<number>, capacity: number): void {
+    if (!Number.isInteger(capacity) || capacity < keys.length || capacity > KEY_SPACE) throw new Error('restoreSlots: bad capacity');
+    for (let s = 0; s < this.count; s++) if (this.keys[s] >= 0) this.slotOfKey[this.keys[s]] = -1;
+    // Allocate exactly `capacity` slots (at least 64, as every graph has).
+    this.cap = 0;
+    this.keys = new Int32Array(0); this.sx = new Int16Array(0); this.sz = new Int16Array(0);
+    this.typeIx = new Uint8Array(0); this.dead = new Uint8Array(0);
+    this.rampCar = new Float64Array(0); this.rampTruck = new Float64Array(0);
+    this.next = new Int32Array(0); this.link = new Int32Array(0); this.only = new Int8Array(0);
+    this.mark = new Uint32Array(0); this.markGen = 0;
+    this.ensureCapacity(capacity);
+    const w = this.world, all: number[] = [];
+    this.free = [];
+    for (let s = 0; s < keys.length; s++) {
+      const k = keys[s];
+      if (k >= 0 && k < KEY_SPACE && this.slotOfKey[k] >= 0) {
+        for (let r = 0; r < s; r++) if (this.keys[r] >= 0) this.slotOfKey[this.keys[r]] = -1;
+        throw new Error('restoreSlots: a key twice');
+      }
+      if (k >= 0 && k < KEY_SPACE && w.roads.has(k)) { this.keys[s] = k; this.slotOfKey[k] = s; all.push(k); }
+      else this.free.push(s);
+    }
+    this.count = keys.length;
+    for (const k of w.roads.keys()) if (this.slotOfKey[k] < 0) all.push(k);
+    this.rebuild(all);
   }
 
   private rebuildAll(): void {

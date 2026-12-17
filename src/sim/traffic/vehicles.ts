@@ -15,7 +15,7 @@ import { stepCongestion } from './congestion';
 import { resolveJunctions, signalPhase } from './intersections';
 import * as M from './motion';
 import { rebuildIndex } from './rebuild';
-import { layoutValid, restoreLayout } from './graphLayout';
+import { layoutValid } from './graphLayout';
 import { crowded, dropChangedHolds, fitLanes, drawnOffset } from './roadEdits';
 import * as R from './roadCache';
 import { ringPointInto } from './ringLanes';
@@ -401,8 +401,10 @@ export class Traffic extends TrafficCore {
   /** Restores a saveState() (null: no vehicles), with the graph's slot layout it was saved with. */
   loadState(s: TrafficState | null | undefined): void {
     if (s && s.graphKeys !== undefined) {
-      if (!layoutValid(s.graphKeys)) throw new Error('traffic.graphKeys');
-      restoreLayout(this.graph, this.world, s.graphKeys);
+      // Saves from before the capacity was kept: the size a fresh graph of these slots gets.
+      const cap = s.graphCapacity ?? Math.max(64, (s.graphKeys as { length?: number }).length ?? 0);
+      if (!layoutValid(s.graphKeys, cap)) throw new Error('traffic.graphKeys');
+      this.graph.restoreSlots(s.graphKeys, cap);
       this.syncRoads();
     }
     loadTraffic(this, s);

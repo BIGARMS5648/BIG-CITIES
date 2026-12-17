@@ -16,9 +16,12 @@ export class Congestion {
   private done = new Uint16Array(0);
   windowStart = 0;
 
-  /** Re-lays the arrays out for the graph's current slots, carrying values over by roadKey. */
+  /**
+   * Re-lays the arrays out for the graph's current slots, carrying values and the open window's
+   * samples over by roadKey: the layout (and the capacity) never changes what a piece remembers.
+   */
   remap(g: RoadGraph): void {
-    const old = this.values, oldKeys = this.keys;
+    const old = this.values, oldKeys = this.keys, oldRatio = this.ratio, oldDone = this.done;
     const byKey = new Map<number, number>();
     for (let s = 0; s < oldKeys.length; s++) if (oldKeys[s] >= 0) byKey.set(oldKeys[s], s);
     const cap = g.capacity;
@@ -30,7 +33,13 @@ export class Congestion {
       const k = g.keys[s];
       this.keys[s] = k;
       const o = k >= 0 ? byKey.get(k) : undefined;
-      if (o !== undefined) for (let d = 0; d < 4; d++) this.values[s * 4 + d] = old[o * 4 + d];
+      if (o !== undefined) {
+        for (let d = 0; d < 4; d++) {
+          this.values[s * 4 + d] = old[o * 4 + d];
+          this.ratio[s * 4 + d] = oldRatio[o * 4 + d];
+          this.done[s * 4 + d] = oldDone[o * 4 + d];
+        }
+      }
     }
   }
 
