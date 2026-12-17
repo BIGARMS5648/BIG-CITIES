@@ -17,16 +17,27 @@
 //   like a stop sign but without stopping.
 // A request blocked by a conflict claims its movement for the rest of the tick, so later requests
 // that conflict with it wait behind it (no starvation); one blocked only by a full exit does not.
-import { Ctrl } from '../types';
-import { SIGNAL_CYCLE, SIGNAL_GREEN, SIGNAL_CLEAR, STOP_TICKS, YIELD_DISTANCE, YIELD_PATIENCE } from '../../content/vehicles';
-import { DUAL, JH, ROOM_MARGIN, type TrafficCore } from './core';
+import * as T from '../types';
+import * as CV from '../../content/vehicles';
+import type { TrafficCore } from './core';
+import * as C from './core';
+
+import * as CF from './conflicts';
+import * as S from './state';
+import * as R from './roadCache';
+import * as Q from './queues';
+// Imported names copied into module constants: in tsx/vitest builds an imported binding is a
+// getter call, which costs ~20 % in the per-vehicle loops.
+const { Ctrl } = T;
+const { SIGNAL_CYCLE, SIGNAL_GREEN, SIGNAL_CLEAR, STOP_TICKS, YIELD_DISTANCE, YIELD_PATIENCE } = CV;
+const { DUAL, JH, ROOM_MARGIN } = C;
+const { conflicts, moveCode } = CF;
+const { F_STOPPED, HOLDS, NO_LANE } = S;
+const { RC_RING, stepDir } = R;
+const { queueOf } = Q;
 
 /** Most vehicles a 3×3 roundabout (four corners to stand on) may hold before arms must wait. */
 const RING_LIMIT = 3;
-import { conflicts, moveCode } from './conflicts';
-import { F_STOPPED, HOLDS, NO_LANE } from './state';
-import { RC_RING, stepDir } from './roadCache';
-import { queueOf } from './queues';
 
 /** Signal state of a junction slot at `tick`: 0 N–S green, 1 E–W green, 2 all red. */
 export function signalPhase(tick: number, sigOff: number): number {

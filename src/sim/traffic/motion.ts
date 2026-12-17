@@ -8,14 +8,25 @@
 // 3. commit: positions advance; a front crossing into a plain tile must own that queue's entry
 //    (merges and lane changes are decided here, in slot order); tile transitions move the vehicle
 //    to its next queue, validate the road, and release holds, room and entries behind it.
-import { TICK_HZ } from '../protocol';
-import { ACCEL, BRAKE, HARD_GAP, HEADWAY_S, MIN_GAP, PLAN_BRAKE, STUCK_DISTANCE } from '../../content/vehicles';
-import { OLD_LANE_ROOM, type TrafficCore } from './core';
-import { codeLane } from './conflicts';
-import { noteTraversal } from './congestion';
-import { noteStop } from './intersections';
-import { queueOf } from './queues';
-import { F_BRAKING, F_STOPPED, HOLDS, NO_LANE } from './state';
+import * as P from '../protocol';
+import * as CV from '../../content/vehicles';
+import type { TrafficCore } from './core';
+import * as C from './core';
+import * as CF from './conflicts';
+import * as CG from './congestion';
+import * as I from './intersections';
+import * as Q from './queues';
+import * as S from './state';
+// Imported names copied into module constants: in tsx/vitest builds an imported binding is a
+// getter call, which costs ~20 % in the per-vehicle loops.
+const { TICK_HZ } = P;
+const { ACCEL, BRAKE, HARD_GAP, HEADWAY_S, MIN_GAP, PLAN_BRAKE, STUCK_DISTANCE } = CV;
+const { OLD_LANE_ROOM } = C;
+const { codeLane } = CF;
+const { noteTraversal } = CG;
+const { noteStop } = I;
+const { queueOf } = Q;
+const { F_BRAKING, F_STOPPED, HOLDS, NO_LANE } = S;
 
 const DT = 1 / TICK_HZ;
 /** A lane change needs this much room ahead in the target lane, beyond the vehicle's length. */

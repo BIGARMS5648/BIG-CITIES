@@ -4,22 +4,30 @@
 // transitions) and intersections.ts (junction rules). Deterministic: vehicles are processed in
 // ascending slot order, junctions in ascending graph slot order, and no step allocates.
 import type { World } from '../world';
-import { F_FLAGS, F_HEADING, F_ID, F_MODEL, F_PITCH, F_X, FLAG_BRAKING, FLAG_TUNNEL, FRAME_STRIDE } from '../protocol';
+import * as P from '../protocol';
 import { Q_H, tileX, tileZ, type Dir } from '../types';
 import type { RoadGraph } from '../roads/graph';
 import { findPath, pathCost } from '../roads/path';
-import { PATH_BUDGET, REROUTE_BUDGET, REROUTE_WAIT_TICKS, SIGNAL_CYCLE, STUCK_TICKS, VEHICLES } from '../../content/vehicles';
-import { lanePointInto } from './lanes';
+import * as CV from '../../content/vehicles';
+import * as L from './lanes';
 import { TrafficCore } from './core';
 import { stepCongestion } from './congestion';
 import { resolveJunctions, signalPhase } from './intersections';
-import { GONE_ARRIVED, GONE_FAILED, ROUTE_NOW, commit, lookAhead, plan } from './motion';
+import * as M from './motion';
 import { rebuildIndex } from './rebuild';
-import { RC_TUNNEL, SPEED } from './roadCache';
+import * as R from './roadCache';
 import { place } from './spawn';
-import { F_BRAKING, F_REROUTE, F_WAIT_ROUTED, HOLDS, NO_LANE } from './state';
+import * as S from './state';
 import { KINDS, KIND_INDEX, SPAWN_ARRIVED, SPAWN_BUSY, SPAWN_NO_ROUTE, type TripSpec, type VehicleInfo } from './types';
 import { loadTraffic, hashTraffic, saveTraffic, type TrafficState } from './persist';
+// Imported names copied into module constants: in tsx/vitest builds an imported binding is a
+// getter call, which costs ~20 % in the per-vehicle loops.
+const { F_FLAGS, F_HEADING, F_ID, F_MODEL, F_PITCH, F_X, FLAG_BRAKING, FLAG_TUNNEL, FRAME_STRIDE } = P;
+const { PATH_BUDGET, REROUTE_BUDGET, REROUTE_WAIT_TICKS, SIGNAL_CYCLE, STUCK_TICKS, VEHICLES } = CV;
+const { lanePointInto } = L;
+const { GONE_ARRIVED, GONE_FAILED, ROUTE_NOW, commit, lookAhead, plan } = M;
+const { RC_TUNNEL, SPEED } = R;
+const { F_BRAKING, F_REROUTE, F_WAIT_ROUTED, HOLDS, NO_LANE } = S;
 
 export { SPAWN_ARRIVED, SPAWN_BUSY, SPAWN_NO_ROUTE, type TripSpec, type VehicleInfo };
 

@@ -6,12 +6,21 @@ import type { World } from '../world';
 import type { SimEvent } from '../protocol';
 import type { RoadGraph } from '../roads/graph';
 import { MAX_CHAIN, PATH_BUDGET } from '../../content/vehicles';
-import { HOLDS, NO_LANE, VehicleStore } from './state';
-import { RC_RING, RoadCache, stepDir } from './roadCache';
-import { QueueIndex, queueOf } from './queues';
-import { codeLane } from './conflicts';
+import { VehicleStore } from './state';
+import * as S from './state';
+import { RoadCache } from './roadCache';
+import * as R from './roadCache';
+import { QueueIndex } from './queues';
+import * as Q from './queues';
+import * as CF from './conflicts';
 import type { TripSpec } from './types';
 import { Congestion } from './congestion';
+// Imported names copied into module constants: in tsx/vitest builds an imported binding is a
+// getter call, which costs ~20 % in the per-vehicle loops.
+const { HOLDS, NO_LANE } = S;
+const { RC_RING, stepDir } = R;
+const { queueOf } = Q;
+const { codeLane } = CF;
 
 /** Heading of the move out of element k of a path of n keys (straight on the last tile). */
 export function outDirOn(path: ArrayLike<number>, n: number, k: number): number {
