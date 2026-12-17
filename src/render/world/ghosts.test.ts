@@ -148,6 +148,14 @@ describe('ghostRoadPlan / ghostBulldoze', () => {
     expect(failMarkY(m.w, piece)).toBeCloseTo(roadSurfaceY(6), 9);
   });
 
+  test('a failing-tile marker is never buried: over a tunnel it sits on the ground of the hill', () => {
+    const m = testWorld('..33..');
+    const idx = m.idx(2, 0);
+    const tunnel = { idx, q: 0, type: 'street' as const, conn: 0b1010, exits: 0b1010, ramp: 0 as const, rampDir: Dir.E, ctrl: Ctrl.None };
+    expect(failMarkY(m.w, tunnel)).toBeCloseTo(roadSurfaceY(2 * 3), 9); // the hill's top, level 3
+    expect(failMarkY(m.w, { ...tunnel, idx: m.idx(0, 0) })).toBeCloseTo(roadSurfaceY(0), 9); // flat ground: the road itself
+  });
+
   test('a bulldoze plan tints what goes amber and marks what must stay', () => {
     const m = testWorld('......');
     commitRoad(m.w, new DeltaRecorder(m.w), planRoad(m.w, { type: 'street', from: m.idx(0, 0), to: m.idx(5, 0), mode: 'auto' }));

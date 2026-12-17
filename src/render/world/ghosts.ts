@@ -134,15 +134,21 @@ function plannedPieces(w: World, plan: RoadPlan): RoadPiece[] {
 }
 
 /**
- * World y of the marker on a failing tile: the highest road surface there, of the planned piece (a
- * ramp's top) or of a piece already on the tile, so neither the planned ramp nor a road above hides it.
+ * World y of a refusal mark on tile `idx` over a road at level `q`: the highest road surface there (`q`,
+ * or a piece already on the tile), so no road above hides it, and never under the ground, so a tunnel's
+ * tile is marked on the hill above it.
  */
-export function failMarkY(w: World, piece: RoadPiece): number {
-  let top = piece.q + piece.ramp;
-  forEachRoadAt(w, piece.idx, (p) => {
+export function markY(w: World, idx: number, q: number): number {
+  let top = Math.max(q, 2 * w.height[idx]);
+  forEachRoadAt(w, idx, (p) => {
     top = Math.max(top, p.q + p.ramp);
   });
   return roadSurfaceY(top);
+}
+
+/** World y of the marker on a planned piece's tile: markY over the piece's top (a ramp's high end). */
+export function failMarkY(w: World, piece: RoadPiece): number {
+  return markY(w, piece.idx, piece.q + piece.ramp);
 }
 
 /** World y of the ground, or of the water surface, of tile `idx` (where a raised piece's footprint lies). */
