@@ -6,7 +6,7 @@
 import { createAssetStore, type AssetStore } from '../assets/store';
 import { gradeAssets } from '../render/gradedAssets';
 import type { CameraPose } from '../render/camera';
-import { type QualityId } from '../render/quality';
+import { QUALITY_IDS, type QualityId } from '../render/quality';
 import type { Renderer, RenderStats } from '../render/renderer';
 import type { HostMode } from '../host/simHost';
 import { attachCameraControls } from './cameraControls';
@@ -54,7 +54,10 @@ declare global {
     __ready?: boolean;
     __stats?: RenderStats;
     __game?: Game;
-    __setQuality?: (q: QualityId) => void;
+    /** Dev/scene pages only (runScene): switches the render tier at runtime; cleared on stop. */
+    __setQuality?: (q: string) => void;
+    /** Dev/scene pages only: renders `frames` frames back to back (GPU-synced) and returns ms per frame. */
+    __benchFrames?: (frames: number) => number;
   }
 }
 
@@ -67,6 +70,35 @@ export function registerScene(name: string, fn: SceneFn): void {
 
 export function sceneNames(): string[] {
   return [...scenes.keys()];
+}
+
+/**
+ * The `window.__setQuality` hook of a scene page: switches the renderer's tier, and rejects anything
+ * that is not a tier name with a clear error (instead of failing inside the renderer).
+ */
+export function qualityHook(renderer: { setQuality(q: QualityId): void }): (q: string) => void {
+  return (q) => {
+    if (!(QUALITY_IDS as readonly string[]).includes(q)) throw new Error(`__setQuality: unknown quality "${q}" (known: ${QUALITY_IDS.join(', ')})`);
+    renderer.setQuality(q as QualityId);
+  };
+}
+
+/**
+ * Back-to-back frame timing for `npm run shot -- --frame-time`: each frame is followed by a 1-pixel
+ * readPixels so the GPU work is inside the measurement. A plausibility number, not a guard: it is
+ * noisy, more so on software GL.
+ */
+export function frameBench(renderer: Pick<Renderer, 'render' | 'gl'>): (frames: number) => number {
+  const px = new Uint8Array(4);
+  return (frames) => {
+    const g = renderer.gl.getContext();
+    const t0 = performance.now();
+    for (let i = 0; i < frames; i++) {
+      renderer.render();
+      g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px);
+    }
+    return (performance.now() - t0) / frames;
+  };
 }
 
 export async function runScene(name: string, ctx: SceneContext): Promise<RunningScene> {
@@ -97,11 +129,14 @@ export async function runScene(name: string, ctx: SceneContext): Promise<Running
     win.__stats = renderer.getStats();
     if (first) {
       first = false;
-      win.__setQuality = (q) => renderer.setQuality(q);
+      win.__setQuality = setQuality;
+      win.__benchFrames = bench;
       win.__ready = true;
       ctx.onFirstFrame?.();
     }
   };
+  const setQuality = qualityHook(renderer);
+  const bench = frameBench(renderer);
   let stopLoop: (() => void) | null = startFrameLoop(win, frame);
   const offContext = renderer.onContextChange((lost) => {
     if (lost) {
@@ -119,6 +154,9 @@ export async function runScene(name: string, ctx: SceneContext): Promise<Running
       stopLoop = null;
       offContext();
       detach();
+      // The hook holds the renderer: drop it so the disposed renderer is not kept or switched.
+      if (win.__setQuality === setQuality) delete win.__setQuality;
+      if (win.__benchFrames === bench) delete win.__benchFrames;
       setup.dispose?.();
       renderer.dispose();
     },

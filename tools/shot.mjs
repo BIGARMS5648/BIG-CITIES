@@ -1,8 +1,10 @@
 // Screenshot of a scene: npm run shot -- <scene> [--quality low|medium|high|ultra] [--pose <name>] [--res 0.5]
 //                                          [--size 1600x900] [--out <file>] [--dominant] [--then-quality <tier>]
-//                                          [--query "k=v&k2=v2"] [--wait <global>]
+//                                          [--query "k=v&k2=v2"] [--wait <global>] [--frame-time [batches]]
 // --then-quality switches the tier at runtime (renderer.setQuality) after the first frame and
 // waits two frames before the shot.
+// --frame-time [batches] renders batches of 30 frames back to back (each GPU-synced) and prints
+// ms per frame: median, min, max. A plausibility measurement, not a guard (noisy, software GL more so).
 // Builds dist/ when it is missing or older than the sources, serves it with `vite preview` on a free
 // port, opens `?scene=<scene>` (plus the --query parameters) in headless Chromium, waits for
 // window.__ready (and, with --wait, until window[<global>] is set, which it prints), saves
@@ -15,7 +17,7 @@ import { dominantColor } from './dominant.mjs';
 import { root, startPreview } from './lib/preview.mjs';
 
 function parseArgs(argv) {
-  const opts = { scene: null, quality: 'high', pose: null, res: null, size: [1600, 900], out: null, dominant: false, query: null, wait: null, thenQuality: null };
+  const opts = { scene: null, quality: 'high', pose: null, res: null, size: [1600, 900], out: null, dominant: false, query: null, wait: null, thenQuality: null, frameTime: 0 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -31,6 +33,7 @@ function parseArgs(argv) {
     else if (a === '--query') opts.query = next();
     else if (a === '--wait') opts.wait = next();
     else if (a === '--then-quality') opts.thenQuality = next();
+    else if (a === '--frame-time') opts.frameTime = /^\d+$/.test(argv[i + 1] ?? '') ? Number(argv[++i]) : 5;
     else if (a === '--size') {
       const m = /^(\d+)x(\d+)$/.exec(next());
       if (!m) throw new Error('--size must look like 1600x900');
@@ -102,6 +105,15 @@ async function main() {
     fs.mkdirSync(path.dirname(out), { recursive: true });
     await page.screenshot({ path: out });
     const stats = await page.evaluate(() => window.__stats ?? null);
+    if (opts.frameTime > 0) {
+      const ms = await page.evaluate((n) => {
+        window.__benchFrames(10); // warm-up
+        return Array.from({ length: n }, () => window.__benchFrames(30));
+      }, opts.frameTime);
+      ms.sort((a, b) => a - b);
+      const f = (v) => v.toFixed(2);
+      console.log(`shot: frame time ms median ${f(ms[ms.length >> 1])} min ${f(ms[0])} max ${f(ms[ms.length - 1])} (${opts.frameTime}×30 frames)`);
+    }
     console.log(`shot: ${path.relative(root, out)} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
     console.log(`shot: stats ${JSON.stringify(stats)}`);
     if (opts.dominant) {
