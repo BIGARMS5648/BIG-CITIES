@@ -330,6 +330,11 @@ function meanDiff(a, b) {
   return s / ((pa.data.length / 4) * 3);
 }
 
+/** How much red stands out of a pixel: R minus the larger of G and B (0..255; negative when not red). */
+const redness = (c) => c[0] - Math.max(c[1], c[2]);
+/** The redness every tile of a refused plan's marks reaches at the default pose (calibrated in fix round 2 of task 12B). */
+const RED_MIN = 60;
+
 /** The page clip around screen points (a margin of `m` CSS px). */
 const clipAround = (pts, m) => {
   const x = Math.round(Math.min(...pts.map((p) => p.x)) - m), y = Math.round(Math.min(...pts.map((p) => p.y)) - m);
@@ -349,6 +354,13 @@ async function toolChecks(browser, base) {
     return false;
   };
   const select = (id) => page.evaluate((id) => window.__game.tools.select(id), id);
+  /** Pretends the city has `m` (null: its real balance again), as the tools read it (host.lastStats().money). */
+  const setMoney = (m) =>
+    page.evaluate((m) => {
+      const h = window.__game.host;
+      window.__realStats ??= h.lastStats;
+      h.lastStats = m === null ? window.__realStats : () => ({ ...(window.__realStats.call(h) ?? {}), money: m });
+    }, m);
   /** Waits until the mirror's road count is no longer `n` (a command's delta arrived); false on timeout. */
   const roadsChange = async (n, ms = 8000) => {
     for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) if ((await roadCount()) !== n) return true;
@@ -393,6 +405,7 @@ async function toolChecks(browser, base) {
     await select('road.highway');
     await dragTiles(page, run.from, run.to, { release: false });
     await frames(page, 3);
+    const highwayDraws = await drawsNow();
     const highwayClip = await page.screenshot({ clip: runClip });
     await page.keyboard.press('Escape');
     await page.mouse.up();
@@ -401,19 +414,35 @@ async function toolChecks(browser, base) {
     await frames(page, 3);
     const groundPx = await patchMeans(page, mids);
     const groundClip = await page.screenshot({ clip: runClip });
+    // The same run when the city cannot pay for it: every tile could be built (no failing tile), so the
+    // plan as a whole must read refused, red on every tile, not a faint road (fix round 2 of task 12B).
+    await setMoney(50);
+    await dragTiles(page, run.from, run.to, { release: false });
+    const poorDraws = await drawsNow();
+    const poorHint = await hint();
+    const poorPx = await patchMeans(page, mids, 2);
+    await shot('no-money');
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await setMoney(null);
     const h0 = await hash(page), n0 = await roadCount();
     await dragTiles(page, run.from, run.to, { release: false });
     const dragDraws = await drawsNow();
     const during = await hint();
     const okGhost = await ghostShown(page, 'ok');
     const streetClip = await page.screenshot({ clip: runClip });
+    const okPx = await patchMeans(page, mids, 2);
     check('p. street drag: the hint shows the length and the cost while dragging', during?.ok === true && during.textKey === 'hint.road' && during.cost === run.cost && during.params?.n === 8, JSON.stringify(during));
     const covered = Array.from({ length: 8 }, (_, i) => runTile(i)).filter(([x, z]) => okGhost.shown.some((p) => p.id !== okGhost.slab && Math.floor(p.x) === x && Math.floor(p.z) === z));
     check('p. street drag: the preview is drawn, a road piece on every tile of the run, nothing refused', dragDraws['road-ghost-ok'] > 0 && dragDraws['road-ghost-bad'] === 0 && dragDraws['road-ghost-fail'] === 0 && covered.length === 8, `${covered.length}/8 tiles; ${JSON.stringify(dragDraws)}`);
     const typeDiff = meanDiff(streetClip, highwayClip), previewDiff = meanDiff(streetClip, groundClip);
     // Measured at the default pose (fix round 1 of task 12B): built roads 0.20 of their contrast with the
-    // ground, the previews 0.17; the old glowing white previews 0.03.
-    check('p. street vs highway preview: they differ on screen (over a tenth of the preview\'s contrast with the bare ground)', typeDiff > 0.1 * previewDiff && previewDiff > 4, `mean |street − highway| ${typeDiff.toFixed(2)}, |street − ground| ${previewDiff.toFixed(2)} (per channel, 0–255, over the run)`);
+    // ground, the previews 0.17; the old glowing white previews 0.03. Both previews must be buildable
+    // ones (a refused highway would differ for the wrong reason).
+    const highwayOk = highwayDraws['road-ghost-ok'] > 0 && highwayDraws['road-ghost-bad'] === 0 && highwayDraws['road-ghost-deny'] === 0;
+    check('p. street vs highway preview: both buildable, they differ on screen (over a tenth of the preview\'s contrast with the bare ground)', highwayOk && typeDiff > 0.1 * previewDiff && previewDiff > 4, `mean |street − highway| ${typeDiff.toFixed(2)}, |street − ground| ${previewDiff.toFixed(2)} (per channel, 0–255, over the run); highway drag ${JSON.stringify(highwayDraws)}`);
+    const fmtPx = (cs) => cs.map((c) => c.map(Math.round).join(',')).join(' ');
+    check('p. street drag the city cannot pay for: err.noMoney, red on every tile; the same drag it can pay for is not red', poorHint?.textKey === 'err.noMoney' && poorDraws['road-ghost-deny'] > 0 && poorDraws['road-ghost-fail'] === 0 && poorDraws['road-ghost-ok'] === 0 && poorPx.length === 4 && poorPx.every((c) => redness(c) > RED_MIN) && okPx.every((c) => redness(c) < RED_MIN / 4), `no money ${fmtPx(poorPx)} | can pay ${fmtPx(okPx)} | bare ${fmtPx(groundPx)}; ${JSON.stringify(poorHint)}; ${JSON.stringify(poorDraws)}`);
     await shot('drag');
     await page.mouse.up();
     const built = await roadsChange(n0);
@@ -445,12 +474,10 @@ async function toolChecks(browser, base) {
       const passPts = (await Promise.all(bad.plan.filter((t) => t.valid).map((t) => pointOnScreen(page, t.x + 0.5, t.q * 0.25 + 0.02, t.z + 0.5)))).filter(Boolean);
       const failPts = (await Promise.all(marks.shown.map((p) => pointOnScreen(page, p.x, p.y, p.z)))).filter(Boolean);
       const passPx = await patchMeans(page, passPts, 2), failPx = await patchMeans(page, failPts, 2);
-      const red = (c) => c[0] - Math.max(c[1], c[2]);
       const gap = Math.min(...failPx.flatMap((f) => passPx.map((p) => Math.hypot(f[0] - p[0], f[1] - p[1], f[2] - p[2]))));
-      const fmt = (cs) => cs.map((c) => c.map(Math.round).join(',')).join(' ');
       // Measured at the default pose (fix round 1 of task 12B): before, passing (233,105,59) against
       // failing (244,79,60), a gap of about 28; after, a gap over 130.
-      check('p. refused drag: every failing tile is marked and reads apart from every passing tile on screen (red marker vs muted road)', marked.length === failing.length && passPx.length > 0 && failPx.length > 0 && gap > 60 && failPx.every((c) => red(c) > 90), `${marked.length}/${failing.length} failing tiles marked; pass ${fmt(passPx)} | fail ${fmt(failPx)}; nearest gap ${gap.toFixed(0)}`);
+      check('p. refused drag: every failing tile is marked and reads apart from every passing tile on screen (red marker vs muted road)', marked.length === failing.length && passPx.length > 0 && failPx.length > 0 && gap > 60 && failPx.every((c) => redness(c) > 90), `${marked.length}/${failing.length} failing tiles marked; pass ${fmtPx(passPx)} | fail ${fmtPx(failPx)}; nearest gap ${gap.toFixed(0)}`);
       await shot('refused');
       await page.mouse.up();
       await sleep(800);
@@ -506,6 +533,19 @@ async function toolChecks(browser, base) {
     if (!rb) check('p. roundabout: a free spot near the screen centre', false, 'none found');
     else {
       const p = await tileOnScreen(page, rb.x, rb.z);
+      // First as if the city could not pay for it: the muted ring, its nine tiles red.
+      const rbPts = [];
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) rbPts.push(await tileOnScreen(page, rb.x + dx, rb.z + dz));
+      await setMoney(50);
+      await page.mouse.move(p.x, p.y);
+      const poorRb = await drawsNow();
+      const poorRbHint = await hint();
+      const poorRbPx = await patchMeans(page, rbPts.filter(Boolean), 2);
+      await shot('roundabout-no-money');
+      await setMoney(null);
+      await page.mouse.move(2, 2); // the tool replans on the next tile it hovers
+      await frames(page, 2);
+      check('p. roundabout the city cannot pay for: err.noMoney, red on its nine tiles', poorRbHint?.textKey === 'err.noMoney' && poorRb['road-ghost-deny'] > 0 && poorRb['road-ghost-ok'] === 0 && poorRbPx.length === 9 && poorRbPx.every((c) => redness(c) > RED_MIN), `${fmtPx(poorRbPx)}; ${JSON.stringify(poorRbHint)}; ${JSON.stringify(poorRb)}`);
       await page.mouse.move(p.x, p.y);
       const rbDraws = await drawsNow();
       const hr = await hint();

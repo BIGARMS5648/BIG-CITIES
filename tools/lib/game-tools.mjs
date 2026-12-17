@@ -95,7 +95,7 @@ export function pointOnScreen(page, x, y, z) {
 }
 
 /**
- * What the road previews show in style `tint` ('ok', 'bad', 'fail', 'remove', 'under'): { id, x, y, z }
+ * What the road previews show in style `tint` ('ok', 'bad', 'fail', 'deny', 'remove', 'under'): { id, x, y, z }
  * per instance, and `slab`, the model id of the tile slabs (GhostLayer.addTile).
  */
 export const ghostShown = (page, tint) =>
@@ -123,7 +123,7 @@ export const piecesAt = (page, x, z) =>
  */
 export const countDraws = (page) =>
   page.evaluate(() => {
-    const names = ['roads', 'road-props', 'road-ghost-ok', 'road-ghost-bad', 'road-ghost-fail', 'road-ghost-remove', 'road-ghost-under'];
+    const names = ['roads', 'road-props', 'road-ghost-ok', 'road-ghost-bad', 'road-ghost-fail', 'road-ghost-deny', 'road-ghost-remove', 'road-ghost-under'];
     window.__drawn = Object.fromEntries(names.map((n) => [n, 0]));
     for (const n of names) {
       const o = window.__game.renderer.scene.getObjectByName(n);
