@@ -35,7 +35,7 @@ describe('loadSettings', () => {
 
   test('a full round trip of every field', () => {
     const store = memoryStore();
-    const s: Settings = { locale: 'en', quality: 'low', uiScale: 1.25, volumes: { master: 1, music: 0.1, ambience: 0.2, sfx: 0.3, ui: 0.4 }, edgeScroll: true, autosaveMin: 0, palette: 'cb', keys: { ...DEFAULT_KEYS, pause: 'KeyP', bulldoze: 'Delete' } };
+    const s: Settings = { locale: 'en', quality: 'low', renderScale: 0.75, uiScale: 1.25, volumes: { master: 1, music: 0.1, ambience: 0.2, sfx: 0.3, ui: 0.4 }, edgeScroll: true, autosaveMin: 0, palette: 'cb', keys: { ...DEFAULT_KEYS, pause: 'KeyP', bulldoze: 'Delete' } };
     saveSettings(s, store);
     expect(loadSettings(store)).toEqual(s);
   });
@@ -50,6 +50,8 @@ describe('sanitizeSettings: each field falls back alone', () => {
     ['locale unknown', { locale: 'fr' }, 'locale'],
     ['locale wrong type', { locale: 1 }, 'locale'],
     ['quality unknown', { quality: 'extreme' }, 'quality'],
+    ['renderScale not a choice', { renderScale: 0.6 }, 'renderScale'],
+    ['renderScale string', { renderScale: '0.5' }, 'renderScale'],
     ['uiScale below range', { uiScale: 0.8 }, 'uiScale'],
     ['uiScale above range', { uiScale: 1.31 }, 'uiScale'],
     ['uiScale NaN', { uiScale: Number.NaN }, 'uiScale'],
@@ -107,4 +109,14 @@ describe('sanitizeSettings: each field falls back alone', () => {
 describe('isBinding', () => {
   test.each(['Space', 'KeyA', 'Digit0', 'F5', 'F12', 'Ctrl+KeyZ', 'Ctrl+Shift+KeyZ', 'Shift+Alt+Digit3', 'Escape', 'Numpad5'])('%s is a binding', (k) => expect(isBinding(k)).toBe(true));
   test.each(['', 'a', 'KeyAA', 'Shift+Ctrl+KeyZ', 'F13', 'Ctrl+', 'Meta+KeyA', 'MouseLeft'])('%s is not', (k) => expect(isBinding(k)).toBe(false));
+});
+
+describe('renderScale', () => {
+  test('settings saved before render resolution existed load with 100 %', () => {
+    const { renderScale: _omit, ...old } = { ...DEFAULT_SETTINGS, renderScale: 0.5 };
+    expect(sanitizeSettings({ ...old, quality: 'high' })).toMatchObject({ renderScale: 1, quality: 'high' });
+  });
+  test.each([1, 0.75, 0.5])('%s is kept', (v) => {
+    expect(sanitizeSettings({ renderScale: v }).renderScale).toBe(v);
+  });
 });

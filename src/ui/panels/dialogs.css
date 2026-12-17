@@ -25,7 +25,7 @@
   scrollbar-width: thin;
 }
 .hud-settings {
-  min-height: min(calc(352 * var(--u)), calc(100vh - 280 * var(--u)));
+  min-height: min(calc(240 * var(--u)), calc(100vh - 280 * var(--u)));
 }
 .hud-modal__foot {
   display: flex;

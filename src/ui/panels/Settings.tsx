@@ -6,7 +6,7 @@ import { Slider } from '../kit/Slider';
 import { Toggle } from '../kit/Toggle';
 import { cx } from '../kit/cx';
 import { playUi } from '../kit/sound';
-import { ACTION_IDS, AUTOSAVE_CHOICES, BUSES, CAMERA_KEYS, DEFAULT_KEYS, QUALITIES, UI_SCALE_MAX, UI_SCALE_MIN, type ActionId } from '../../settings/settings';
+import { ACTION_IDS, AUTOSAVE_CHOICES, BUSES, CAMERA_KEYS, DEFAULT_KEYS, QUALITIES, RENDER_SCALES, UI_SCALE_MAX, UI_SCALE_MIN, type ActionId } from '../../settings/settings';
 import { bindingOf, findConflict, keyCaps, keyLabel, rebind, type Conflict } from '../keys';
 import { useUi } from '../state';
 import { Segmented, SettingRow } from './Fields';
@@ -36,9 +36,17 @@ function Graphics() {
   const { game } = useUi();
   const s = game.settings.value;
   return (
-    <SettingRow label={t('set.quality')} hint={t('set.quality.hint')}>
-      <Segmented label={t('set.quality')} value={s.quality} onChange={(quality) => game.updateSettings({ quality })} choices={QUALITIES.map((q) => ({ value: q, label: t(`set.quality.${q}`) }))} />
-    </SettingRow>
+    <>
+      <SettingRow label={t('set.quality')} hint={t('set.quality.hint')}>
+        <Segmented label={t('set.quality')} value={s.quality} onChange={(quality) => game.updateSettings({ quality })} choices={QUALITIES.map((q) => ({ value: q, label: t(`set.quality.${q}`) }))} />
+      </SettingRow>
+      <SettingRow label={t('set.render')} hint={t('set.render.hint')}>
+        <Segmented label={t('set.render')} value={s.renderScale} onChange={(renderScale) => game.updateSettings({ renderScale })} choices={RENDER_SCALES.map((r) => ({ value: r, label: `${r * 100}%` }))} />
+      </SettingRow>
+      <SettingRow label={t('set.uiScale')} hint={t('set.uiScale.hint')}>
+        <Slider aria-label={t('set.uiScale')} value={Math.round(s.uiScale * 100)} min={UI_SCALE_MIN * 100} max={UI_SCALE_MAX * 100} step={5} ticks={10} onChange={(v) => game.updateSettings({ uiScale: v / 100 })} format={(v) => `${v}%`} />
+      </SettingRow>
+    </>
   );
 }
 
@@ -63,9 +71,6 @@ function GameTab() {
     <>
       <SettingRow label={t('set.lang')}>
         <Segmented label={t('set.lang')} value={s.locale} onChange={(locale) => game.updateSettings({ locale })} choices={[{ value: 'ko', label: t('set.lang.ko') }, { value: 'en', label: t('set.lang.en') }]} />
-      </SettingRow>
-      <SettingRow label={t('set.uiScale')}>
-        <Slider aria-label={t('set.uiScale')} value={Math.round(s.uiScale * 100)} min={UI_SCALE_MIN * 100} max={UI_SCALE_MAX * 100} step={5} ticks={10} onChange={(v) => game.updateSettings({ uiScale: v / 100 })} format={(v) => `${v}%`} />
       </SettingRow>
       <SettingRow label={t('set.autosave')}>
         <Segmented label={t('set.autosave')} value={s.autosaveMin} onChange={(autosaveMin) => game.updateSettings({ autosaveMin })} choices={AUTOSAVE_CHOICES.map((m) => ({ value: m, label: m === 0 ? t('set.autosave.off') : t('set.autosave.min', { n: m }) }))} />

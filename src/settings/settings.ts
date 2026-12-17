@@ -38,6 +38,8 @@ export const CAMERA_KEYS: readonly { id: 'pan' | 'turn' | 'zoom'; keys: readonly
   { id: 'zoom', keys: ['Equal', 'Minus'] },
 ];
 
+export type RenderScale = 1 | 0.75 | 0.5;
+export const RENDER_SCALES: readonly RenderScale[] = [1, 0.75, 0.5];
 export const AUTOSAVE_CHOICES: readonly number[] = [0, 5, 10, 15, 30];
 export const UI_SCALE_MIN = 0.85;
 export const UI_SCALE_MAX = 1.3;
@@ -45,6 +47,8 @@ export const UI_SCALE_MAX = 1.3;
 export interface Settings {
   locale: Locale;
   quality: Quality;
+  /** Share of the screen resolution the 3D view renders at (the UI stays sharp). Older saves default to 1. */
+  renderScale: RenderScale;
   /** 0.85 .. 1.3 */
   uiScale: number;
   /** Slider positions 0..1 per bus. */
@@ -60,6 +64,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   locale: 'ko',
   quality: 'auto',
+  renderScale: 1,
   uiScale: 1,
   volumes: { master: 0.8, music: 0.6, ambience: 0.6, sfx: 0.8, ui: 0.7 },
   edgeScroll: false,
@@ -95,6 +100,7 @@ export function sanitizeSettings(raw: unknown): Settings {
   return {
     locale: r.locale === 'ko' || r.locale === 'en' ? r.locale : d.locale,
     quality: QUALITIES.includes(r.quality as Quality) ? (r.quality as Quality) : d.quality,
+    renderScale: RENDER_SCALES.includes(r.renderScale as RenderScale) ? (r.renderScale as RenderScale) : d.renderScale,
     uiScale: typeof r.uiScale === 'number' && r.uiScale >= UI_SCALE_MIN && r.uiScale <= UI_SCALE_MAX ? r.uiScale : d.uiScale,
     volumes: Object.fromEntries(BUSES.map((b) => [b, unit(vol[b], d.volumes[b])])) as Record<Bus, number>,
     edgeScroll: typeof r.edgeScroll === 'boolean' ? r.edgeScroll : d.edgeScroll,
