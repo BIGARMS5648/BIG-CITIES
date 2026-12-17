@@ -475,4 +475,14 @@ describe('undo and redo against buildings that grew since', () => {
     expect(c.sim.city.state.lives.get(b.id)!.abandoned).toBe(0);
   });
 
+  test('a frontier tile without a lot is skipped and re-evaluated instead of stopping the simulation', () => {
+    const c = strip(6, Zone.ResLow, { oneSide: true });
+    // Reserve the zoned row behind the recorder's back: the frontier still calls it open.
+    const row = [0, 1, 2, 3, 4, 5].map((x) => c.m.idx(x, 0));
+    for (const i of row) c.sim.world.reserved[i] = 1;
+    expect(row.some((i) => c.sim.city.frontier.open[i] !== 0)).toBe(true);
+    expect(() => run(c, 200)).not.toThrow();
+    expect(all(c.sim)).toHaveLength(0);
+    expect(row.every((i) => c.sim.city.frontier.open[i] === 0)).toBe(true);
+  });
 });

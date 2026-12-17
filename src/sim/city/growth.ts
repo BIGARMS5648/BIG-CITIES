@@ -196,6 +196,11 @@ export class Frontier {
     return -1;
   }
 
+  /** Re-evaluates one tile now. */
+  refresh(i: TileIndex): void {
+    this.set(i);
+  }
+
   private set(i: TileIndex): void {
     const now = hasLot(this.w, i, this.roads) ? this.w.zone[i] : 0;
     const was = this.open[i];
@@ -318,7 +323,12 @@ export class City implements CityCtx {
       const t = frontier.next(state.cursors[k], zones);
       if (t < 0) return;
       const lots = lotCandidates(this.world, t, this.rec.roadCount);
-      if (!lots.length) throw new Error(`City: frontier tile ${t} has no lot (frontier out of date)`);
+      if (!lots.length) {
+        // The frontier is out of date here (a bug; the tests' invariant checker compares it with a
+        // full rescan). In the running game, re-evaluate the tile and go on rather than stop the sim.
+        frontier.refresh(t);
+        continue;
+      }
       const pick = lots.length === 1 || state.rng.next() < GROWTH.largestLotChance ? 0 : 1 + state.rng.int(lots.length - 1);
       startBuilding(this, lots[pick]);
       state.cursors[k] = (t + GROWTH.cursorStride) % N;
