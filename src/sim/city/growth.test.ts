@@ -1,0 +1,234 @@
+import { describe, expect, test } from 'vitest';
+import { Sim } from '../sim';
+import { Rng } from '../rng';
+import { MAP_H, MAP_W, START_PARCEL, Water, Zone, parcelOf, tileIdx } from '../types';
+import type { Command } from '../protocol';
+import { World } from '../world';
+import { ROAD_ERROR_KEYS } from '../roads/placement';
+import { BUILDING_BY_ID } from '../../content/buildings';
+import { DefaultCityEnv, type ZoneKind } from './env';
+import { Frontier } from './growth';
+import { accessValid, hasRoadAt, lotTiles } from './lots';
+import { ZONE_ERROR_KEYS } from './zones';
+
+const N = MAP_W * MAP_H;
+
+/** Checks every city invariant; throws with `where` on the first violation. */
+function checkInvariants(sim: Sim, where: string): void {
+  const w = sim.world;
+  const fail = (msg: string): never => { throw new Error(`${where}: ${msg}`); };
+  let lotTileCount = 0;
+  for (const b of w.buildings.values()) {
+    const def = BUILDING_BY_ID.get(b.def) ?? fail(`building ${b.id} has unknown def ${b.def}`);
+    if (def.w !== b.w || def.d !== b.d || def.level !== b.level) fail(`building ${b.id} does not match its def`);
+    const tiles = lotTiles(b);
+    const level = w.height[tiles[0]];
+    for (const i of tiles) {
+      if (w.buildingAt[i] !== b.id) fail(`buildingAt[${i}] = ${w.buildingAt[i]}, building ${b.id} (lots overlap or are stale)`);
+      if (w.zone[i] !== def.zone) fail(`building ${b.id} tile ${i} zone ${w.zone[i]} ≠ ${def.zone}`);
+      if (w.height[i] !== level || w.water[i] !== Water.None || !w.isOwned(i) || w.reserved[i] !== 0 || hasRoadAt(w, i)) {
+        fail(`building ${b.id} tile ${i} breaks the lot rules`);
+      }
+      lotTileCount++;
+    }
+    if (b.state !== 'abandoned' && !accessValid(w, b)) fail(`building ${b.id} (${b.state}) has no valid access`);
+    if (!sim.city.state.lives.has(b.id)) fail(`building ${b.id} has no timers`);
+  }
+  let built = 0;
+  for (let i = 0; i < N; i++) if (w.buildingAt[i] !== 0) built++;
+  if (built !== lotTileCount) fail(`buildingAt has ${built} tiles, lots ${lotTileCount}`);
+  if (sim.city.state.lives.size !== w.buildings.size) fail('timers of buildings that do not exist');
+  const roads = new Uint8Array(N);
+  for (const p of w.roads.values()) roads[p.idx]++;
+  const rc = sim.rec.roadCount;
+  for (let i = 0; i < N; i++) if (rc[i] !== roads[i]) fail(`roadCount[${i}] = ${rc[i]}, actual ${roads[i]}`);
+  const fresh = new Frontier(w, roads);
+  fresh.rescan();
+  const open = sim.city.frontier.open;
+  for (let i = 0; i < N; i++) if (open[i] !== fresh.open[i]) fail(`frontier[${i}] = ${open[i]}, rescan ${fresh.open[i]}`);
+}
+
+/** The first flat, dry, road-free size×size block of the start parcel (row-major scan). */
+function flatBlock(sim: Sim, size: number): { x: number; z: number } {
+  const w = sim.world;
+  for (let z = 0; z + size <= MAP_H; z++) {
+    for (let x = 0; x + size <= MAP_W; x++) {
+      if (parcelOf(tileIdx(x, z)) !== START_PARCEL || parcelOf(tileIdx(x + size - 1, z + size - 1)) !== START_PARCEL) continue;
+      const level = w.height[tileIdx(x, z)];
+      let ok = true;
+      for (let dz = 0; dz < size && ok; dz++) {
+        for (let dx = 0; dx < size && ok; dx++) {
+          const i = tileIdx(x + dx, z + dz);
+          ok = w.height[i] === level && w.water[i] === Water.None && !hasRoadAt(w, i);
+        }
+      }
+      if (ok) return { x, z };
+    }
+  }
+  throw new Error(`no flat ${size}×${size} block in the start parcel`);
+}
+
+/** Streets every 6 tiles over a 13×13 block, zoned residential / commercial / industrial. */
+function townCommands(sim: Sim): Command[] {
+  const { x, z } = flatBlock(sim, 13);
+  const cmds: Command[] = [];
+  for (const k of [0, 6, 12]) {
+    cmds.push({ t: 'road.build', type: 'street', from: tileIdx(x, z + k), to: tileIdx(x + 12, z + k), mode: 'auto' });
+    cmds.push({ t: 'road.build', type: 'street', from: tileIdx(x + k, z), to: tileIdx(x + k, z + 12), mode: 'auto' });
+  }
+  cmds.push({ t: 'zone.paint', zone: Zone.ResLow, x0: x, z0: z, x1: x + 12, z1: z + 12 });
+  cmds.push({ t: 'zone.paint', zone: Zone.ComLow, x0: x + 7, z0: z, x1: x + 12, z1: z + 5 });
+  cmds.push({ t: 'zone.paint', zone: Zone.Industry, x0: x + 7, z0: z + 7, x1: x + 12, z1: z + 12 });
+  return cmds;
+}
+
+const valley = new Sim({ seed: 4, preset: 'valley', sandbox: true });
+const valleySave = valley.save();
+
+describe('city determinism and saves', () => {
+  test('the same commands give the same city (command replay)', () => {
+    const run = () => {
+      const s = Sim.load(valleySave);
+      for (const c of townCommands(s)) expect(s.apply(c), c.t).toMatchObject({ ok: true });
+      for (let i = 0; i < 3000; i++) s.step();
+      return s;
+    };
+    const a = run(), b = run();
+    expect(a.world.buildings.size).toBeGreaterThan(20);
+    expect(b.hash()).toBe(a.hash());
+    checkInvariants(a, 'replay');
+  });
+
+  test.each([3000, 300])('%i ticks of growth, save → load → 3,000 more ticks on both: equal hashes', (before) => {
+    const a = Sim.load(valleySave);
+    for (const c of townCommands(a)) a.apply(c);
+    for (let i = 0; i < before; i++) a.step();
+    // 300 ticks: saved in the middle of construction; 3000 ticks: a finished town.
+    expect([...a.world.buildings.values()].some((b) => b.state === 'building')).toBe(before < 1440);
+    const b = Sim.load(structuredClone(a.save()));
+    expect(b.hash()).toBe(a.hash());
+    for (let i = 0; i < 3000; i++) { a.step(); b.step(); }
+    expect(b.hash()).toBe(a.hash());
+    checkInvariants(b, 'after load');
+  });
+
+  test('the hash covers the city state', () => {
+    const a = Sim.load(valleySave);
+    const h = a.hash();
+    a.city.state.cursors[0]++;
+    expect(a.hash()).not.toBe(h);
+    a.city.state.cursors[0]--;
+    a.city.state.rng.next();
+    expect(a.hash()).not.toBe(h);
+  });
+
+  test('a loaded city rebuilds the same frontier as the one kept incrementally', () => {
+    const a = Sim.load(valleySave);
+    for (const c of townCommands(a)) a.apply(c);
+    for (let i = 0; i < 400; i++) a.step();
+    const b = Sim.load(a.save());
+    expect(b.city.frontier.open).toEqual(a.city.frontier.open);
+  });
+});
+
+/** Command outcomes a random edit may legitimately be refused with; anything else fails the test. */
+const LEGAL_REFUSALS = new Set<string>([...ROAD_ERROR_KEYS, ...ZONE_ERROR_KEYS]);
+
+/** A sandbox city on a flat start parcel with a level-1 plateau and a pond. */
+function propertySim(): Sim {
+  const w = World.empty();
+  w.owned[START_PARCEL] = 1;
+  for (let z = 120; z < 130; z++) for (let x = 125; x < 138; x++) w.height[tileIdx(x, z)] = 1;
+  for (let z = 100; z < 104; z++) for (let x = 130; x < 134; x++) w.water[tileIdx(x, z)] = Water.Lake;
+  return new Sim({ seed: 9, preset: 'plains', sandbox: true }, { world: w, tick: 0, rng: new Rng(9), speed: 1, money: 0 });
+}
+
+/**
+ * A random edit inside the start parcel (96..143), roads, zones and bulldozing mixed; a third of
+ * the time aimed at a building (its access road bulldozed or re-typed, or the building itself).
+ */
+function randomEdit(r: Rng, sim: Sim): Command {
+  const at = () => 94 + r.int(52); // a little beyond the parcel too
+  const ids = [...sim.world.buildings.keys()];
+  if (ids.length && r.next() < 0.33) {
+    const b = sim.world.buildings.get(r.pick(ids))!;
+    const a = b.access % 65536, ax = a % MAP_W, az = Math.floor(a / MAP_W);
+    const k = r.next();
+    if (k < 0.5) return { t: 'bulldoze', x0: ax, z0: az, x1: ax + r.int(3), z1: az };
+    if (k < 0.8) return { t: 'road.build', type: r.pick(['highway', 'street', 'dirt'] as const), from: a, to: tileIdx(Math.min(MAP_W - 1, ax + 3), az), mode: 'auto' };
+    return { t: 'bulldoze', x0: b.x, z0: b.z, x1: b.x, z1: b.z };
+  }
+  const k = r.next();
+  if (k < 0.4) {
+    const x = at(), z = at(), len = 3 + r.int(14), side = 3 + r.int(8), horizontal = r.next() < 0.5;
+    const types = ['street', 'street', 'dirt', 'oneway', 'highway'] as const;
+    const type = r.pick(types);
+    const end = horizontal ? tileIdx(x + len, z) : tileIdx(x, z + len);
+    if (r.next() < 0.8) return { t: 'road.build', type, from: tileIdx(x, z), to: end, mode: 'auto' };
+    const to = horizontal ? tileIdx(x + len, z + side) : tileIdx(x + side, z + len); // an L through `end`
+    return { t: 'road.build', type, from: tileIdx(x, z), via: end, to, mode: 'auto' };
+  }
+  if (k < 0.8) {
+    const x = at(), z = at();
+    return { t: 'zone.paint', zone: r.int(7) as Zone, x0: x, z0: z, x1: x + r.int(12), z1: z + r.int(12) };
+  }
+  const x = at(), z = at();
+  return { t: 'bulldoze', x0: x, z0: z, x1: x + r.int(4), z1: z + r.int(4) };
+}
+
+describe('property: random edits, undo/redo and growth', () => {
+  test('invariants hold over 10,000 ticks; every burst of edits undoes to the hash before it', () => {
+    const sim = propertySim();
+    sim.env = new (class extends DefaultCityEnv {
+      override demand(k: ZoneKind) { return k === 'off' ? 0.5 : 0.9; }
+      override highDensityUnlocked() { return true; }
+    })();
+    const r = new Rng(12345);
+    let op = 0, ticks = 0, abandoned = 0;
+    const apply = (c: Command) => {
+      op++;
+      let res;
+      try { res = sim.apply(c); } catch (e) { throw new Error(`op ${op} ${JSON.stringify(c)} threw: ${String(e)}`, { cause: e }); }
+      if (!res.ok && !LEGAL_REFUSALS.has(res.reason ?? '')) throw new Error(`op ${op} ${JSON.stringify(c)} refused with ${res.reason}`);
+      return res;
+    };
+    /** K edits without ticks, then undo all (back to `before`), redo all (forward to `after`), check. */
+    const burst = (k: number) => {
+      sim.history.clear();
+      const before = sim.hash();
+      for (let i = 0; i < k; i++) apply(randomEdit(r, sim));
+      const after = sim.hash();
+      for (let u = sim.apply({ t: 'undo' }); u.ok; u = sim.apply({ t: 'undo' })) op++;
+      expect(sim.preview({ t: 'undo' }).reason, `op ${op}`).toBe('err.undo.empty');
+      expect(sim.hash(), `undo of the burst ending at op ${op}`).toBe(before);
+      checkInvariants(sim, `after undo, op ${op}`);
+      for (let u = sim.apply({ t: 'redo' }); u.ok; u = sim.apply({ t: 'redo' })) op++;
+      expect(sim.hash(), `redo of the burst ending at op ${op}`).toBe(after);
+      checkInvariants(sim, `after redo, op ${op}`);
+    };
+
+    // From the empty world: undo of everything restores the initial hash.
+    burst(40);
+    while (ticks < 10_000) {
+      const k = r.next();
+      if (k < 0.15) burst(3 + r.int(12));
+      else if (k < 0.25) { op++; sim.apply({ t: r.next() < 0.6 ? 'undo' : 'redo' }); }
+      else if (k < 0.6) apply(randomEdit(r, sim));
+      else {
+        const n = 20 + r.int(150);
+        for (let i = 0; i < n && ticks < 10_000; i++) {
+          sim.step();
+          ticks++;
+          abandoned += sim.takeEvents().filter((e) => e.t === 'building.abandoned').length;
+          if (ticks % 200 === 0) checkInvariants(sim, `tick ${ticks}, op ${op}`);
+        }
+      }
+    }
+    checkInvariants(sim, 'end');
+    const states = [...sim.world.buildings.values()].map((b) => b.state);
+    expect(states.filter((s) => s === 'active').length).toBeGreaterThan(30);
+    // Road edits cut some buildings off (inside commands) or undo removed their road (counted here).
+    abandoned += sim.takeEvents().filter((e) => e.t === 'building.abandoned').length;
+    expect(abandoned + states.filter((s) => s === 'abandoned').length).toBeGreaterThan(0);
+  }, 60_000);
+});

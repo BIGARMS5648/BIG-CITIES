@@ -19,7 +19,7 @@ import { PARCEL, PARCELS_PER_SIDE, Zone, roadKey, tileIdx, tileX, tileZ, type Bu
 import { MAX_LOT_SPAN } from '../../content/buildings';
 import { GROWTH, KIND_OF_ZONE, LEVEL_UP, LOCKED_ZONES, ZONE_KINDS, type ZoneKind } from '../../content/zones';
 import type { CityEnv } from './env';
-import { CityState, advanceConstruction, checkAccess, dailyCheck, startBuilding, type CityCtx, type CitySave } from './buildings';
+import { CityState, advanceConstruction, checkAccess, dailyCheck, defOf, startBuilding, type CityCtx, type CitySave } from './buildings';
 import { hasLot, lotCandidates } from './lots';
 
 const { DX, DZ, MAP_H, MAP_W } = T;
@@ -223,7 +223,10 @@ export class City implements CityCtx {
    */
   flush(): void {
     for (let c = this.rec.takeChanges(); c; c = this.rec.takeChanges()) {
-      for (const i of c.tiles) this.frontier.touch(i);
+      for (const i of c.tiles) {
+        this.frontier.touch(i);
+        this.keepZoneUnderBuilding(i);
+      }
       for (const p of c.parcels) {
         const px = (p % PARCELS_PER_SIDE) * PARCEL, pz = Math.floor(p / PARCELS_PER_SIDE) * PARCEL;
         for (let z = pz; z < pz + PARCEL; z++) for (let x = px; x < px + PARCEL; x++) this.frontier.touch(tileIdx(x, z));
@@ -232,6 +235,19 @@ export class City implements CityCtx {
       this.state.sync(this.world, c.buildings, this.tick);
       if (c.roadTiles.length) this.host.onRoadsChanged([...c.roadTiles].sort((a, b) => a - b));
     }
+  }
+
+  /**
+   * A building keeps its zone: an edit that rezoned a tile under it (only an undo of a paint that
+   * predates the building can) is put back. Painting itself never touches built tiles.
+   */
+  private keepZoneUnderBuilding(i: TileIndex): void {
+    const id = this.world.buildingAt[i];
+    if (id === 0) return;
+    const b = this.world.buildings.get(id);
+    if (!b) return;
+    const zone = defOf(b).zone;
+    if (this.world.zone[i] !== zone) this.rec.setLayer('zone', i, zone);
   }
 
   /**

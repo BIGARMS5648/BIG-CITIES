@@ -111,6 +111,23 @@ describe('zone.paint', () => {
     for (const x of built) expect(m.w.zone[m.idx(x, 0)]).toBe(Zone.ResLow);
   });
 
+  test('undoing a paint after buildings grew on it keeps the zone under the buildings', () => {
+    const { sim, m } = streetSim(blank(6, 3), 1, 6);
+    sim.history.clear();
+    paint(sim, m, Zone.ResLow, 0, 0, 5, 2);
+    for (let i = 0; i < 100; i++) sim.step();
+    const built = [...m.w.buildings.values()];
+    expect(built.length).toBeGreaterThan(0);
+    expect(sim.apply({ t: 'undo' }).ok).toBe(true);
+    for (let x = 0; x < 6; x++) {
+      for (const z of [0, 2]) {
+        const i = m.idx(x, z);
+        expect(m.w.zone[i], `${x},${z}`).toBe(m.w.buildingAt[i] ? Zone.ResLow : Zone.None);
+      }
+    }
+    expect(sim.apply({ t: 'redo' })).toEqual({ ok: false, reason: 'err.undo.stale' });
+  });
+
   test('every zone reason key and the city notification have ko and en strings', () => {
     for (const k of [...ZONE_ERROR_KEYS, 'notify.city.noRoadAccess']) {
       expect(ko, k).toHaveProperty([k]);

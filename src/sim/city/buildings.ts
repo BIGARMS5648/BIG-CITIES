@@ -151,10 +151,12 @@ export function removeBuilding(ctx: Pick<CityCtx, 'world' | 'rec' | 'emit'>, id:
   ctx.emit({ t: 'building.removed', ...at(b) });
 }
 
-/** Abandons a building now (no households or jobs; keeps its lot, def and level). */
+/**
+ * Abandons a building now (no households or jobs; keeps its lot, def and level). Timers stay as
+ * they are (`abandoned` is 0 for every building that is not abandoned; re-occupation resets the
+ * rest), so an undo that brings the building back active finds them unchanged.
+ */
 export function abandonBuilding(ctx: CityCtx, b: Building): void {
-  const life = ctx.state.lives.get(b.id);
-  if (life) Object.assign(life, { noUtil: 0, lowSat: 0, lowJobs: 0, noGoods: 0, abandoned: 0 });
   ctx.rec.setBuilding({ ...b, state: 'abandoned' });
   ctx.emit({ t: 'building.abandoned', ...at(b) });
 }
