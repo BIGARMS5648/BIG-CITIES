@@ -33,6 +33,36 @@ export const PALETTE_GRADE: Partial<Record<string, readonly GradeBand[]>> = {
 };
 
 /**
+ * The inside of a tunnel (linear RGB). `floor`: the carriageway inside a tunnel portal, the City Kit
+ * road's asphalt (city-kit-roads/road-straight), so the road runs on into the tunnel. `back`: the back
+ * wall the terrain puts behind a portal's opening (src/render/terrain/portals.ts), a dark neutral.
+ */
+export const TUNNEL_LOOK = {
+  floor: [0.132876, 0.147021, 0.215854],
+  back: [0.012, 0.0125, 0.0135],
+} as const;
+
+/**
+ * Colours of single models replaced outright, after their kit's grade (linear RGB; `from` is the colour
+ * as the kit ships it, matched within 1/512): for a part of one model the kit's bands get wrong.
+ * road-block-kit/tunnel-opening: its opening's floor is a dark navy that the kit's water band turns
+ * into a saturated blue (review of task 12B); it becomes the road surface.
+ */
+export const MODEL_RECOLOR: Partial<Record<string, readonly { from: readonly [number, number, number]; to: readonly [number, number, number] }[]>> = {
+  'road-block-kit/tunnel-opening': [{ from: [0.038209, 0.05127, 0.149966], to: TUNNEL_LOOK.floor }],
+};
+
+/** How close a shipped colour must be to a MODEL_RECOLOR `from` (per channel). */
+const RECOLOR_TOLERANCE = 1 / 512;
+
+/** The colour a model's vertex shows: MODEL_RECOLOR's replacement when one matches, else the kit's grade. */
+export function modelColor(id: string, kit: string, r: number, g: number, b: number): [number, number, number] {
+  for (const { from, to } of MODEL_RECOLOR[id] ?? [])
+    if (Math.abs(r - from[0]) <= RECOLOR_TOLERANCE && Math.abs(g - from[1]) <= RECOLOR_TOLERANCE && Math.abs(b - from[2]) <= RECOLOR_TOLERANCE) return [to[0], to[1], to[2]];
+  return gradeColor(kit, r, g, b);
+}
+
+/**
  * Water look (data for the water shader, on top of the graded water-tile colour): `shallow` tints the
  * water within about a tile of the bank, `deep` the open water away from it.
  */

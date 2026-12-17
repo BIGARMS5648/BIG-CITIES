@@ -7,6 +7,7 @@
 // a wall in the tunnel's dark behind the tile (the model's tunnel is open at its back).
 import { Color } from 'three';
 import type { AssetStore } from '../../assets/store';
+import { TUNNEL_LOOK } from '../../content/palette';
 import { ROAD_TILES } from '../../content/roadTiles';
 import type { WorldDelta } from '../../sim/delta';
 import { pieceKind } from '../../sim/roads/pieces';
@@ -55,22 +56,13 @@ export function portalModels(): string[] {
 }
 
 /**
- * What the terrain reads from the loaded portal models: each one's height (the cut's top), and the
- * darkest vertex colour among them (the inside of a tunnel; the back wall of an opening).
+ * What the terrain reads from the loaded portal models: each one's height (the cut's top), and, once
+ * one is loaded, the inside of a tunnel (the back wall of an opening): TUNNEL_LOOK.back.
  */
-export function portalLook(assets: Pick<AssetStore, 'has' | 'info' | 'geometry'>): { portals: Map<string, number>; tunnel: Color | undefined } {
+export function portalLook(assets: Pick<AssetStore, 'has' | 'info'>): { portals: Map<string, number>; tunnel: Color | undefined } {
   const ids = portalModels().filter((id) => assets.has(id));
   const portals = new Map(ids.map((id) => [id, assets.info(id).size[1]] as const));
-  let tunnel: Color | undefined, dark = Infinity;
-  for (const id of ids) {
-    const c = assets.geometry(id).getAttribute('color');
-    if (!c) continue;
-    for (let i = 0; i < c.count; i++) {
-      const lum = c.getX(i) + c.getY(i) + c.getZ(i);
-      if (lum < dark) [tunnel, dark] = [new Color(c.getX(i), c.getY(i), c.getZ(i)), lum];
-    }
-  }
-  return { portals, tunnel };
+  return { portals, tunnel: ids.length ? new Color(...TUNNEL_LOOK.back) : undefined };
 }
 
 /** The cuts of every tunnel portal in the world; `heights` maps a portal model to its height. */

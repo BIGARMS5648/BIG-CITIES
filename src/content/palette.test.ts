@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Color, SRGBColorSpace } from 'three';
-import { GHOST_LOOK, GHOST_TINT, gradeColor, gradeLinearArray, gradeWeight, PALETTE_GRADE, type GradeBand } from './palette';
+import { GHOST_LOOK, GHOST_TINT, TUNNEL_LOOK, gradeColor, gradeLinearArray, gradeWeight, PALETTE_GRADE, type GradeBand } from './palette';
 
 const band: GradeBand = { hue: [100, 140], fade: 20, shift: -30, sat: 0.8, val: 0.9 };
 
@@ -87,6 +87,16 @@ function hsvToLinear(h: number, s: number, v: number): [number, number, number] 
   const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   return [lin(f(5)), lin(f(3)), lin(f(1))];
 }
+
+describe('tunnel look', () => {
+  it('the floor of a portal is a grey road surface and the back of the opening a dark neutral, not navy or blue', () => {
+    const sat = (c: readonly number[]) => (Math.max(...c) - Math.min(...c)) / Math.max(...c);
+    // The City Kit carriageway (city-kit-roads/road-straight), so the road runs on into the tunnel.
+    expect(TUNNEL_LOOK.floor).toEqual([0.132876, 0.147021, 0.215854]);
+    expect(Math.max(...TUNNEL_LOOK.back)).toBeLessThanOrEqual(0.03);
+    expect(sat(TUNNEL_LOOK.back)).toBeLessThanOrEqual(0.2);
+  });
+});
 
 describe('road preview tints', () => {
   const hue = (hex: number) => new Color(hex).getHSL({ h: 0, s: 0, l: 0 }, SRGBColorSpace).h * 360; // the tints are sRGB

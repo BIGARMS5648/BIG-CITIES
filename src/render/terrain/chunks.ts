@@ -67,7 +67,7 @@ export interface TerrainKit {
   water: WaterKit;
   /** Height of each tunnel portal model (the cliff in front of a portal is left out up to its top, see portals.ts). */
   portals?: ReadonlyMap<string, number>;
-  /** The inside of a tunnel (the back wall of a portal opening): the darkest colour of the portal models. */
+  /** The inside of a tunnel (the back wall of a portal opening): TUNNEL_LOOK.back. */
   tunnel?: Color;
 }
 

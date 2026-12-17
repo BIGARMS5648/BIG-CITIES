@@ -1,5 +1,6 @@
 import { BufferGeometry, Float32BufferAttribute, type Mesh, MeshStandardMaterial } from 'three';
 import { describe, expect, it } from 'vitest';
+import { TUNNEL_LOOK } from '../../content/palette';
 import { ROAD_TILES } from '../../content/roadTiles';
 import { DeltaRecorder, type WorldDelta } from '../../sim/delta';
 import { commitRoad, planRoad } from '../../sim/roads/placement';
@@ -238,7 +239,7 @@ describe('TerrainLayer.markRoads', () => {
 });
 
 describe('portalLook', () => {
-  it('reads each loaded portal model\'s height and the darkest colour among them (the inside of a tunnel)', () => {
+  it('reads each loaded portal model\'s height; the inside of a tunnel is TUNNEL_LOOK.back once a portal model is loaded', () => {
     const geo = new BufferGeometry();
     geo.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
     geo.setAttribute('color', new Float32BufferAttribute([0.66, 0.55, 0.45, 0.04, 0.05, 0.15, 0.3, 0.3, 0.3], 3));
@@ -251,7 +252,7 @@ describe('portalLook', () => {
     const look = portalLook(assets);
     expect([...look.portals]).toEqual([[first, 0.55]]);
     for (const id of rest) expect(look.portals.has(id)).toBe(false);
-    expect(look.tunnel!.toArray()).toEqual([0.04, 0.05, 0.15].map(Math.fround));
+    expect(look.tunnel!.toArray()).toEqual([...TUNNEL_LOOK.back]);
     expect(portalLook({ ...assets, has: () => false }).tunnel).toBeUndefined();
   });
 });
