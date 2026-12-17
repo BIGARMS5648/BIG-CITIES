@@ -131,6 +131,27 @@ describe('city determinism and saves', () => {
   });
 });
 
+describe('frontier updates from ownership and terrain writes', () => {
+  test('a parcel losing ownership or a tile changing level closes the lots there, like a rescan', () => {
+    const sim = propertySim();
+    sim.env = new (class extends DefaultCityEnv { override demand() { return 0; } })();
+    expect(sim.apply({ t: 'road.build', type: 'street', from: tileIdx(100, 110), to: tileIdx(115, 110), mode: 'auto' }).ok).toBe(true);
+    expect(sim.apply({ t: 'zone.paint', zone: Zone.ResLow, x0: 100, z0: 109, x1: 115, z1: 111 }).ok).toBe(true);
+    sim.city.flush();
+    expect(sim.city.frontier.open[tileIdx(105, 109)]).toBe(Zone.ResLow);
+    sim.rec.setLayer('height', tileIdx(105, 109), 2);
+    sim.rec.setOwned(START_PARCEL, false);
+    sim.city.flush();
+    checkInvariants(sim, 'after ownership and terrain writes');
+    expect(sim.city.frontier.open.every((v) => v === 0)).toBe(true);
+    sim.rec.setOwned(START_PARCEL, true);
+    sim.city.flush();
+    checkInvariants(sim, 'after ownership returns');
+    expect(sim.city.frontier.open[tileIdx(105, 109)]).toBe(0); // still the wrong level
+    expect(sim.city.frontier.open[tileIdx(106, 109)]).toBe(Zone.ResLow);
+  });
+});
+
 /** Command outcomes a random edit may legitimately be refused with; anything else fails the test. */
 const LEGAL_REFUSALS = new Set<string>([...ROAD_ERROR_KEYS, ...ZONE_ERROR_KEYS]);
 
