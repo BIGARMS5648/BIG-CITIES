@@ -6,7 +6,7 @@ import { commitRoundabout, planRoundabout, ringTiles } from '../../sim/roads/pie
 import { commitRoad, planRoad } from '../../sim/roads/placement';
 import { testWorld, type TestMap } from '../../sim/roads/testWorld';
 import { Ctrl, Dir, Q_H, roadKey, type RoadTypeId } from '../../sim/types';
-import { planPlacements, roadPlacements, roadSurfaceY, type RoadPlacement } from './roadPlacements';
+import { planPlacements, plannedWorld, roadPlacements, roadSurfaceY, type RoadPlacement } from './roadPlacements';
 
 type XZ = [number, number];
 const HALF_PI = Math.PI / 2;
@@ -293,4 +293,42 @@ describe('planPlacements', () => {
     expect(planned.map((x) => x.piece)).toEqual(plan.pieces);
   });
 
+  test('a planned roundabout previews as its 3×3 model, exactly as committed', () => {
+    const m = testWorld('.......\n.......\n.......\n.......\n.......');
+    build(m, [0, 2], [1, 2]);
+    build(m, [5, 2], [6, 2]);
+    const plan = planRoundabout(m.w, m.idx(3, 2));
+    expect(plan.ok).toBe(true);
+    const reservedBefore = m.w.reserved.slice();
+    const planned = planPlacements(m.w, plan.pieces, { roundaboutCentre: plan.centre }).flatMap((x) => x.placements);
+    expect(m.w.reserved).toEqual(reservedBefore);
+    expect(planned.map((p) => p.id)).toContain(ROUNDABOUT_TILE.model);
+    commitRoundabout(m.w, new DeltaRecorder(m.w), plan);
+    const committed = plan.pieces.flatMap((p) => {
+      const out: RoadPlacement[] = [];
+      roadPlacements(m.w, roadKey(p.idx, p.q), out);
+      return out;
+    });
+    expect(planned).toEqual(committed);
+  });
+
+  test('the planned view is a whole read-only map: iteration and size see both, writes throw', () => {
+    const m = testWorld('......');
+    build(m, [0, 0], [2, 0]);
+    const plan = planRoad(m.w, { type: 'street', from: m.idx(2, 0), to: m.idx(5, 0), mode: 'auto' });
+    const view = plannedWorld(m.w, plan.pieces).roads;
+    const merged = new Map(m.w.roads);
+    for (const p of plan.pieces) merged.set(roadKey(p.idx, p.q), p);
+    expect(view.size).toBe(merged.size);
+    expect(new Map(view)).toEqual(merged);
+    expect(new Map([...view.entries()])).toEqual(merged);
+    expect([...view.keys()].sort()).toEqual([...merged.keys()].sort());
+    expect([...view.values()].length).toBe(merged.size);
+    let n = 0;
+    view.forEach(() => n++);
+    expect(n).toBe(merged.size);
+    expect(() => view.set(1, plan.pieces[0])).toThrow();
+    expect(() => view.delete(1)).toThrow();
+    expect(() => view.clear()).toThrow();
+  });
 });

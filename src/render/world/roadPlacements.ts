@@ -7,7 +7,7 @@
 // and `sy` an extra vertical stretch.
 import { ROAD_FURNITURE, ROAD_LOOK, ROAD_TILES, ROUNDABOUT_TILE } from '../../content/roadTiles';
 import { ROADS } from '../../content/roads';
-import { forEachRoadAt, roadNeighbour, roundaboutCentreOf } from '../../sim/roads/network';
+import { RESERVED_ROUNDABOUT, forEachRoadAt, roadNeighbour, roundaboutCentreOf } from '../../sim/roads/network';
 import { pieceKind, ringQ, ringTiles, sideCount } from '../../sim/roads/pieces';
 import { roadShape } from '../../sim/roads/shape';
 import * as T from '../../sim/types';
@@ -160,8 +160,13 @@ function junctionPosts(p: RoadPiece, cx: number, cz: number, out: RoadPlacement[
 }
 
 /** A road map that shows `over` on top of `base` (for pieces that are planned, not built). */
+/**
+ * `base` with `over` laid on top, read-only. Every read (get, has, size, iteration) sees both; every
+ * write throws, so code handed the planned view can neither change the world nor silently read a
+ * half-empty map.
+ */
 class OverlayRoads extends Map<number, RoadPiece> {
-  constructor(private readonly base: Map<number, RoadPiece>, private readonly over: Map<number, RoadPiece>) {
+  constructor(private readonly base: ReadonlyMap<number, RoadPiece>, private readonly over: ReadonlyMap<number, RoadPiece>) {
     super();
   }
   override get(k: number): RoadPiece | undefined {
@@ -170,12 +175,54 @@ class OverlayRoads extends Map<number, RoadPiece> {
   override has(k: number): boolean {
     return this.over.has(k) || this.base.has(k);
   }
+  override get size(): number {
+    let n = this.base.size;
+    for (const k of this.over.keys()) if (!this.base.has(k)) n++;
+    return n;
+  }
+  override *entries(): MapIterator<[number, RoadPiece]> {
+    for (const [k, p] of this.base) yield [k, this.over.get(k) ?? p];
+    for (const e of this.over) if (!this.base.has(e[0])) yield e;
+  }
+  override *keys(): MapIterator<number> {
+    for (const [k] of this.entries()) yield k;
+  }
+  override *values(): MapIterator<RoadPiece> {
+    for (const [, p] of this.entries()) yield p;
+  }
+  override [Symbol.iterator](): MapIterator<[number, RoadPiece]> {
+    return this.entries();
+  }
+  override forEach(fn: (p: RoadPiece, k: number, map: Map<number, RoadPiece>) => void, thisArg?: unknown): void {
+    for (const [k, p] of this.entries()) fn.call(thisArg, p, k, this);
+  }
+  override set(): this {
+    throw new Error('plannedWorld: the planned view is read-only');
+  }
+  override delete(): boolean {
+    throw new Error('plannedWorld: the planned view is read-only');
+  }
+  override clear(): void {
+    throw new Error('plannedWorld: the planned view is read-only');
+  }
 }
 
-/** A read-only view of `w` with `pieces` built (shares everything else with `w`). */
-export function plannedWorld(w: World, pieces: readonly RoadPiece[]): World {
+export interface PlanView {
+  /** The centre tile of a planned roundabout: the view marks it reserved, as commitRoundabout does. */
+  roundaboutCentre?: number;
+}
+
+/**
+ * A view of `w` with `pieces` built (and, for a roundabout plan, its centre reserved). Shares
+ * everything else with `w`; its roads map is read-only.
+ */
+export function plannedWorld(w: World, pieces: readonly RoadPiece[], opts: PlanView = {}): World {
   const view = Object.create(w) as World;
   view.roads = new OverlayRoads(w.roads, new Map(pieces.map((p) => [roadKey(p.idx, p.q), p])));
+  if (opts.roundaboutCentre !== undefined) {
+    view.reserved = w.reserved.slice();
+    view.reserved[opts.roundaboutCentre] = RESERVED_ROUNDABOUT;
+  }
   return view;
 }
 
@@ -183,8 +230,8 @@ export function plannedWorld(w: World, pieces: readonly RoadPiece[]): World {
  * Placements of pieces that are not in the world yet (e.g. a planRoad result's pieces), each drawn
  * as if they were built: exactly what roadPlacements gives once they are committed. Leaves `w` alone.
  */
-export function planPlacements(w: World, pieces: readonly RoadPiece[]): { piece: RoadPiece; placements: RoadPlacement[] }[] {
-  const view = plannedWorld(w, pieces);
+export function planPlacements(w: World, pieces: readonly RoadPiece[], opts: PlanView = {}): { piece: RoadPiece; placements: RoadPlacement[] }[] {
+  const view = plannedWorld(w, pieces, opts);
   return pieces.map((piece) => {
     const placements: RoadPlacement[] = [];
     roadPlacements(view, roadKey(piece.idx, piece.q), placements);
