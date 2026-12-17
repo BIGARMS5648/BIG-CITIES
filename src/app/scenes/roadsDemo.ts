@@ -111,7 +111,7 @@ const pose = (x: number, z: number, distance: number, yawDeg: number, pitchDeg: 
 });
 
 export const ROADS_DEMO_POSES: Record<string, CameraPose> = {
-  default: pose(127, 125, 88, 15, 55),
+  default: pose(127, 129, 92, 15, 55),
   close: pose(112.5, 110.5, 6, -30, 30),
   ramp: pose(131, 106, 16, -40, 32),
   bridge: pose(105.5, 131, 16, 25, 30),

@@ -11,10 +11,10 @@ import { forEachRoadAt, roadNeighbour, roundaboutCentreOf } from '../../sim/road
 import { pieceKind, ringQ, ringTiles, sideCount } from '../../sim/roads/pieces';
 import { roadShape } from '../../sim/roads/shape';
 import * as T from '../../sim/types';
-import { Ctrl, Dir, Water, opposite, rightOf, roadKey, tileX, tileZ, type RoadPiece } from '../../sim/types';
+import { Ctrl, Dir, Water, opposite, rightOf, roadKey, tileIdx, tileX, tileZ, type RoadPiece } from '../../sim/types';
 import type { World } from '../../sim/world';
 
-const { DX, DZ, Q_H, LEVEL_H } = T;
+const { DX, DZ, Q_H, LEVEL_H, MAP_W, MAP_H } = T;
 const HALF_PI = Math.PI / 2;
 
 export interface RoadPlacement {
@@ -65,7 +65,7 @@ export function roadPlacements(w: World, key: number, out: RoadPlacement[]): voi
   const ground = w.height[p.idx] * LEVEL_H;
   if (shape === 'bridge') piers(w, p, key, y, ground, out);
   else if (shape === 'ramp1' || shape === 'ramp2') embankment(p, ground, out);
-  else if (shape !== 'tunnel' && shape !== 'tunnel-portal') abutment(w, p, key, ground, out);
+  else if (shape !== 'tunnel' && shape !== 'tunnel-portal') abutment(w, p, ground, out);
   if (shape === 'straight' && (p.type === 'street' || p.type === 'oneway')) streetLight(p, cx, cz, out);
   if ((shape === 'straight' || shape === 'bridge') && ROADS[p.type].oneWay) arrows(w, p, key, cx, cz, out);
   if ((shape === 'tee' || shape === 'cross') && p.ctrl !== Ctrl.None) junctionPosts(p, cx, cz, out);
@@ -103,17 +103,17 @@ function embankment(p: RoadPiece, ground: number, out: RoadPlacement[]): void {
  * Fill blocks under a ground tile whose road continues onto a lower tile (the top of a ramp, the end of
  * a bridge): they close the cliff under the road's edge, from the lower tile's ground up to this one.
  */
-function abutment(w: World, p: RoadPiece, key: number, ground: number, out: RoadPlacement[]): void {
+function abutment(w: World, p: RoadPiece, ground: number, out: RoadPlacement[]): void {
   const top = Math.min(p.q, Math.round(ground / Q_H));
-  let low = top;
+  let lowest = w.height[p.idx];
+  const x0 = tileX(p.idx), z0 = tileZ(p.idx);
   for (let d = 0; d < 4; d++) {
     if (!((p.conn >> d) & 1)) continue;
-    const n = roadNeighbour(w, key, d as Dir);
-    const np = n === -1 ? undefined : w.roads.get(n);
-    if (np) low = Math.min(low, Math.round((w.height[np.idx] * LEVEL_H) / Q_H));
+    const nx = x0 + DX[d], nz = z0 + DZ[d];
+    if (nx >= 0 && nz >= 0 && nx < MAP_W && nz < MAP_H) lowest = Math.min(lowest, w.height[tileIdx(nx, nz)]);
   }
-  const x = tileX(p.idx) + 0.5, z = tileZ(p.idx) + 0.5;
-  for (let q = low; q < top; q++) out.push({ id: ROAD_FURNITURE.fill.model, x, y: q * Q_H + ROAD_LOOK.lift, z, rotY: 0, scale: 1 });
+  const low = Math.round((lowest * LEVEL_H) / Q_H);
+  for (let q = low; q < top; q++) out.push({ id: ROAD_FURNITURE.fill.model, x: x0 + 0.5, y: q * Q_H + ROAD_LOOK.lift, z: z0 + 0.5, rotY: 0, scale: 1 });
 }
 
 /** A street light on every n-th tile along a straight street, sides alternating, its arm over the road. */
