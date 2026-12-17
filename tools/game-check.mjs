@@ -12,6 +12,12 @@
 //   g. ?preset=nope: the start-failure notice
 //   h. npm run shot -- game-valley / gallery succeed
 //   i. a crashed worker after the start: the fatal notice, the last image stays
+//   j. save, then ?load=<slot> in a fresh page: the simulation hash is the saved one (real IndexedDB)
+//   k. autosave rotates auto-0..2 (the fourth replaces the oldest); an unchanged city is not saved again
+//   l. ?load=nope: the load-failure notice
+//   m. hiding the tab after ticking: paused, and an autosave slot appears
+//   n. the saved thumbnail is a 320x180 JPEG that is not one flat colour (saved to .shots/game-check-thumb.jpg)
+//   o. the main-thread cost of one save of the default valley game (reported; bounded at quality=low in a small window)
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -62,8 +68,9 @@ function serveSubPath(mount = '/some/deep/path/') {
 }
 
 /** Opens a page and collects what a player would call a problem. `problems` is a live array. */
-async function open(browser, url, { size = [1600, 900], init, route, expectFailures = false } = {}) {
-  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] } });
+async function open(browser, url, { size = [1600, 900], init, route, expectFailures = false, context } = {}) {
+  const page = context ? await context.newPage() : await browser.newPage();
+  await page.setViewportSize({ width: size[0], height: size[1] });
   const problems = [];
   const warnings = [];
   page.on('console', (m) => {
@@ -123,6 +130,177 @@ async function noticeVisible(page, kind, timeout = 30000) {
   const text = (await card.innerText()).trim();
   const button = page.locator(`.boot-notice--${kind} button`);
   return { text, hasButton: (await button.count()) === 1 && (await button.isVisible()) && (await button.isEnabled()) };
+}
+
+const hash = (page) => page.evaluate(() => window.__game.host.query({ q: 'hash' }));
+const hideTab = (page) =>
+  page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+const listSlots = (page) => page.evaluate(async () => (await window.__game.slots.list()).map((i) => ({ slot: i.slot, savedAt: i.meta.savedAt, thumb: i.meta.thumb ?? null })));
+
+/** Checks j-o. Each uses its own browser context, so IndexedDB starts empty. */
+async function saveChecks(browser, base) {
+  // j + n: save, load in a fresh page of the same context, compare the hash
+  {
+    const context = await browser.newContext();
+    const a = await open(browser, `${base}?preset=plains`, { size: TIMING_SIZE, context });
+    try {
+      await ready(a.page);
+      await sleep(1500);
+      await speed(a.page, 0); // a paused city: the hash cannot move between reading it and saving
+      await sleep(800);
+      const before = await hash(a.page);
+      const info = await a.page.evaluate(() => window.__game.save('manual-5').then((i) => ({ slot: i.slot, kind: i.kind, bytes: i.bytes })));
+      check('j. save(manual-5) wrote a manual slot', info.slot === 'manual-5' && info.kind === 'manual' && info.bytes > 0, JSON.stringify(info));
+      await problemsCheck('j (saving page)', a);
+      const b = await open(browser, `${base}?load=manual-5`, { size: TIMING_SIZE, context });
+      await ready(b.page);
+      const after = await hash(b.page);
+      check('j. ?load=manual-5: the simulation hash is the saved one', after === before, before === after ? before.slice(0, 24) : `${before} != ${after}`);
+      await problemsCheck('j (loaded page)', b);
+      await b.page.close();
+      // n: the thumbnail of that slot
+      const thumb = (await listSlots(a.page)).find((i) => i.slot === 'manual-5')?.thumb ?? null;
+      check('n. the slot has a JPEG data URL thumbnail', typeof thumb === 'string' && thumb.startsWith('data:image/jpeg;base64,'), thumb ? `${thumb.length} chars` : 'none');
+      if (thumb) {
+        const px = await a.page.evaluate(async (url) => {
+          const img = new Image();
+          img.src = url;
+          await img.decode();
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          const g = c.getContext('2d');
+          g.drawImage(img, 0, 0);
+          const d = g.getImageData(0, 0, c.width, c.height).data;
+          let mean = 0, n = 0;
+          for (let i = 0; i < d.length; i += 4) { mean += (d[i] + d[i + 1] + d[i + 2]) / 3; n++; }
+          mean /= n;
+          let v = 0;
+          for (let i = 0; i < d.length; i += 4) v += ((d[i] + d[i + 1] + d[i + 2]) / 3 - mean) ** 2;
+          return { w: img.naturalWidth, h: img.naturalHeight, variance: v / n };
+        }, thumb);
+        check('n. the thumbnail is 320x180 and not one flat colour', px.w === 320 && px.h === 180 && px.variance > 20, `${px.w}x${px.h}, luminance variance ${px.variance.toFixed(1)}`);
+        fs.writeFileSync(path.join(SHOTS, 'game-check-thumb.jpg'), Buffer.from(thumb.split(',')[1], 'base64'));
+      }
+    } catch (e) {
+      check('j/n. save and load', false, e.message);
+    }
+    await context.close();
+  }
+  // k: autosave rotation and the skip rule
+  {
+    const context = await browser.newContext();
+    const { page, problems } = await open(browser, base, { size: TIMING_SIZE, context });
+    try {
+      await ready(page);
+      const stamps = [];
+      for (let i = 0; i < 3; i++) {
+        await sleep(700);
+        await page.evaluate(() => window.__game.autosave());
+        stamps.push(Math.max(...(await listSlots(page)).map((s) => s.savedAt)));
+      }
+      let slots = await listSlots(page);
+      check('k. three autosaves fill auto-0, auto-1 and auto-2', ['auto-0', 'auto-1', 'auto-2'].every((n) => slots.some((s) => s.slot === n)), slots.map((s) => s.slot).join(','));
+      await speed(page, 0);
+      await sleep(800);
+      await page.evaluate(() => window.__game.autosave());
+      slots = await listSlots(page);
+      check('k. the fourth autosave replaced the oldest of the three', slots.length === 3 && !slots.some((s) => s.savedAt === stamps[0]) && slots.some((s) => s.savedAt === stamps[2]), slots.map((s) => `${s.slot}@${s.savedAt}`).join(' '));
+      await page.evaluate(() => window.__game.autosave());
+      const again = await listSlots(page);
+      check('k. an autosave with no change since the last one is skipped', JSON.stringify(again) === JSON.stringify(slots));
+      check('k. no problems', problems.length === 0, problems.slice(0, 3).join(' | '));
+    } catch (e) {
+      check('k. autosave', false, e.message);
+    }
+    await context.close();
+  }
+  // l: a slot that does not exist
+  {
+    const context = await browser.newContext();
+    const { page, problems } = await open(browser, `${base}?load=nope`, { size: [1280, 720], context, expectFailures: true });
+    try {
+      const n = await noticeVisible(page, 'loadFailed');
+      check('l. ?load=nope: the load-failure notice with a reload button', n.hasButton && /nope/.test(n.text), n.text.replace(/\s+/g, ' ').slice(0, 100));
+      await page.screenshot({ path: path.join(SHOTS, 'game-check-loadFailed-1280x720.png') });
+      const unhandled = problems.filter((p) => p.startsWith('page error'));
+      check('l. no uncaught error', unhandled.length === 0, unhandled.join(' | '));
+    } catch (e) {
+      check('l. ?load=nope', false, e.message);
+    }
+    await context.close();
+  }
+  // m: a hidden tab is paused and autosaved
+  {
+    const context = await browser.newContext();
+    const { page, problems } = await open(browser, base, { size: TIMING_SIZE, context });
+    try {
+      await ready(page);
+      await sleep(1500);
+      await hideTab(page);
+      const deadline = Date.now() + 15000;
+      let slots = [];
+      while (Date.now() < deadline && slots.length === 0) {
+        await sleep(300);
+        slots = await listSlots(page);
+      }
+      check('m. hiding the tab wrote an autosave slot', slots.length === 1 && slots[0].slot.startsWith('auto-'), slots.map((s) => s.slot).join(','));
+      const frozen = await ticksOver(page, 1500);
+      check('m. and the game is paused', frozen === 0, `${frozen} ticks in 1.5 s`);
+      check('m. no problems', problems.length === 0, problems.slice(0, 3).join(' | '));
+    } catch (e) {
+      check('m. hidden tab autosave', false, e.message);
+    }
+    await context.close();
+  }
+  // o: the cost of one save on the main thread (default valley game). Frames of the CPU-rendered
+  // sandbox are long tasks themselves, so a save is judged against the same page without a save.
+  for (const [label, query, size, bounded] of [['quality=low, 640x360', '?quality=low', TIMING_SIZE, true], ['default quality, 1600x900', '', [1600, 900], false]]) {
+    const context = await browser.newContext();
+    const { page } = await open(browser, `${base}${query}`, { size, context });
+    try {
+      await ready(page);
+      await sleep(2000);
+      const cost = await page.evaluate(async () => {
+        const longTasks = [];
+        const obs = new PerformanceObserver((l) => l.getEntries().forEach((e) => longTasks.push(e.duration)));
+        try { obs.observe({ type: 'longtask', buffered: false }); } catch { /* not supported */ }
+        const sync = { toDataURL: 0, drawImage: 0, put: 0, render: 0 };
+        const wrap = (obj, name, key) => {
+          const orig = obj[name];
+          obj[name] = function (...a) { const t = performance.now(); try { return orig.apply(this, a); } finally { sync[key] += performance.now() - t; } };
+        };
+        // Quiet window: the frames alone.
+        await new Promise((r) => setTimeout(r, 3000));
+        const baseline = longTasks.splice(0);
+        wrap(HTMLCanvasElement.prototype, 'toDataURL', 'toDataURL');
+        wrap(CanvasRenderingContext2D.prototype, 'drawImage', 'drawImage');
+        wrap(IDBObjectStore.prototype, 'put', 'put');
+        wrap(window.__game.renderer, 'render', 'render');
+        const t0 = performance.now();
+        await window.__game.save('manual-1');
+        const total = performance.now() - t0;
+        await new Promise((r) => setTimeout(r, 500));
+        obs.disconnect();
+        return { total, baseline, during: longTasks, sync };
+      });
+      const worst = (a) => Math.max(0, ...a);
+      const fmt = (a) => (a.length ? a.map((d) => d.toFixed(0)).join('/') : 'none');
+      const sy = cost.sync;
+      console.log(`         note: o. [${label}] one save took ${cost.total.toFixed(0)} ms start to finish. Main thread, synchronous: render for the thumbnail (all render calls in the save window, frames included) ${sy.render.toFixed(1)} ms, drawImage ${sy.drawImage.toFixed(1)} ms, toDataURL ${sy.toDataURL.toFixed(1)} ms, IndexedDB put ${sy.put.toFixed(1)} ms. Long tasks: without a save ${fmt(cost.baseline)}; during the save ${fmt(cost.during)}`);
+      if (bounded) {
+        const extra = worst(cost.during) - worst(cost.baseline);
+        check(`o. one save adds less than 100 ms to the longest main-thread task [${label}]`, extra < 100, `longest ${worst(cost.during).toFixed(0)} ms vs ${worst(cost.baseline).toFixed(0)} ms without a save`);
+      }
+    } catch (e) {
+      check(`o. save cost [${label}]`, false, e.message);
+    }
+    await context.close();
+  }
 }
 
 async function main() {
@@ -287,6 +465,7 @@ async function main() {
       }
       await page.close();
     }
+    await saveChecks(browser, preview.base);
   } finally {
     await browser.close().catch(() => {});
     await sub.stop();
