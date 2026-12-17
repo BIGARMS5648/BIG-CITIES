@@ -1,6 +1,7 @@
 import { type BatchedMesh, Matrix4, MeshStandardMaterial, Vector3 } from 'three';
 import { describe, expect, test } from 'vitest';
-import { ROAD_BUILD_ANIM as A } from '../../content/roadTiles';
+import { ROADS } from '../../content/roads';
+import { ROAD_BUILD_ANIM as A, ROAD_FURNITURE, roadTileModels } from '../../content/roadTiles';
 import { DeltaRecorder, type WorldDelta } from '../../sim/delta';
 import { commitRoad, planRoad } from '../../sim/roads/placement';
 import { bulldozeRect } from '../../sim/roads/pieces';
@@ -8,7 +9,7 @@ import { gridNetwork } from '../../sim/roads/testNetwork';
 import { testWorld, type TestMap } from '../../sim/roads/testWorld';
 import { MAP_W } from '../../sim/types';
 import { roadPlacements, type RoadPlacement } from './roadPlacements';
-import { RoadLayer } from './roads';
+import { FLAT_ROAD_MODELS, RoadLayer } from './roads';
 import { fakeAssets } from './testAssets';
 
 /** Builds and commits a road; returns the delta it made (what the mirror world would receive). */
@@ -39,6 +40,29 @@ function instanceYs(l: RoadLayer): number[] {
 }
 const live = (l: RoadLayer) => instanceYs(l).length;
 
+/** Every live instance per batch as (model, rounded matrix), sorted: two layers drawing the same match. */
+function snapshot(l: RoadLayer): Record<string, { model: string; x: number; m: string }[]> {
+  const out: Record<string, { model: string; x: number; m: string }[]> = {};
+  const models = roadTileModels();
+  const mat = new Matrix4();
+  for (const b of meshes(l)) {
+    // Geometry ids follow the declared model order within each batch.
+    const ids = models.filter((id) => (b.name === 'roads') === FLAT_ROAD_MODELS.has(id));
+    const list: { model: string; x: number; m: string }[] = [];
+    for (let i = 0; i < b.maxInstanceCount; i++) {
+      try {
+        if (!b.getVisibleAt(i)) continue;
+      } catch {
+        continue; // deleted instance
+      }
+      b.getMatrixAt(i, mat);
+      list.push({ model: ids[b.getGeometryIdAt(i)], x: mat.elements[12], m: mat.elements.map((v) => v.toFixed(5)).join(',') });
+    }
+    out[b.name] = list.sort((a, c) => (a.model + a.m < c.model + c.m ? -1 : 1));
+  }
+  return out;
+}
+
 function expected(m: TestMap): RoadPlacement[] {
   const out: RoadPlacement[] = [];
   for (const k of m.w.roads.keys()) roadPlacements(m.w, k, out);
@@ -67,8 +91,25 @@ describe('RoadLayer', () => {
     // Redrawn: the 3 changed keys and the pieces on tiles around them (rows of the street).
     expect(spy.count).toBeLessThanOrEqual(3 + 6);
     l.update(10); // finish the animation
-    expect(live(l)).toBe(expected(m).length);
+    const fresh = new RoadLayer(m.w, fakeAssets(), new MeshStandardMaterial());
+    expect(snapshot(l)).toEqual(snapshot(fresh));
     l.dispose();
+    fresh.dispose();
+  });
+
+  test('a piece outside the delta whose look depends on it changes too (the arrow after a new junction)', () => {
+    const m = testWorld('..........\n..........\n..........');
+    build(m, [9, 1], [0, 1], 'oneway'); // westbound; arrows on even x only so far
+    const l = new RoadLayer(m.w, fakeAssets(), new MeshStandardMaterial());
+    const arrowsAt = (layer: RoadLayer, x: number) => snapshot(layer).roads.filter((e) => e.model === ROAD_FURNITURE.arrow.model && Math.floor(e.x) === m.x0 + x).length;
+    expect(arrowsAt(l, 3)).toBe(0);
+    l.applyDelta(build(m, [4, 0], [4, 2])); // a junction at x = 4: the tile after it (x = 3, not in the delta) gets arrows
+    l.update(10);
+    expect(arrowsAt(l, 3)).toBe(ROADS.oneway.laneOffsets.length);
+    const fresh = new RoadLayer(m.w, fakeAssets(), new MeshStandardMaterial());
+    expect(snapshot(l)).toEqual(snapshot(fresh));
+    l.dispose();
+    fresh.dispose();
   });
 
   test('new pieces drop in staggered along the longer axis, then rest; the idle layer does no per-frame work', () => {
