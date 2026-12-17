@@ -53,6 +53,13 @@ export class FrameInterp<F extends { tick: number }> {
 
   /** Adds the newest frame; returns the frame that dropped out (to recycle its buffer), if any. */
   push(frame: F, arrivedAt: number, speedMul: number): F | null {
+    if (this.cur && frame.tick === this.cur.tick) {
+      // The same tick again (a frame after a command): it is the newer word on that tick (vehicles may be gone),
+      // and the glide from prev to it goes on as it was: same arrival time, same multiplier.
+      const old = this.cur;
+      this.cur = frame;
+      return old;
+    }
     const dropped = this.prev;
     this.prev = this.cur;
     this.tPrev = this.tCur;

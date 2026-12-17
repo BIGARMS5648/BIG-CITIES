@@ -105,4 +105,15 @@ describe('VehicleInfo.route', { timeout: 60_000 }, () => {
     expect(info.route[2]).toBeCloseTo(info.z, 4);
     expect(info.route[info.route.length - 3]).toBeCloseTo(123.5, 1);
   });
+
+  test('a vehicle past the middle of its last tile has no line left (no short piece pointing backward)', () => {
+    const sc = buildScenario('straight', 1);
+    const t = sc.h.traffic, st = t.st;
+    for (let k = 0; k < 600 && !(st.alive[0] && st.pos[0] === st.pathLen[0] - 1); k++) sc.h.tick();
+    expect(st.pos[0]).toBe(st.pathLen[0] - 1);
+    st.s[0] = 0.8 * st.len[0]; // overshoot, as the tick before arriving can
+    const info = t.inspect(st.id(0))!;
+    expect(info.route.length).toBe(3);
+    expect(info.route[0]).toBeCloseTo(info.x, 4);
+  });
 });

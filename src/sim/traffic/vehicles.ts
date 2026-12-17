@@ -354,12 +354,13 @@ export class Traffic extends TrafficCore {
       }
       const key = path[k], ring = (rc.flags[slot] & RC_RING) !== 0;
       const turn = hout !== hin;
-      const steps = turn || ring ? 6 : 1;
       const last = k === n - 1;
       const len = rc.moveLen(slot, hin, hout, lane);
       const t0 = first ? st.s[i] / len : 0, t1 = last ? 0.5 : 1;
+      // A vehicle already past the middle of its last tile has nothing left of it: just its own point, no backward piece.
+      const steps = t1 > t0 ? (turn || ring ? 6 : 1) : 0;
       for (let q = 0; q <= steps; q++) {
-        const t = t0 + ((t1 - t0) * q) / steps;
+        const t = steps > 0 ? t0 + ((t1 - t0) * q) / steps : t0;
         if (q === 0 && !first && out.length) continue; // the previous tile's last point is this one's first
         if (ring) ringPointInto(pt, 0, rc.centre[slot], key & 0xffff, (key >> 16) * QH, hin as Dir, hout as Dir, rc.offset(slot, lane), t, from);
         else lanePointInto(pt, 0, this.world, key, hin as Dir, hout as Dir, lane, t, rc.exitOffset(slot, hout));

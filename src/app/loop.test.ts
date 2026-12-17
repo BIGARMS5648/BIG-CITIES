@@ -97,6 +97,20 @@ describe('FrameInterp', () => {
     expect(fi.alpha(1050)).toBe(1);
   });
 
+  test('a frame with the tick the newest one has (sent after a command) replaces it and the glide goes on', () => {
+    const fi = new FrameInterp<{ tick: number; tag?: string }>(20);
+    fi.push({ tick: 1 }, 1000, 1);
+    const cur = { tick: 2, tag: 'ticked' };
+    fi.push(cur, 1050, 1);
+    expect(fi.alpha(1075)).toBeCloseTo(0.5);
+    const again = { tick: 2, tag: 'after the command' };
+    expect(fi.push(again, 1075, 0)).toBe(cur); // the replaced frame is handed back for recycling
+    expect(fi.cur).toBe(again);
+    expect(fi.prev?.tick).toBe(1);
+    expect(fi.alpha(1075)).toBeCloseTo(0.5); // no jump to 1 (not even with speed 0 in the message)
+    expect(fi.alpha(1100)).toBe(1);
+  });
+
   test('paused or non-advancing frames show the newest frame', () => {
     const fi = new FrameInterp<{ tick: number }>(20);
     fi.push(fr(5), 1000, 1);

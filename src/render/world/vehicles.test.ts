@@ -347,6 +347,57 @@ describe('vehicles just outside the screen', () => {
   });
 });
 
+describe('a second frame of the same tick (the host sends one after a command)', () => {
+  const x = (s: ReturnType<typeof setup>) => posOf(s.mats('vehicle:sedan')[0]).x;
+
+  it('does not move the picture: prev stays, the glide goes on', () => {
+    const s = setup();
+    s.layer.push(frameOf(1, [CAR(1, 100, 100, { h: Math.PI / 2 })]));
+    s.layer.push(frameOf(2, [CAR(1, 101, 100, { h: Math.PI / 2 })]));
+    s.layer.update(0.016, 0.5);
+    expect(x(s)).toBeCloseTo(100.5, 3);
+    s.layer.push(frameOf(2, [CAR(1, 101, 100, { h: Math.PI / 2 })])); // the command's frame
+    s.layer.update(0.016, 0.5);
+    expect(x(s)).toBeCloseTo(100.5, 3);
+    s.layer.update(0.016, 1);
+    expect(x(s)).toBeCloseTo(101, 3);
+  });
+
+  it('a vehicle that is gone from it vanishes when the glide ends (at once when paused: alpha 1)', () => {
+    const s = setup();
+    s.layer.push(frameOf(1, [CAR(1, 100, 100), CAR(2, 103, 100)]));
+    s.layer.push(frameOf(2, [CAR(1, 101, 100), CAR(2, 104, 100)]));
+    s.layer.push(frameOf(2, [CAR(1, 101, 100)])); // car 2 was removed by a road edit
+    s.layer.update(0.016, 0.5);
+    expect(s.layer.drawn).toBe(2); // still gliding: it goes on to where it was
+    s.layer.update(0.016, 1);
+    expect(s.layer.drawn).toBe(1);
+    expect(s.layer.pick(new Ray(new Vector3(104, 5, 100), new Vector3(0, -1, 0)))).toBeNull();
+  });
+
+  it('keeps the LOD choice of the vehicles that stay (records move up when one is removed)', () => {
+    const cam = cameraAt(100, 100, 66);
+    const s = setup(cam);
+    // Ground points 66 and 57 tiles from the eye (the eye is 42.4 up and 50.6 south of (100, 100)); 57 is in the hysteresis band 54..60.
+    const onGround = (d: number) => ({ x: 100, z: cam.position.z - Math.sqrt(d * d - cam.position.y ** 2) });
+    const far = onGround(66), nearer = onGround(57);
+    s.layer.push(frameOf(1, [CAR(9, far.x, far.z), CAR(1, far.x + 1, far.z)]));
+    s.layer.update(0.016, 1);
+    expect(s.counts()).toEqual({ 'vehicle:sedan@1': 2 });
+    // Same tick again: car 9 is gone, car 1 is now the first record and a little closer: it keeps @1.
+    s.layer.push(frameOf(1, [CAR(1, nearer.x, nearer.z)]));
+    s.layer.update(0.016, 1);
+    expect(s.counts()).toEqual({ 'vehicle:sedan@1': 1 });
+  });
+});
+
+describe('shadows', () => {
+  it('only the near level casts them: the far level (@1) does not', () => {
+    const { meshes } = setup();
+    for (const m of meshes) expect(m.castShadow, m.name).toBe(!m.name.endsWith('@1'));
+  });
+});
+
 describe('route line (showRoute with a host that answers late, never, or not at all)', () => {
   /** A vehicle on a straight route east along z = 100 from x = 100 to 110. */
   const infoOf = (id: number, x0 = 100): VehicleInfo => {

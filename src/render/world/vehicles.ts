@@ -79,11 +79,11 @@ class Pool {
   n = 0;
   private cap = 0;
 
-  constructor(name: string, geometry: BufferGeometry, material: Material) {
+  constructor(name: string, geometry: BufferGeometry, material: Material, castShadow: boolean) {
     this.mesh = new InstancedMesh(geometry, material, 0);
     this.mesh.name = name;
     this.mesh.frustumCulled = false;
-    this.mesh.castShadow = true;
+    this.mesh.castShadow = castShadow; // the far level (@1) casts none: 6,000 of them would be drawn twice
     this.mesh.receiveShadow = true;
     this.mesh.visible = false;
     this.arr = this.mesh.instanceMatrix.array as Float32Array;
@@ -134,6 +134,10 @@ export class VehicleLayer implements RenderLayer {
   private readonly pv = new Matrix4();
   private readonly eye = new Vector3();
   private readonly pairs = new FramePairs();
+  private readonly again = new FramePairs();
+  private spare = new Float32Array(0);
+  private hasFrame = false;
+  private curTick = 0;
   private prev = new Float32Array(0);
   private cur = new Float32Array(0);
   private prevCount = 0;
@@ -168,7 +172,7 @@ export class VehicleLayer implements RenderLayer {
       const def = VEHICLES[v];
       this.heights[v] = assets.info(def.model).size[1];
       for (const lod of [0, 1]) {
-        const pool = new Pool(lod === 0 ? `vehicle:${def.id}` : `vehicle:${def.id}@1`, assets.geometry(def.model, lod), material);
+        const pool = new Pool(lod === 0 ? `vehicle:${def.id}` : `vehicle:${def.id}@1`, assets.geometry(def.model, lod), material, lod === 0);
         this.pools.push(pool);
         this.object.add(pool.mesh);
       }
@@ -189,6 +193,12 @@ export class VehicleLayer implements RenderLayer {
 
   /** Takes a frame from the simulation (its data is copied: the host recycles the buffer). Call once per frame, in order. */
   push(f: FrameSnapshot): void {
+    if (this.hasFrame && f.tick === this.curTick) {
+      this.replaceCur(f);
+      return;
+    }
+    this.hasFrame = true;
+    this.curTick = f.tick;
     const n = f.count, len = n * S;
     const t = this.prev;
     this.prev = this.cur;
@@ -203,6 +213,29 @@ export class VehicleLayer implements RenderLayer {
     for (let j = 0; j < n; j++) next[j] = prevOf[j] >= 0 ? lod[prevOf[j]] : NO_LOD;
     this.lodNext = lod;
     this.lod = next;
+    this.followAt = -1;
+    this.routeAt = -1;
+  }
+
+  /**
+   * The same tick again (the host sends one after a command): its vehicles replace the newest frame's, `prev`
+   * stays, so the glide goes on instead of jumping to the newest tick. LOD choices follow by id.
+   */
+  private replaceCur(f: FrameSnapshot): void {
+    const n = f.count, len = n * S;
+    const old = this.cur, oldCount = this.curCount;
+    this.cur = this.spare.length >= len ? this.spare : new Float32Array(Math.max(len, this.spare.length * 2, 64 * S));
+    this.spare = old;
+    this.cur.set(len === f.data.length ? f.data : f.data.subarray(0, len));
+    this.curCount = n;
+    // Which record of the old newest frame each new one continues: its LOD choice moves with it.
+    this.again.build(old, oldCount, this.cur, n);
+    if (this.lodNext.length < n) this.lodNext = new Uint8Array(Math.max(n, this.lodNext.length * 2, 64));
+    const from = this.again.prevOf, lod = this.lod, next = this.lodNext;
+    for (let j = 0; j < n; j++) next[j] = from[j] >= 0 ? lod[from[j]] : NO_LOD;
+    this.lodNext = lod;
+    this.lod = next;
+    this.pairs.build(this.prev, this.prevCount, this.cur, n);
     this.followAt = -1;
     this.routeAt = -1;
   }
@@ -333,7 +366,6 @@ export class VehicleLayer implements RenderLayer {
     }
     return bestId < 0 ? null : bestId;
   }
-
 
   /** Where vehicle `id` was drawn in the last update (y includes the carriageway offset). False if it was not seen. */
   positionOf(id: number, out: Vector3): boolean {
