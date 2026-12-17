@@ -278,11 +278,16 @@ describe('the cache', () => {
     expect(sim.utilities.totals('power')).toMatchObject({ served: 2, cut: 1 });
     expect(sim.utilities.recomputes).toBe(n + 1); // west power only
     expect(sim.utilities.totals('water')).toMatchObject({ served: 1, cut: 2 });
-    expect(sim.utilities.recomputes).toBe(n + 2); // west water (no output there: everyone cut)
+    expect(sim.utilities.recomputes).toBe(n + 1); // west water has no output: everyone is cut, no sorting needed
     expectFresh(sim);
-    sim.rec.delBuilding(big.id); // leaving a short network: that network again
+    sim.rec.delBuilding(big.id); // leaving a short network: that network again (west water: still no output)
     for (const k of UTILITY_KINDS) sim.utilities.totals(k);
-    expect(sim.utilities.recomputes).toBe(n + 4);
+    expect(sim.utilities.recomputes).toBe(n + 2);
+    expectFresh(sim);
+    const first = [...sim.world.buildings.values()].find((b) => b.x === m.x0 + 2)!; // the first cut of west water
+    sim.rec.delBuilding(first.id);
+    for (const k of UTILITY_KINDS) sim.utilities.totals(k);
+    expect(sim.utilities.recomputes).toBe(n + 3); // west water again, for its next first cut (west power: everyone served)
     expectFresh(sim);
   });
 
@@ -337,6 +342,38 @@ describe('the cache', () => {
     street(sim, m, [7, 1], [7, 2]); // a shortcut between existing pieces
     expect(sim.world.roads.size).toBe(pieces);
     expect(supplied(sim, 'power')).toEqual(homes.slice(2).map((b) => b.id));
+    expectFresh(sim);
+  });
+
+  test('a served building leaving a short network lets the next cut ones in', () => {
+    const m = testWorld(blank(10, 4));
+    const sim = simOn(m);
+    street(sim, m, [0, 1], [9, 1]);
+    facility(sim, m, 'power.wind', 0, 0); // 40
+    const homes = [1, 2, 3, 4, 5, 6].map((x) => house(sim, m, 'res.high.1x1.3', x, 2, Dir.N, [x, 1])); // 9 each: four served
+    expect(supplied(sim, 'power')).toEqual(homes.slice(0, 4).map((b) => b.id));
+    sim.rec.setBuilding({ ...homes[0], state: 'abandoned' });
+    // 36 to the next four, 4 spare: the sixth (9) is still cut; the abandoned one would get its level-1 demand (4).
+    expect(supplied(sim, 'power')).toEqual(homes.slice(0, 5).map((b) => b.id));
+    expect(sim.utilities.totals('power')).toMatchObject({ served: 4, cut: 1 });
+    expectFresh(sim);
+  });
+
+  test('in a network without output, the notification follows the lowest id as buildings leave and come back', () => {
+    const m = testWorld(blank(8, 4));
+    const sim = simOn(m);
+    street(sim, m, [0, 1], [7, 1]);
+    facility(sim, m, 'power.wind', 0, 0); // power for all, no water anywhere
+    const a = house(sim, m, 'res.low.1x1.1', 5, 2, Dir.N, [5, 1]);
+    const b = house(sim, m, 'res.low.1x1.1', 2, 2, Dir.N, [2, 1]);
+    expect(sim.utilities.totals('water')).toMatchObject({ served: 0, cut: 2 });
+    sim.rec.setBuilding({ ...a, state: 'abandoned' }); // the first cut leaves: b is first now
+    expect(sim.utilities.totals('water')).toMatchObject({ cut: 1 });
+    sim.rec.setBuilding(a); // back, with the lower id
+    const events: SimEvent[] = [];
+    sim.utilities.checkShortage(0, (e) => events.push(e));
+    expect(events).toEqual([expect.objectContaining({ key: 'notify.water.short', params: { n: 2 }, x: a.x, z: a.z })]);
+    expect(b.id).toBeGreaterThan(a.id);
     expectFresh(sim);
   });
 

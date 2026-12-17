@@ -14,8 +14,9 @@
 // - a zone building that has no demand before nor after (absent, under construction, abandoned)
 //   changes nothing; construction progress is not even reported;
 // - a zone building turning active, leaving, or changing level in a network where everyone is
-//   served updates that network's numbers in O(1) when the spare output allows; a facility added to
-//   or removed from such a network likewise; anything else marks only that network and kind dirty;
+//   served updates that network's numbers in O(1) when the spare output allows; in a network with
+//   no output of the kind (everyone cut) likewise; a facility added to or removed from a network
+//   where everyone is served likewise; anything else marks only that network and kind dirty;
 // - a road write marks the graph stale: the next read relabels the networks once, and a network
 //   whose pieces, buildings and facilities are all unchanged keeps its numbers; the others are dirty;
 // - a terrain height write or `invalidate()` recomputes everything at the next read.
@@ -266,10 +267,14 @@ export class Utilities {
       const s = this.ks[k];
       s.need[net] += d[k];
       if (!incremental) continue;
-      if (!s.dirty[net] && s.cut[net] === 0 && s.spare[net] >= d[k]) {
+      if (s.dirty[net]) continue;
+      if (s.cut[net] === 0 && s.spare[net] >= d[k]) { // everyone served, and it fits
         s.spare[net] -= d[k];
         s.served[net]++;
         u.bits |= 1 << k;
+      } else if (s.made[net] === 0 && d[k] > 0) { // no output: everyone cut, first in id order
+        s.cut[net]++;
+        if (!s.minCut[net] || b.id < s.minCut[net]) s.minCut[net] = b.id;
       } else {
         s.dirty[net] = 1;
       }
@@ -286,7 +291,9 @@ export class Utilities {
     for (let k = 0; k < KINDS; k++) {
       const s = this.ks[k];
       s.need[u.net] -= u.d[k];
-      if (!s.dirty[u.net] && s.cut[u.net] === 0) { s.spare[u.net] += u.d[k]; s.served[u.net]--; } // everyone was served
+      if (s.dirty[u.net]) continue;
+      if (s.cut[u.net] === 0) { s.spare[u.net] += u.d[k]; s.served[u.net]--; } // everyone was served
+      else if (s.made[u.net] === 0 && u.d[k] > 0 && s.minCut[u.net] !== id) s.cut[u.net]--; // no output: everyone cut
       else s.dirty[u.net] = 1;
     }
   }
