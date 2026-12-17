@@ -132,8 +132,8 @@ describe('attachCameraControls drag lifecycle', () => {
     const { win, canvas, rig } = setup();
     win.fire('blur');
     const yaw = rig.yaw;
-    move(canvas, 450, 0);
-    move(canvas, 500, 4); // even a later move with the button down does not resume a drag
+    // The browser may still report the button as held (no buttons-0 move): only blur ends the drag.
+    move(canvas, 500, 4);
     expect(rig.yaw).toBe(yaw);
   });
 
