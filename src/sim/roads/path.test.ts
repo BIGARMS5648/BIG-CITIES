@@ -316,5 +316,5 @@ describe('findPath performance', () => {
     }
     avg.sort((a, b) => a - b);
     expect(avg[2]).toBeLessThan(1 * load.factor());
-  });
+  }, 120_000); // a busy machine slows it down several times; the guard above allows for that
 });
