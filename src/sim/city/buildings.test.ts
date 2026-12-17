@@ -459,4 +459,20 @@ describe('undo and redo against buildings that grew since', () => {
     expect(sim.rec.fits({ layers: [at('zone', Zone.Industry, m.idx(6, 0))] })).toBe(true); // an empty tile
   });
 
+  test('an undo that brings an abandoned building back clears its abandoned-day count', () => {
+    const c = strip(6, Zone.ResLow);
+    run(c, 13 * TICKS_PER_HOUR);
+    c.sim.history.clear();
+    const b = all(c.sim)[0];
+    expect(c.sim.city.state.lives.get(b.id)!.abandoned).toBe(0);
+    expect(c.sim.apply({ t: 'bulldoze', x0: c.m.x0, z0: c.m.z0 + 1, x1: c.m.x0 + 5, z1: c.m.z0 + 1 }).ok).toBe(true);
+    c.env.d.res = 0; // no re-occupation
+    run(c, 3 * TICKS_PER_DAY);
+    expect(c.sim.world.buildings.get(b.id)!.state).toBe('abandoned');
+    expect(c.sim.city.state.lives.get(b.id)!.abandoned).toBe(3);
+    expect(c.sim.apply({ t: 'undo' }).ok).toBe(true);
+    expect(c.sim.world.buildings.get(b.id)!.state).toBe('active');
+    expect(c.sim.city.state.lives.get(b.id)!.abandoned).toBe(0);
+  });
+
 });

@@ -92,7 +92,10 @@ export class CityState {
     return out;
   }
 
-  /** Brings the timers in line with the world after an edit: keeps removed buildings' timers aside, restores or creates the rest. */
+  /**
+   * Brings the timers in line with the world after an edit: keeps removed buildings' timers aside,
+   * restores or creates the rest, and clears the abandoned-day count of buildings not abandoned.
+   */
   sync(w: World, ids: Iterable<number>, tick: number): void {
     for (const id of ids) {
       const inWorld = w.buildings.has(id);
@@ -106,6 +109,11 @@ export class CityState {
         this.lives.set(id, this.removed.get(id) ?? newLife(id, tick));
         this.removed.delete(id);
       }
+      // An undo can bring an abandoned building back (active or under construction) after days
+      // counted towards its removal. The count was 0 before it was abandoned, so clearing it
+      // restores the timers exactly and keeps `abandoned` 0 for every building not abandoned.
+      const now = this.lives.get(id);
+      if (now && now.abandoned !== 0 && w.buildings.get(id)?.state !== 'abandoned') now.abandoned = 0;
     }
   }
 }
