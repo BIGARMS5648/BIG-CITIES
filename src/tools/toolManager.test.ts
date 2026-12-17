@@ -154,7 +154,7 @@ describe('ToolManager', () => {
     t.ctx.changed();
     t.hint = { textKey: 'hint.road', params: { n: 2 }, cost: 5, ok: true };
     t.ctx.changed();
-    t.hint = { textKey: 'err.noMoney', params: { n: 2 }, cost: 5, ok: false };
+    t.hint = { textKey: 'hint.road', params: { n: 2 }, cost: 5, ok: false };
     t.ctx.changed();
     expect(published).toBe(3);
     stop();

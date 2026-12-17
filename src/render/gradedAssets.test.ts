@@ -49,6 +49,16 @@ describe('gradeGeometry', () => {
     expect(Math.abs(other.getZ(1) - TUNNEL_LOOK.floor[2])).toBeGreaterThan(0.05);
   });
 
+  it("applies a model's replacements even when its kit has no grade bands", () => {
+    // Bands come with the kit, replacements with the model id: a kit without bands is no shortcut past them.
+    const navy = MODEL_RECOLOR['road-block-kit/tunnel-opening']![0].from;
+    const g = geometry(new BufferAttribute(new Float32Array(navy), 3));
+    const out = gradeGeometry('city-kit-roads', g, 'road-block-kit/tunnel-opening');
+    expect(out).not.toBe(g);
+    expect(Array.from(out.getAttribute('color').array)).toEqual(TUNNEL_LOOK.floor.map(Math.fround));
+    expect(gradeGeometry('city-kit-roads', g, 'city-kit-roads/road-straight')).toBe(g);
+  });
+
   it('keeps float colours as floats and shares the other attributes', () => {
     const g = geometry(new BufferAttribute(new Float32Array([0.1, 0.8, 0.6]), 3));
     const out = gradeGeometry('nature-kit', g);
