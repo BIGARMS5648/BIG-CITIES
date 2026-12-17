@@ -27,7 +27,7 @@ import { loadTraffic, hashTraffic, saveTraffic, type TrafficState } from './pers
 // getter call, which costs ~20 % in the per-vehicle loops.
 const { F_FLAGS, F_HEADING, F_ID, F_MODEL, F_PITCH, F_X, FLAG_BRAKING, FLAG_TUNNEL, FRAME_STRIDE } = P;
 const { PATH_BUDGET, REROUTE_BUDGET, REROUTE_WAIT_TICKS, SIGNAL_CYCLE, STUCK_TICKS, VEHICLES } = CV;
-const { lanePointInto } = L;
+const { lanePointInto, rampPitch } = L;
 const { GONE_ARRIVED, GONE_CUT, ROUTE_NOW, commit, lookAhead, plan } = M;
 const { RC_RING, RC_TUNNEL, SPEED } = R;
 const QH = Q_H;
@@ -287,12 +287,7 @@ export class Traffic extends TrafficCore {
     out[o + F_X + 1] = pt[1];
     out[o + F_X + 2] = z;
     out[o + F_HEADING] = heading;
-    let pitch = 0;
-    const ramp = rc.ramp[slot];
-    if (ramp !== 0) {
-      const a = Math.atan(ramp * Q_H), up = rc.rampDir[slot];
-      pitch = st.hin[i] === up ? a : st.hin[i] === ((up + 2) & 3) ? -a : 0;
-    }
+    const pitch = rampPitch(rc.ramp[slot], rc.rampDir[slot], st.hin[i]);
     out[o + F_PITCH] = pitch;
     out[o + F_MODEL] = st.model[i];
     out[o + F_FLAGS] = (rc.flags[slot] & RC_TUNNEL ? FLAG_TUNNEL : 0) | (st.flags[i] & F_BRAKING ? FLAG_BRAKING : 0);

@@ -227,8 +227,13 @@ export function lanePoint(piece: RoadPiece, inDir: Dir, outDir: Dir, lane: numbe
 
 /** Pitch in radians of a vehicle on `piece` with heading `inDir`: positive climbing a ramp, 0 on flat pieces. */
 export function lanePitch(piece: RoadPiece, inDir: Dir): number {
-  if (piece.ramp === 0) return 0;
-  const a = Math.atan(piece.ramp * Q_H);
-  if (inDir === piece.rampDir) return a;
-  return inDir === opposite(piece.rampDir) ? -a : 0;
+  return rampPitch(piece.ramp, piece.rampDir, inDir);
+}
+
+/** lanePitch from a piece's ramp height steps and climbing direction (for callers holding those, not the piece). */
+export function rampPitch(ramp: number, rampDir: number, inDir: number): number {
+  if (ramp === 0) return 0;
+  const a = Math.atan(ramp * Q_H);
+  if (inDir === rampDir) return a;
+  return inDir === opposite(rampDir as Dir) ? -a : 0;
 }

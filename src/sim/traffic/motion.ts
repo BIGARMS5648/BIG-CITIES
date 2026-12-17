@@ -34,10 +34,10 @@ const MERGE_ROOM = 0.1;
 /** Junction requests start when the stop line is within braking distance plus this. */
 const REQUEST_SLACK = 1.0;
 
-/** Pass 1 for vehicle i. Writes tr.gapV/gapL/vcap/reqK[i]. */
 /** A dead end (one connection): its U-turn sweeps both lanes, so it is entered only when empty. */
 const deadEnd = (conn: number): boolean => (conn & (conn - 1)) === 0;
 
+/** Pass 1 for vehicle i. Writes tr.gapV/gapL/vcap/reqK[i]. */
 export function lookAhead(tr: TrafficCore, i: number): void {
   const st = tr.st, rc = tr.rc, qi = tr.qi;
   const half = st.vlen[i] * 0.5, s = st.s[i], v = st.v[i], f = st.speedF[i];
