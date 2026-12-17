@@ -48,13 +48,13 @@ export function crossing(w: World, arm = 20): number[] {
   return [k0(120, 120 - arm), k0(120 + arm, 120), k0(120, 120 + arm), k0(120 - arm, 120)];
 }
 
-/** Applies a road edit to a running scenario the way Sim does: full graph rebuild, then traffic. */
+/** Applies a road edit to a running scenario the way Sim does: graph rebuilt around the changed keys, then traffic. */
 export function edit(t: Traffic, g: RoadGraph, change: (rec: DeltaRecorder) => void): void {
   const rec = new DeltaRecorder(t.world);
   change(rec);
   const d = rec.take();
   const keys = [...(d?.roadsDel ?? []), ...(d?.roadsSet ?? []).map((p) => roadKey(p.idx, p.q))];
-  g.rebuild();
+  g.rebuild(keys);
   t.onRoadsChanged(keys);
 }
 

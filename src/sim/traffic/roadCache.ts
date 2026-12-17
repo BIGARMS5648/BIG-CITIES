@@ -1,5 +1,6 @@
 // Per graph slot facts the vehicle simulation reads every tick (so the hot loop never touches the
-// world's Map), plus per-move tables (length, speed cap). Rebuilt in full after every road change.
+// world's Map), plus per-move tables (length, speed cap). Updated around the changed pieces after a
+// road change (in full when the graph's capacity changed).
 import type { World } from '../world';
 import type { Dir } from '../types';
 import { ROADS, TURN_SPEED } from '../../content/roads';
@@ -7,7 +8,7 @@ import { STEEP_RAMP_SPEED } from '../../content/vehicles';
 import { GRAPH_TYPES, type RoadGraph } from '../roads/graph';
 import { laneLength } from './lanes';
 import { pieceKind, ringOutward, ringTiles } from '../roads/pieces';
-import { roadKey } from '../types';
+import { MAP_H, MAP_W, MAX_Q, roadKey, tileIdx, tileX, tileZ } from '../types';
 import { roundaboutCentreOf } from '../roads/network';
 
 export const RC_JUNCTION = 1;
@@ -62,6 +63,13 @@ export class RoadCache {
   junctions = new Int32Array(0);
   junctionCount = 0;
 
+  /** roadKey each slot's facts were read for (−1: none), to find slots the graph re-assigned. */
+  private keyAt = new Int32Array(0);
+  /** Roundabout centre tile of a ring slot, else −1. */
+  private centre = new Int32Array(0);
+  private dirty = new Uint8Array(0);
+
+  /** Reads every slot again. */
   rebuild(w: World, g: RoadGraph, sigCycle: number): void {
     const n = g.capacity;
     if (n !== this.cap) {
@@ -71,43 +79,86 @@ export class RoadCache {
       this.ctrl = new Uint8Array(n); this.ringOut = new Int8Array(n); this.sigOff = new Uint16Array(n);
       this.cap0 = new Float32Array(n); this.ringBase = new Int32Array(n);
       this.junctions = new Int32Array(n);
+      this.keyAt = new Int32Array(n); this.centre = new Int32Array(n); this.dirty = new Uint8Array(n);
     }
+    this.keyAt.fill(-1);
     this.flags.fill(0);
-    this.ringBase.fill(-1);
+    for (let s = 0; s < g.slotCount; s++) this.read(w, g, s, sigCycle);
+    this.relist(g);
+  }
+
+  /**
+   * After an incremental graph rebuild for `changedKeys`: reads again every slot the graph
+   * re-assigned and every piece within two tiles of a changed key (its connections, and the
+   * roundabout it may belong to: ring tiles lie within two tiles of each other).
+   */
+  update(w: World, g: RoadGraph, sigCycle: number, changedKeys: readonly number[]): void {
+    if (g.capacity !== this.cap) { this.rebuild(w, g, sigCycle); return; }
+    const dirty = this.dirty;
+    for (let s = 0; s < g.slotCount; s++) if (this.keyAt[s] !== g.keys[s]) dirty[s] = 1;
+    for (const k of changedKeys) {
+      const idx = k & 0xffff, x = tileX(idx), z = tileZ(idx);
+      for (let dz = -2; dz <= 2; dz++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const nx = x + dx, nz = z + dz;
+          if (nx < 0 || nz < 0 || nx >= MAP_W || nz >= MAP_H) continue;
+          for (let q = 0; q <= MAX_Q; q++) {
+            const s = g.slot(roadKey(tileIdx(nx, nz), q));
+            if (s >= 0) dirty[s] = 1;
+          }
+        }
+      }
+    }
+    for (let s = 0; s < g.slotCount; s++) {
+      if (!dirty[s]) continue;
+      dirty[s] = 0;
+      if (g.keys[s] < 0) { this.keyAt[s] = -1; this.flags[s] = 0; this.ringOut[s] = -1; this.centre[s] = -1; }
+      else this.read(w, g, s, sigCycle);
+    }
+    this.relist(g);
+  }
+
+  /** Reads slot s's piece. */
+  private read(w: World, g: RoadGraph, s: number, sigCycle: number): void {
+    const key = g.keys[s];
+    this.keyAt[s] = key;
+    if (key < 0) { this.flags[s] = 0; this.ringOut[s] = -1; this.centre[s] = -1; return; }
+    const p = w.roads.get(key)!;
+    this.type[s] = g.typeIx[s];
+    this.ramp[s] = p.ramp;
+    this.rampDir[s] = p.rampDir;
+    this.exits[s] = p.exits;
+    this.conn[s] = p.conn;
+    this.ctrl[s] = p.ctrl;
+    this.cap0[s] = p.ramp === 2 ? STEEP_RAMP_SPEED : Infinity;
+    this.sigOff[s] = (p.idx * 37) % sigCycle;
+    let f = 0;
+    const sides = (p.conn & 1) + ((p.conn >> 1) & 1) + ((p.conn >> 2) & 1) + ((p.conn >> 3) & 1);
+    if (p.ramp === 0 && sides >= 3) f |= RC_JUNCTION;
+    let out = -1, centre = roundaboutCentreOf(w, p.idx);
+    if (centre >= 0 && p.q === 2 * w.height[centre]) {
+      f |= RC_RING;
+      out = ringOutward(w, p.idx);
+    } else centre = -1;
+    this.ringOut[s] = out;
+    this.centre[s] = centre;
+    if (pieceKind(w, p) === 'tunnel') f |= RC_TUNNEL;
+    this.flags[s] = f;
+  }
+
+  /** The junction list (ascending slots) and the ring tables, from the per-slot facts. */
+  private relist(g: RoadGraph): void {
     this.junctionCount = 0;
+    this.ringBase.fill(-1);
     let rings = 0;
     for (let s = 0; s < g.slotCount; s++) {
-      const key = g.keys[s];
-      if (key < 0) continue;
-      const p = w.roads.get(key)!;
-      this.type[s] = g.typeIx[s];
-      this.ramp[s] = p.ramp;
-      this.rampDir[s] = p.rampDir;
-      this.exits[s] = p.exits;
-      this.conn[s] = p.conn;
-      this.ctrl[s] = p.ctrl;
-      this.cap0[s] = p.ramp === 2 ? STEEP_RAMP_SPEED : Infinity;
-      this.sigOff[s] = (p.idx * 37) % sigCycle;
-      let f = 0;
-      const sides = (p.conn & 1) + ((p.conn >> 1) & 1) + ((p.conn >> 2) & 1) + ((p.conn >> 3) & 1);
-      if (p.ramp === 0 && sides >= 3) {
-        f |= RC_JUNCTION;
-        this.junctions[this.junctionCount++] = s;
-      }
-      let out = -1;
-      const centre = roundaboutCentreOf(w, p.idx);
-      if (centre >= 0 && p.q === 2 * w.height[centre]) {
-        f |= RC_RING;
-        out = ringOutward(w, p.idx);
-        if (this.ringBase[s] < 0) rings = this.addRing(g, ringTiles(centre), p.q, rings);
-      }
-      this.ringOut[s] = out;
-      if (pieceKind(w, p) === 'tunnel') f |= RC_TUNNEL;
-      this.flags[s] = f;
+      const f = this.flags[s];
+      if (f & RC_JUNCTION) this.junctions[this.junctionCount++] = s;
+      if (f & RC_RING && this.ringBase[s] < 0) rings = this.addRing(g, ringTiles(this.centre[s]), g.keys[s] >> 16, rings);
     }
   }
 
-  /** Records the ring slots of one roundabout (first seen at rebuild); returns the ring count. */
+  /** Records the ring slots of one roundabout (first seen in relist); returns the ring count. */
   private addRing(g: RoadGraph, tiles: readonly number[], q: number, rings: number): number {
     if ((rings + 1) * 8 > this.ringSlots.length) {
       const a = new Int32Array(Math.max(64, this.ringSlots.length * 2));

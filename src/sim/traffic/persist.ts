@@ -4,6 +4,7 @@
 // entry owners are derived and rebuilt on load (rebuild.ts) in the same order.
 import { VEHICLES } from '../../content/vehicles';
 import type { TrafficCore } from './core';
+import { saveLayout } from './graphLayout';
 import { HOLDS, NO_LANE } from './state';
 import { KIND_INDEX, type TripSpec } from './types';
 
@@ -21,6 +22,8 @@ export interface TrafficState {
   paths: Int32Array;
   trips: (TripSpec | null)[];
   pendingArrived: TripSpec[];
+  /** The road graph's slot layout (graphLayout.ts); absent in early saves (ascending keys then). */
+  graphKeys?: Int32Array;
   congestion: { keys: Int32Array; values: Float32Array; ratio: Float32Array; done: Uint16Array; windowStart: number };
 }
 
@@ -42,6 +45,7 @@ export function saveTraffic(tr: TrafficCore): TrafficState {
     trips: st.trips.slice(0, n).map((t) => (t ? { ...t } : null)),
     pendingArrived: tr.pendingArrived.map((t) => ({ ...t })),
     congestion: tr.cong.exportState(),
+    graphKeys: saveLayout(tr.graph),
   } as Record<string, unknown>;
   for (const f of PER_VEHICLE) out[f] = (st[f] as Uint8Array).slice(0, n);
   return out as unknown as TrafficState;

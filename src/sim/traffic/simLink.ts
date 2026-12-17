@@ -34,13 +34,13 @@ export class RoadChangeRecorder extends UtilityRecorder {
 }
 
 /**
- * After a road edit (from Sim.onRoadsChanged): if road keys changed, rebuilds the lane graph in full (so slot numbering depends only
- * on the road set, which keeps a loaded game identical to the running one) and updates the traffic.
+ * After a road edit (from Sim.onRoadsChanged): if road keys changed, rebuilds the lane graph around
+ * them (slots of the other pieces stay; the layout is saved with the vehicles) and updates the traffic.
  */
 export function syncRoads(rec: RoadChangeRecorder, graph: RoadGraph, traffic: Traffic): void {
   const keys = rec.takeRoadChanges();
   if (!keys) return;
-  graph.rebuild();
+  graph.rebuild(keys);
   traffic.onRoadsChanged(keys);
 }
 

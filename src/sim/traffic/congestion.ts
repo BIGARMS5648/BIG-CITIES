@@ -34,6 +34,16 @@ export class Congestion {
     }
   }
 
+  /** After an incremental graph rebuild (slots kept): clears the slots that changed hands. */
+  update(g: RoadGraph): void {
+    if (g.capacity !== this.keys.length) { this.remap(g); return; }
+    for (let s = 0; s < g.slotCount; s++) {
+      if (this.keys[s] === g.keys[s]) continue;
+      this.keys[s] = g.keys[s];
+      for (let d = 0; d < 4; d++) { this.values[s * 4 + d] = 0; this.ratio[s * 4 + d] = 0; this.done[s * 4 + d] = 0; }
+    }
+  }
+
   /** Saved form: per slot in key order, the key and its 4 values, window sums and counts. */
   exportState(): { keys: Int32Array; values: Float32Array; ratio: Float32Array; done: Uint16Array; windowStart: number } {
     const n = this.keys.length;

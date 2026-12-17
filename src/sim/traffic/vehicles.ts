@@ -15,6 +15,7 @@ import { stepCongestion } from './congestion';
 import { resolveJunctions, signalPhase } from './intersections';
 import * as M from './motion';
 import { rebuildIndex } from './rebuild';
+import { layoutValid, restoreLayout } from './graphLayout';
 import { crowded, dropChangedHolds, fitLanes, drawnOffset } from './roadEdits';
 import * as R from './roadCache';
 import { place } from './spawn';
@@ -312,7 +313,8 @@ export class Traffic extends TrafficCore {
   }
 
   /**
-   * After a road change: the graph has been rebuilt (its slots may all have moved). Vehicles on a
+   * After a road change: the graph has been rebuilt incrementally for `keys` (the changed road
+   * keys; slots of the other pieces stay). Vehicles on a
    * removed piece are removed (failed, no notification: the player caused it); a vehicle whose
    * current move became illegal re-routes from its tile if it has barely entered it, else is
    * removed; every vehicle whose remaining path contains a changed key is flagged for re-routing.
@@ -326,7 +328,7 @@ export class Traffic extends TrafficCore {
       this.oldOff[i] = ok ? drawnOffset(this, i) : 0;
       this.oldType[i] = ok ? this.rc.type[s] : -1;
     }
-    this.syncRoads();
+    this.syncRoads(keys);
     const st = this.st, g = this.graph, changed = new Set(keys), merged: number[] = [];
     for (let i = 0; i < st.hwm; i++) {
       if (!st.alive[i]) continue;
@@ -360,18 +362,36 @@ export class Traffic extends TrafficCore {
     st.free(i);
   }
 
-  /** Re-reads the road facts and re-lays per-slot arrays after a graph rebuild. */
-  private syncRoads(): void {
+  /**
+   * Re-reads the road facts after a graph rebuild: around `changedKeys` after an incremental one
+   * (slots kept), else everything (slots re-assigned). Per-slot indexes are rebuilt by the caller.
+   */
+  private syncRoads(changedKeys?: readonly number[]): void {
     const g = this.graph;
-    this.rc.rebuild(this.world, g, SIGNAL_CYCLE);
-    this.cong.remap(g);
-    this.waited = new Uint8Array(g.capacity * 4);
-    this.reqHead = new Int32Array(g.capacity).fill(-1);
+    if (changedKeys) {
+      this.rc.update(this.world, g, SIGNAL_CYCLE, changedKeys);
+      this.cong.update(g);
+    } else {
+      this.rc.rebuild(this.world, g, SIGNAL_CYCLE);
+      this.cong.remap(g);
+    }
+    if (this.waited.length !== g.capacity * 4) this.waited = new Uint8Array(g.capacity * 4);
+    if (this.reqHead.length !== g.capacity) this.reqHead = new Int32Array(g.capacity);
+    this.reqHead.fill(-1);
     this.qi.reset(this.rc.cap);
     this.resetHolds();
   }
 
   saveState(): TrafficState { return saveTraffic(this); }
-  loadState(s: TrafficState | null | undefined): void { loadTraffic(this, s); rebuildIndex(this); }
+  /** Restores a saveState() (null: no vehicles), with the graph's slot layout it was saved with. */
+  loadState(s: TrafficState | null | undefined): void {
+    if (s && s.graphKeys !== undefined) {
+      if (!layoutValid(s.graphKeys)) throw new Error('traffic.graphKeys');
+      restoreLayout(this.graph, this.world, s.graphKeys);
+      this.syncRoads();
+    }
+    loadTraffic(this, s);
+    rebuildIndex(this);
+  }
   hash(): string { return hashTraffic(this); }
 }
