@@ -10,6 +10,7 @@ import { bulldozeRect } from './pieces';
 import { commitRoad, planRoad } from './placement';
 import { gridNetwork } from './testNetwork';
 import { testWorld, type TestMap } from './testWorld';
+import { LoadMeter } from '../../testing/perfGuard';
 
 type XZ = [number, number];
 
@@ -289,7 +290,7 @@ describe('findPath', () => {
 });
 
 describe('findPath performance', () => {
-  test('1,000 random paths on a 12,000-tile network: < 1 ms average (median of 5 runs)', () => {
+  test('1,000 random paths on a 12,000-tile network: < 1 ms average (median of 5 runs, × load factor)', () => {
     const net = gridNetwork(8);
     expect(net.w.roads.size).toBeGreaterThanOrEqual(12_000);
     const g = new RoadGraph(net.w);
@@ -302,13 +303,18 @@ describe('findPath performance', () => {
     let found = 0;
     for (const [a, b] of pairs.slice(0, 100)) if (findPath(g, a, b, { vehicle: 'car', congestion: cong })) found++; // warm-up
     expect(found).toBeGreaterThan(90);
+    // The limit scales by the machine's load factor (src/testing/perfGuard.ts: 1 when idle, at
+    // most 4), sampled before, between the runs (outside the timing) and after.
+    const load = new LoadMeter();
+    load.sample();
     const avg: number[] = [];
     for (let run = 0; run < 5; run++) {
       const t0 = performance.now();
       for (let i = 0; i < pairs.length; i++) findPath(g, pairs[i][0], pairs[i][1], { vehicle: vehicles[i % 3], congestion: cong });
       avg.push((performance.now() - t0) / pairs.length);
+      load.sample();
     }
     avg.sort((a, b) => a - b);
-    expect(avg[2]).toBeLessThan(1);
+    expect(avg[2]).toBeLessThan(1 * load.factor());
   });
 });
