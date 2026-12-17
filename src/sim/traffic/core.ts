@@ -22,15 +22,12 @@ const { RC_RING, stepDir } = R;
 const { queueOf } = Q;
 const { codeLane } = CF;
 
-/** Heading of the move out of element k of a path of n keys (straight on the last tile). */
-export function outDirOn(path: ArrayLike<number>, n: number, k: number): number {
-  return k + 1 < n ? stepDir(path[k], path[k + 1]) : stepDir(path[k - 1], path[k]);
-}
-
 /** Holders per junction tile. */
 export const JH = 16;
 /** Bit of a hold's movement code: the vehicle changes lanes inside the tile (also blocks its other lane). */
 export const DUAL = 32;
+/** A hold's movement code also carries the piece type it was granted on, from this bit up. */
+export const TYPE_SHIFT = 6;
 /** Room a queue with nobody in it offers, tiles. */
 export const EMPTY_ROOM = 1;
 /** Free room needed behind a vehicle at a junction exit, beyond its own length. */
@@ -57,6 +54,9 @@ export class TrafficCore {
   reqK = new Int32Array(0);
   newV = new Float64Array(0);
   ds = new Float64Array(0);
+  /** Per vehicle during a road change: lane offset and piece type before it (−1 none). */
+  oldOff = new Float64Array(0);
+  oldType = new Int16Array(0);
   readonly cong = new Congestion();
   /** Scratch for closing a congestion window (capacity × 4). */
   waited = new Uint8Array(0);
@@ -79,6 +79,7 @@ export class TrafficCore {
     if (this.gapV.length >= n) return;
     this.gapV = new Float64Array(n); this.gapL = new Float64Array(n); this.vcap = new Float64Array(n);
     this.reqK = new Int32Array(n); this.newV = new Float64Array(n); this.ds = new Float64Array(n);
+    this.oldOff = new Float64Array(n); this.oldType = new Int16Array(n);
   }
 
   /** Sizes the per-slot holder arrays for the graph's capacity and clears them. */
@@ -138,6 +139,13 @@ export class TrafficCore {
     return (room < EMPTY_ROOM ? room : EMPTY_ROOM) - this.qi.pend[q];
   }
 
+  /** Whether any queue of slot ks other than q has a vehicle or an owned entry. */
+  othersOn(ks: number, q: number): boolean {
+    const qi = this.qi;
+    for (let x = ks * 8; x < ks * 8 + 8; x++) if (x !== q && (qi.head[x] >= 0 || qi.owner[x] !== 0)) return true;
+    return false;
+  }
+
   /** Graph slot of path element k of vehicle i (−1 if the piece is gone). */
   pathSlot(i: number, k: number): number {
     return this.graph.slot(this.st.paths[i][k]);
@@ -145,7 +153,19 @@ export class TrafficCore {
 
   /** Heading of the move out of path element k of vehicle i (straight on the last tile). */
   outDir(i: number, k: number): number {
-    return outDirOn(this.st.paths[i], this.st.pathLen[i], k);
+    return this.outDirOn(this.st.paths[i], this.st.pathLen[i], k);
+  }
+
+  /**
+   * Heading of the move out of element k of `path`: towards the next element; on the last tile
+   * the way the piece leads on (round the bend of a two-way corner, else straight).
+   */
+  outDirOn(path: ArrayLike<number>, n: number, k: number): number {
+    if (k + 1 < n) return stepDir(path[k], path[k + 1]);
+    const hin = stepDir(path[k - 1], path[k]), s = this.graph.slot(path[k]);
+    if (s < 0) return hin;
+    const conn = this.rc.conn[s], rest = conn & ~(1 << ((hin + 2) & 3));
+    return rest !== 0 && (rest & (rest - 1)) === 0 && conn !== 5 && conn !== 10 ? 31 - Math.clz32(rest) : hin;
   }
 
   chooseLane(i: number, k: number, ks: number, hin: number, off: number): number {
@@ -166,7 +186,7 @@ export class TrafficCore {
     const ring = (rc.flags[ks] & RC_RING) !== 0;
     let h = hin;
     for (let j = k; j < n && j < k + 3; j++) {
-      const hout = outDirOn(path, n, j);
+      const hout = this.outDirOn(path, n, j);
       const turn = (hout - h) & 3;
       const sj = j === k ? ks : this.graph.slot(path[j]);
       if (sj < 0) break;

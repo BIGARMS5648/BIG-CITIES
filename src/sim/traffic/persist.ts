@@ -116,7 +116,7 @@ export function loadTraffic(tr: TrafficCore, s: TrafficState | null | undefined)
     st.speedF[i] = m.speedFactor;
     st.slot[i] = g.slot(st.key[i]);
     st.len[i] = rc.moveLen(st.slot[i], st.hin[i], st.hout[i], st.lane[i]);
-    st.end[i] = st.pos[i] === st.pathLen[i] - 1 ? 0.5 : st.len[i];
+    st.end[i] = st.pos[i] === st.pathLen[i] - 1 ? 0.5 * st.len[i] : st.len[i];
   }
   tr.tick = s.tick;
   tr.budget = s.budget;

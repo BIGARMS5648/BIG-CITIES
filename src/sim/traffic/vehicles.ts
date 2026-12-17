@@ -10,20 +10,21 @@ import type { RoadGraph } from '../roads/graph';
 import { findPath, pathCost } from '../roads/path';
 import * as CV from '../../content/vehicles';
 import * as L from './lanes';
-import { TrafficCore } from './core';
+import { TYPE_SHIFT, TrafficCore } from './core';
 import { stepCongestion } from './congestion';
 import { resolveJunctions, signalPhase } from './intersections';
 import * as M from './motion';
 import { rebuildIndex } from './rebuild';
 import * as R from './roadCache';
 import { place } from './spawn';
+import { queueOf } from './queues';
 import * as S from './state';
 import { KINDS, KIND_INDEX, SPAWN_ARRIVED, SPAWN_BUSY, SPAWN_NO_ROUTE, type TripSpec, type VehicleInfo } from './types';
 import { loadTraffic, hashTraffic, saveTraffic, type TrafficState } from './persist';
 // Imported names copied into module constants: in tsx/vitest builds an imported binding is a
 // getter call, which costs ~20 % in the per-vehicle loops.
 const { F_FLAGS, F_HEADING, F_ID, F_MODEL, F_PITCH, F_X, FLAG_BRAKING, FLAG_TUNNEL, FRAME_STRIDE } = P;
-const { PATH_BUDGET, REROUTE_BUDGET, REROUTE_WAIT_TICKS, SIGNAL_CYCLE, STUCK_TICKS, VEHICLES } = CV;
+const { HARD_GAP, PATH_BUDGET, REROUTE_BUDGET, REROUTE_WAIT_TICKS, SIGNAL_CYCLE, STUCK_TICKS, VEHICLES } = CV;
 const { lanePointInto } = L;
 const { GONE_ARRIVED, GONE_FAILED, ROUTE_NOW, commit, lookAhead, plan } = M;
 const { RC_TUNNEL, SPEED } = R;
@@ -182,10 +183,10 @@ export class Traffic extends TrafficCore {
   /** Whether vehicle i's current move (and its step onto the next tile) is still legal. */
   private moveValid(i: number): boolean {
     const st = this.st, g = this.graph, k = st.pos[i] + 1, s = st.slot[i];
-    if (s < 0) return false;
+    if (s < 0 || !g.canMove(s, st.hin[i] as Dir, st.hout[i] as Dir)) return false;
     if (k >= st.pathLen[i]) return true;
     const ns = g.slot(st.paths[i][k]);
-    return ns >= 0 && g.next[s * 4 + st.hout[i]] === ns && g.canMove(s, st.hin[i] as Dir, st.hout[i] as Dir);
+    return ns >= 0 && g.next[s * 4 + st.hout[i]] === ns;
   }
 
   /**
@@ -210,7 +211,7 @@ export class Traffic extends TrafficCore {
       const hout = this.outDir(i, st.pos[i]);
       st.hout[i] = hout;
       st.len[i] = rc.moveLen(st.slot[i], st.hin[i], hout, st.lane[i]);
-      st.end[i] = st.pos[i] === n - 1 ? 0.5 : st.len[i];
+      st.end[i] = st.pos[i] === n - 1 ? 0.5 * st.len[i] : st.len[i];
       st.nextLane[i] = NO_LANE;
     }
     return true;
@@ -238,6 +239,14 @@ export class Traffic extends TrafficCore {
       c++;
     }
     return c;
+  }
+
+  /** Lateral offset vehicle i is drawn at (its lane, blended from the old lane after a change). */
+  private drawnOffset(i: number): number {
+    const st = this.st, off = this.rc.offset(st.slot[i], st.lane[i]), from = st.fromOff[i];
+    if (Number.isNaN(from)) return off;
+    const t = st.s[i] / st.len[i], tc = t < 0 ? 0 : t > 1 ? 1 : t;
+    return off + (from - off) * (1 - tc * tc * (3 - 2 * tc));
   }
 
   private writeOne(i: number, out: Float32Array, o: number): void {
@@ -317,8 +326,16 @@ export class Traffic extends TrafficCore {
    * removed; every vehicle whose remaining path contains a changed key is flagged for re-routing.
    */
   onRoadsChanged(keys: readonly number[]): void {
+    // Lane offsets and piece types as they were (slots and road facts are still the old ones here).
+    const st0 = this.st;
+    for (let i = 0; i < st0.hwm; i++) {
+      const s = st0.slot[i];
+      const ok = st0.alive[i] && s >= 0 && s < this.rc.cap;
+      this.oldOff[i] = ok ? this.drawnOffset(i) : 0;
+      this.oldType[i] = ok ? this.rc.type[s] : -1;
+    }
     this.syncRoads();
-    const st = this.st, g = this.graph, changed = new Set(keys);
+    const st = this.st, g = this.graph, changed = new Set(keys), merged: number[] = [];
     for (let i = 0; i < st.hwm; i++) {
       if (!st.alive[i]) continue;
       st.slot[i] = g.slot(st.key[i]);
@@ -327,11 +344,105 @@ export class Traffic extends TrafficCore {
         || (pos + 1 < n && st.s[i] + half > st.end[i] && g.slot(path[pos + 1]) < 0)
         || (pos > 0 && st.s[i] - half < 0 && g.slot(path[pos - 1]) < 0);
       if (gone) { this.drop(i); continue; }
-      if (!this.moveValid(i) && (st.s[i] > 0.15 || !this.reroute(i, true))) { this.drop(i); continue; }
+      if (!this.moveValid(i) && (st.s[i] > 0.15 || !this.reroute(i, true) || !this.moveValid(i))) { this.drop(i); continue; }
+      if ((changed.has(st.key[i]) || (pos + 1 < n && changed.has(path[pos + 1]))) && !this.fitLanes(i, merged)) { this.drop(i); continue; }
+      if (!this.dropChangedHolds(i, changed)) { this.drop(i); continue; }
       for (let k = pos + 1; k < n; k++) if (changed.has(path[k])) { st.flags[i] |= F_REROUTE; break; }
     }
     rebuildIndex(this);
+    // A vehicle moved across the road on a re-typed piece may now sit on top of another one.
+    let dropped = false;
+    for (const i of merged) if (this.crowded(i)) { this.drop(i); dropped = true; }
+    // A vehicle turned round on a piece that just became a dead end needs that piece to itself.
+    for (let i = 0; i < st.hwm; i++) {
+      if (st.alive[i] && st.hout[i] === ((st.hin[i] + 2) & 3) && this.othersOn(st.slot[i], st.queue[i])) { this.drop(i); dropped = true; }
+    }
+    if (dropped) rebuildIndex(this);
   }
+
+  /** Whether vehicle i is closer than HARD_GAP to its neighbour ahead or behind in its lane. */
+  private crowded(i: number): boolean {
+    const st = this.st, rc = this.rc, qi = this.qi, g = this.graph, half = st.vlen[i] * 0.5;
+    const a = st.ahead[i], b = st.behind[i], pos = st.pos[i];
+    if (a >= 0 && st.s[a] - st.vlen[a] * 0.5 - st.s[i] - half < HARD_GAP) return true;
+    if (b >= 0 && st.s[i] - half - st.s[b] - st.vlen[b] * 0.5 < HARD_GAP) return true;
+    if (a < 0 && pos + 1 < st.pathLen[i]) {
+      const ns = g.slot(st.paths[i][pos + 1]);
+      const lane = st.nextLane[i] !== NO_LANE ? st.nextLane[i] : rc.inheritLane(ns, st.hout[i], rc.offset(st.slot[i], st.lane[i]));
+      const t = qi.tail[queueOf(ns, st.hout[i], lane)];
+      if (t >= 0 && st.end[i] - st.s[i] - half + st.s[t] - st.vlen[t] * 0.5 < HARD_GAP) return true;
+    }
+    if (b < 0) {
+      const ps = g.link[st.slot[i] * 4 + ((st.hin[i] + 2) & 3)];
+      for (let q = ps * 8; ps >= 0 && q < ps * 8 + 8; q++) {
+        const v = qi.head[q];
+        if (v < 0 || st.hout[v] !== st.hin[i] || st.paths[v][st.pos[v] + 1] !== st.key[i]) continue;
+        if (st.s[i] - half - (st.s[v] + st.vlen[v] * 0.5 - st.end[v]) < HARD_GAP) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * After its piece (or the next) changed: lane within the piece's lanes now, move length, next
+   * lane. False when the vehicle is inside a junction that was re-typed or lost its lane (its
+   * reservation no longer describes its path).
+   */
+  private fitLanes(i: number, merged: number[]): boolean {
+    const st = this.st, rc = this.rc, s = st.slot[i], pos = st.pos[i], n = st.pathLen[i];
+    if (rc.type[s] !== this.oldType[i]) {
+      // Re-typed under the vehicle: in a junction its reservation no longer fits; elsewhere it keeps
+      // its place across the road (the closest lane now).
+      if (rc.isJunction(s)) return false;
+      st.lane[i] = rc.inheritLane(s, st.hin[i], this.oldOff[i]);
+      st.fromOff[i] = Number.NaN;
+    }
+    const r = rc.laneRange(s, st.hin[i]);
+    if (st.lane[i] < r >> 1 || st.lane[i] > (r & 1)) {
+      if (rc.isJunction(s)) return false;
+      st.lane[i] = r >> 1;
+      st.fromOff[i] = Number.NaN;
+    }
+    if (this.oldType[i] >= 0 && Math.abs(this.drawnOffset(i) - this.oldOff[i]) > 0.01) merged.push(i);
+    const len = rc.moveLen(s, st.hin[i], st.hout[i], st.lane[i]);
+    st.len[i] = len;
+    st.end[i] = pos === n - 1 ? 0.5 * len : len;
+    // The next lane was chosen under the old pieces: choose again, or (front already across) keep
+    // straight on in the lane the vehicle is in.
+    if (st.nextLane[i] !== NO_LANE && pos + 1 < n) {
+      st.nextLane[i] = st.s[i] + st.vlen[i] * 0.5 > st.end[i]
+        ? rc.inheritLane(this.graph.slot(st.paths[i][pos + 1]), st.hout[i], rc.offset(s, st.lane[i]))
+        : NO_LANE;
+    }
+    return true;
+  }
+
+  /**
+   * Reservations ahead that touch a changed piece are given up (with the promised exit room) and
+   * asked for again under the new rules — unless the vehicle's front is already in the junction.
+   * False when that junction was re-typed under its front (the vehicle has to go).
+   */
+  private dropChangedHolds(i: number, changed: ReadonlySet<number>): boolean {
+    const st = this.st, b = i * HOLDS, pos = st.pos[i], path = st.paths[i], n = st.pathLen[i];
+    const frontIn = st.s[i] + st.vlen[i] * 0.5 > st.end[i];
+    let touched = false;
+    for (let h = 0; h < HOLDS; h++) {
+      const p = st.holdPos[b + h];
+      if (p <= pos) continue;
+      if (frontIn && p === pos + 1) {
+        // Its front is in that junction already: it goes on, unless the junction was re-typed.
+        const js = this.graph.slot(path[p]);
+        if (js < 0 || st.holdMove[b + h] >> TYPE_SHIFT !== this.rc.type[js]) return false;
+        continue;
+      }
+      if (changed.has(path[p]) || (p + 1 < n && changed.has(path[p + 1]))) touched = true;
+    }
+    if (!touched) return true;
+    for (let h = 0; h < HOLDS; h++) if (st.holdPos[b + h] > (frontIn ? pos + 1 : pos)) st.holdPos[b + h] = -1;
+    st.exitPos[i] = -1; // promised room is re-derived by rebuildIndex
+    return true;
+  }
+
 
   /** Removes vehicle i during a road change (indexes are rebuilt afterwards). */
   private drop(i: number): void {

@@ -4,7 +4,7 @@
 // vehicle leaving a junction, and no vehicle behind holds a reservation further on (it would wait
 // for the newcomer, which may wait for room that vehicle was promised). On a junction tile it also needs that junction (chain) to itself.
 import { BRAKE } from '../../content/vehicles';
-import { ROOM_MARGIN, type TrafficCore } from './core';
+import { ROOM_MARGIN, TYPE_SHIFT, type TrafficCore } from './core';
 import { moveCode } from './conflicts';
 import { queueOf } from './queues';
 import { HOLDS, NO_LANE } from './state';
@@ -78,7 +78,7 @@ export function place(tr: TrafficCore, i: number): boolean {
       const hk = k === 0 ? hin : stepDir(path[k - 1], path[k]);
       const l = k === 0 ? lane : rc.inheritLane(ks, hk, off);
       off = rc.offset(ks, l);
-      const code = moveCode(hk, k + 1 < n ? stepDir(path[k], path[k + 1]) : hk, l);
+      const code = moveCode(hk, k + 1 < n ? stepDir(path[k], path[k + 1]) : hk, l) | (rc.type[ks] << TYPE_SHIFT);
       tr.addHolder(ks, i, code);
       st.holdPos[i * HOLDS + k] = k;
       st.holdMove[i * HOLDS + k] = code;

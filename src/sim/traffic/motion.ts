@@ -35,6 +35,9 @@ const MERGE_ROOM = 0.1;
 const REQUEST_SLACK = 1.0;
 
 /** Pass 1 for vehicle i. Writes tr.gapV/gapL/vcap/reqK[i]. */
+/** A dead end (one connection): its U-turn sweeps both lanes, so it is entered only when empty. */
+const deadEnd = (conn: number): boolean => (conn & (conn - 1)) === 0;
+
 export function lookAhead(tr: TrafficCore, i: number): void {
   const st = tr.st, rc = tr.rc, qi = tr.qi;
   const half = st.vlen[i] * 0.5, s = st.s[i], v = st.v[i], f = st.speedF[i];
@@ -56,6 +59,9 @@ export function lookAhead(tr: TrafficCore, i: number): void {
       if (jn && !tr.holds(i, k)) {
         const line = d - half - 0.02;
         gapL = Math.min(gapL, line);
+        // A vehicle that has just gone in may still stick out over the line.
+        const jt = qi.tail[queueOf(ks, hprev, tr.laneAt(i, k, ks, hprev, off))];
+        if (jt >= 0 && st.s[jt] - st.vlen[jt] * 0.5 < 0) gapV = Math.min(gapV, d + st.s[jt] - st.vlen[jt] * 0.5 - half);
         if (gapV === Infinity && k <= pos + 2 && st.exitPos[i] < 0 && line <= (v * v) / (2 * PLAN_BRAKE) + REQUEST_SLACK) req = k;
         if (k === pos + 1) noteStop(tr, i, ks, line);
         break;
@@ -65,7 +71,7 @@ export function lookAhead(tr: TrafficCore, i: number): void {
       const t = qi.tail[q];
       // Someone else's front across this entry (from another queue): stop at the border.
       const o = jn ? 0 : qi.owner[q];
-      const blocked = o !== 0 && o !== i + 1 && o - 1 !== t;
+      const blocked = (o !== 0 && o !== i + 1 && o - 1 !== t) || (deadEnd(rc.conn[ks]) && tr.othersOn(ks, q));
       if (blocked) gapL = Math.min(gapL, d - half - 0.01);
       if (t >= 0) gapV = Math.min(gapV, d + st.s[t] - st.vlen[t] * 0.5 - half);
       if (blocked || t >= 0) break;
@@ -154,7 +160,9 @@ export function commit(tr: TrafficCore, i: number): number {
     st.s[i] = s;
     st.v[i] = v;
     track(tr, i, s - s0, v);
-    return s >= st.end[i] ? GONE_ARRIVED : 0;
+    if (s >= st.end[i]) return GONE_ARRIVED;
+    releaseBehind(tr, i);
+    return 0;
   }
   const end = st.end[i];
   // The front crossing into a plain tile must own that queue's entry (and the left lane's, when changing lanes).
@@ -221,7 +229,7 @@ function enterNext(tr: TrafficCore, i: number, over: number): number {
   st.nextLane[i] = NO_LANE;
   const len = rc.moveLen(ns, h, hout, lane);
   st.len[i] = len;
-  st.end[i] = k === st.pathLen[i] - 1 ? 0.5 : len;
+  st.end[i] = k === st.pathLen[i] - 1 ? 0.5 * len : len;
   st.s[i] = over;
   const newOff = rc.offset(ns, lane);
   st.fromOff[i] = Math.abs(newOff - oldOff) > 1e-4 ? oldOff : Number.NaN;

@@ -32,23 +32,29 @@ export function rebuildIndex(tr: TrafficCore): void {
       else qi.pend[queueOf(s, stepDir(st.paths[i][e - 1], st.paths[i][e]), st.exitLane[i])] += st.exitRoom[i];
     }
   }
-  // Entry owners, from positions: a rear still behind the border owns its own queue's entry; a
+  // Entry owners, from positions: a rear still behind the border of a plain tile owns its own queue's entry; a
   // lane change still in its first part owns the lane it left; a front across the border owns the
   // next plain tile's queue entry.
   for (let i = 0; i < st.hwm; i++) {
     if (!st.alive[i]) continue;
     const me = i + 1, half = st.vlen[i] * 0.5, q = st.queue[i];
-    if (st.s[i] - half < 0 && st.pos[i] > 0 && qi.owner[q] === 0) qi.owner[q] = me;
-    if (!Number.isNaN(st.fromOff[i]) && (st.s[i] - half < 0 || st.s[i] < 0.7 * st.len[i])
+    if (st.s[i] - half < 0 && st.pos[i] > 0 && !rc.isJunction(st.slot[i]) && qi.owner[q] === 0) qi.owner[q] = me;
+    if (!Number.isNaN(st.fromOff[i]) && !rc.isJunction(st.slot[i]) && (st.s[i] - half < 0 || st.s[i] < 0.7 * st.len[i])
       && Math.abs(rc.offset(st.slot[i], st.lane[i] ^ 1) - st.fromOff[i]) < 0.01 && qi.owner[q ^ 1] === 0) qi.owner[q ^ 1] = me;
     const k = st.pos[i] + 1;
     if (k < st.pathLen[i] && st.s[i] + half > st.end[i]) {
       const ns = g.slot(st.paths[i][k]);
       if (ns >= 0 && !rc.isJunction(ns)) {
-        const lane = st.nextLane[i] !== NO_LANE ? st.nextLane[i] : rc.inheritLane(ns, st.hout[i], rc.offset(st.slot[i], st.lane[i]));
+        const inherit = rc.inheritLane(ns, st.hout[i], rc.offset(st.slot[i], st.lane[i]));
+        const lane = st.nextLane[i] !== NO_LANE ? st.nextLane[i] : inherit;
         st.nextLane[i] = lane;
         const nq = queueOf(ns, st.hout[i], lane);
         if (qi.owner[nq] === 0) qi.owner[nq] = me;
+        // Changing lanes over the border: the lane it comes from is its too (as in motion.commit).
+        if (lane !== inherit && Math.abs(rc.offset(ns, lane) - rc.offset(ns, inherit)) > 0.05) {
+          const oq = queueOf(ns, st.hout[i], inherit);
+          if (qi.owner[oq] === 0) qi.owner[oq] = me;
+        }
       }
     }
   }

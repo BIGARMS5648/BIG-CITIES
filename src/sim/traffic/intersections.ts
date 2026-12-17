@@ -30,10 +30,10 @@ import * as Q from './queues';
 // getter call, which costs ~20 % in the per-vehicle loops.
 const { Ctrl } = T;
 const { SIGNAL_CYCLE, SIGNAL_GREEN, SIGNAL_CLEAR, STOP_TICKS, YIELD_DISTANCE, YIELD_PATIENCE } = CV;
-const { DUAL, JH, ROOM_MARGIN } = C;
+const { DUAL, JH, ROOM_MARGIN, TYPE_SHIFT } = C;
 const { conflicts, moveCode } = CF;
 const { F_STOPPED, HOLDS, NO_LANE } = S;
-const { RC_RING, stepDir } = R;
+const { LANES, RC_RING, stepDir } = R;
 const { queueOf } = Q;
 
 /** Most vehicles a 3×3 roundabout (four corners to stand on) may hold before arms must wait. */
@@ -52,6 +52,9 @@ export function signalPhase(tick: number, sigOff: number): number {
 export function holdsConflict(t: number, a: number, b: number): boolean {
   const am = a & 31, bm = b & 31;
   if (conflicts(t, am, bm)) return true;
+  // Shifting across a one-lane junction (coming off a one-way's other lane): its sweep is not in
+  // the table, so it shares the junction with nobody.
+  if ((a | b) & DUAL && LANES[t] === 1) return true;
   // Same approach and lane is one queue — unless one of them changes into that lane here.
   if ((a | b) & DUAL && (am >> 3) === (bm >> 3) && (am & 1) === (bm & 1)) return true;
   if (a & DUAL) {
@@ -201,10 +204,11 @@ function tryGrant(tr: TrafficCore, j: number, i: number): boolean {
   for (let q = 0; q < c; q++) {
     const k = k0 + q, ks = tr.pathSlot(i, k);
     const hin = stepDir(st.paths[i][k - 1], st.paths[i][k]), hout = tr.outDir(i, k);
+    if (ks < 0 || !tr.graph.canMove(ks, hin, hout)) return false; // the road changed: wait for the new route
     const lane = q === 0 ? tr.chooseLane(i, k, ks, hin, off) : rc.inheritLane(ks, hin, off);
     const dual = q === 0 && Math.abs(rc.offset(ks, lane) - off) > 0.05 ? DUAL : 0;
     chainSlot[q] = ks;
-    chainCode[q] = moveCode(hin, hout, lane) | dual;
+    chainCode[q] = moveCode(hin, hout, lane) | dual | (rc.type[ks] << TYPE_SHIFT);
     off = rc.offset(ks, lane);
   }
   const code0 = chainCode[0], hin0 = code0 >> 3 & 3;
