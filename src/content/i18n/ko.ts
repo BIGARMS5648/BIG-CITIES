@@ -135,7 +135,7 @@ export const ko = {
   'err.undo.stale': '그 사이 도시가 바뀌어 되돌릴 수 없습니다',
   'err.noMoney': '자금이 모자랍니다',
   'err.badCommand': '잘못된 요청입니다',
-  'err.zone.nothing': '여기에는 구역을 칠할 수 있는 땅이 없습니다. 구역은 내 땅의 길에서 4칸 안, 비어 있는 땅에만 칠해집니다',
+  'err.zone.nothing': '여기에는 구역을 칠할 수 있는 땅이 없습니다. 구역은 내 땅의 비어 있는 곳 중, 길에서 가로나 세로로 2칸 안에만 칠해집니다',
   'notify.city.noRoadAccess': '건물 {n}채가 길과 끊겨 버려졌습니다',
 } as const;
 
