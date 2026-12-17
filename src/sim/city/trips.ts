@@ -249,7 +249,7 @@ export class Trips {
       to = p.accessOf(home); origin = dest; target = home; purpose = 'home';
     }
     const g = p.roads;
-    if (from < 0 || to < 0 || g.slot(from) < 0 || g.slot(to) < 0) { this.fail(o, true); return; }
+    if (from < 0 || to < 0 || g.slot(from) < 0 || g.slot(to) < 0) { this.fail(o, true, true); return; }
     const dist = keyDistance(from, to);
     if (slot !== SLOT_MOVE && dist <= WALK_MAX) {
       own.mode[o] = Mode.Walk;
@@ -260,7 +260,7 @@ export class Trips {
     const tr = p.traffic;
     if (tr.count >= MAX_LIVE) { this.busy(o); return; }
     const route = p.routes.get(from, to);
-    if (!route) { this.fail(o, true); return; }
+    if (!route) { this.fail(o, true, true); return; }
     const hh = p.hh;
     const serial = p.nextTrip;
     const spec: TripSpec = {
@@ -284,7 +284,7 @@ export class Trips {
     } else if (id === SPAWN_BUSY) {
       this.busy(o);
     } else {
-      this.fail(o, true);
+      this.fail(o, true, true);
     }
   }
 
@@ -296,8 +296,11 @@ export class Trips {
     else this.schedule(o, now + RETRY);
   }
 
-  /** A failed trip: costs satisfaction, then the person is where the trip was going. */
-  private fail(o: number, ownFailure: boolean): void {
+  /**
+   * A failed trip: costs satisfaction, then the person is where the trip was going. `noRoute`: it
+   * could not start for want of a route (a worker gives up a job it cannot get to, households.ts).
+   */
+  private fail(o: number, ownFailure: boolean, noRoute = false): void {
     const p = this.p, slot = o % SLOTS, h = (o - slot) / SLOTS;
     this.stats.failed++;
     if (p.hh.failed[h] < 255) p.hh.failed[h]++;
@@ -308,6 +311,7 @@ export class Trips {
       if (b) p.emit({ t: 'trip.failed', x: b.x, z: b.z });
     }
     this.arrive(o, true);
+    if (noRoute && slot < SLOT_SHOP) p.commuteWithoutRoute(o);
   }
 
   /** Owner o reaches the end of its trip (or is put there after a failure). */

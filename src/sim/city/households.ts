@@ -88,6 +88,8 @@ const S = SATISFACTION;
 const SAMPLE = JOB_SEARCH.sample;
 const WALK_MAX = MODE.walkMaxTiles;
 const SHOP_NEAREST = SHOPPING.nearest;
+const MOVE_IN_ROUTES = MOVE_IN.routeChecks;
+const JOB_ROUTES = JOB_SEARCH.routeChecks;
 
 /** Ascending building ids in a typed array (insert and remove keep the order). */
 class SortedIds {
@@ -140,6 +142,9 @@ export class Population {
   nextTrip = 0;
   lastMoveIn = -MOVE_IN_FIRST;
   noRouteNotified = false;
+  /** Move-in rotation: position in the free-home list it goes on from; free homes tried in a row without a route. */
+  moveCursor = 0;
+  moveMisses = 0;
   /** Households in use or used (the saved length); columns hold `cap`. */
   hwm = 0;
   hh: HH;
@@ -171,6 +176,8 @@ export class Population {
   private readonly workGrid = new Grid();
   private readonly shopGrid = new Grid();
   private freeLo = 0;
+  private readonly sampleId = new Int32Array(SAMPLE);
+  private readonly sampleD = new Int32Array(SAMPLE);
   private readonly bestId = new Int32Array(SHOP_NEAREST);
   private readonly bestD = new Int32Array(SHOP_NEAREST);
   private readonly inputs: DemandInputs;
@@ -194,6 +201,8 @@ export class Population {
       happiness: 0, officesUnlocked: false, taxRate: (z) => host.taxRate(z), goodsShort: false,
     };
     this.rebuild();
+    this.moveCursor = s.moveCursor;
+    this.moveMisses = s.moveMisses;
   }
 
   // --- Host views ------------------------------------------------------------------------------
@@ -535,8 +544,23 @@ export class Population {
   private release(o: number, resident: boolean): void {
     const b = this.own.job[o];
     this.own.job[o] = 0;
+    this.own.nrDay[o] = 0;
+    this.own.nrRun[o] = 0;
     this.setFilled(b, this.filled[b] - 1);
     if (resident) this.nUnemployed++;
+  }
+
+  /**
+   * Worker o's commute (to work or back) could not start for want of a route: counted once a day;
+   * on JOB_SEARCH.noRouteDays days in a row the worker gives up the job (and looks again at the
+   * next daily check).
+   */
+  commuteWithoutRoute(o: number): void {
+    const own = this.own, day = this.day;
+    if (own.job[o] === 0 || own.nrDay[o] === day) return;
+    own.nrRun[o] = own.nrDay[o] === day - 1 ? own.nrRun[o] + 1 : 1;
+    own.nrDay[o] = day;
+    if (own.nrRun[o] >= JOB_SEARCH.noRouteDays) this.fire(o);
   }
 
   private fire(o: number): void {
@@ -547,7 +571,9 @@ export class Population {
   /**
    * Job search for worker o: a household without a car first takes the nearest workplace with a
    * vacancy within walking distance; otherwise JOB_SEARCH.sample workplaces with vacancies are drawn
-   * (all when there are no more) and the nearest one reachable by road is taken (ties: lower id).
+   * (all when there are no more) and, among those on the home's road network, the nearest (ties:
+   * lower id) the worker can walk to or drive to and back from is taken; at most
+   * JOB_SEARCH.routeChecks of them are tried for routes.
    */
   private searchJob(o: number): void {
     const h = (o - (o % SLOTS)) / SLOTS, hk = this.accessOf(this.hh.home[h]);
@@ -569,19 +595,39 @@ export class Population {
     if (best < 0) {
       const n = this.vacancies.n, comp = this.roads.component(hk);
       if (n === 0 || comp < 0) return;
-      const all = n <= SAMPLE;
+      const all = n <= SAMPLE, ids = this.sampleId, ds = this.sampleD;
+      let m = 0;
       for (let i = 0; i < (all ? n : SAMPLE); i++) {
         const id = this.vacancies.a[all ? i : this.rng.int(n)];
         const ak = this.access[id];
         if (this.roads.component(ak) !== comp) continue;
         const d = keyDistance(hk, ak);
-        if (d < bestD || (d === bestD && id < best)) { best = id; bestD = d; }
+        // Insert in (distance, id) order; a workplace drawn twice is kept once.
+        let k = m;
+        while (k > 0 && (ds[k - 1] > d || (ds[k - 1] === d && ids[k - 1] > id))) k--;
+        if (k > 0 && ids[k - 1] === id) continue;
+        ids.copyWithin(k + 1, k, m); ds.copyWithin(k + 1, k, m);
+        ids[k] = id; ds[k] = d; m++;
+      }
+      for (let k = 0, checks = 0; k < m && best < 0; k++) {
+        if (ds[k] <= WALK_MAX) { best = ids[k]; break; }
+        if (checks++ === JOB_ROUTES) break;
+        if (this.drivable(hk, this.access[ids[k]])) best = ids[k];
       }
     }
     if (best >= 0) this.hire(o, best);
   }
 
-  /** A shop for household h: one of the SHOPPING.nearest active commercial buildings with goods reachable from home (rng), or 0. */
+  /** Whether there are routes from road key `a` to `b` and back (the route memo). */
+  private drivable(a: number, b: number): boolean {
+    return a === b || (this.routes.get(a, b) !== null && this.routes.get(b, a) !== null);
+  }
+
+  /**
+   * A shop for household h: one of the SHOPPING.nearest active commercial buildings with goods on the
+   * home's road network, drawn by rng, or the next of them in that order the shopper can walk to or
+   * drive to and back from; 0 when none.
+   */
   pickShop(h: number): number {
     const hk = this.accessOf(this.hh.home[h]);
     if (hk < 0) return 0;
@@ -608,7 +654,14 @@ export class Population {
         }
       }
     }
-    return n ? ids[this.rng.int(n)] : 0;
+    if (n === 0) return 0;
+    // From the drawn one on, the first the shopper can walk to or drive to and back from.
+    const r = this.rng.int(n);
+    for (let k = 0; k < n; k++) {
+      const j = (r + k) % n;
+      if (ds[j] <= WALK_MAX || this.drivable(hk, this.access[ids[j]])) return ids[j];
+    }
+    return 0;
   }
 
   // --- The day ---------------------------------------------------------------------------------
@@ -707,8 +760,11 @@ export class Population {
 
   /**
    * Every tick: while the move-in value is positive and homes have room, one household starts its
-   * move from the outside connection every moveInterval ticks, to a free home drawn among those
-   * reachable from it. No route: nobody comes, and the player is told once (again after a move-in).
+   * move from the outside connection every moveInterval ticks, to a free home it can drive to. The
+   * free homes are tried in rotation (from a random one after an arrival); at most
+   * MOVE_IN.routeChecks routes are looked up per arrival, and the next arrival goes on where this one
+   * stopped. When every free home was tried in a row without a route, nobody comes and the player
+   * is told once (again after the next arrival).
    */
   private moveIn(): void {
     const v = this.demand.moveIn;
@@ -721,16 +777,24 @@ export class Population {
     const entry = this.outside(), g = this.roads;
     const oc = entry >= 0 ? g.component(entry) : -1;
     let home = -1;
-    if (oc >= 0) {
-      const start = this.rng.int(n), a = this.freeHomeList.a;
-      for (let k = 0; k < n; k++) {
-        const id = a[(start + k) % n];
-        if (g.component(this.access[id]) === oc) { home = id; break; }
+    if (oc < 0) this.moveMisses = n;
+    else {
+      const a = this.freeHomeList.a;
+      let k = this.moveMisses === 0 ? this.rng.int(n) : this.moveCursor % n;
+      for (let tried = 0, routes = 0; tried < n && routes < MOVE_IN_ROUTES; tried++) {
+        const id = a[k];
+        k = k + 1 === n ? 0 : k + 1;
+        const ak = this.access[id];
+        if (g.component(ak) === oc) {
+          routes++;
+          if (ak === entry || this.routes.get(entry, ak)) { home = id; break; }
+        }
+        this.moveMisses++;
       }
-      if (home >= 0 && entry !== this.access[home] && !this.routes.get(entry, this.access[home])) home = -1;
+      this.moveCursor = k;
     }
     if (home < 0) {
-      if (!this.noRouteNotified) {
+      if (this.moveMisses >= n && !this.noRouteNotified) {
         this.noRouteNotified = true;
         this.host.emit({ t: 'notify', key: 'notify.noOutsideRoute', level: 'warn' });
       }
@@ -738,12 +802,14 @@ export class Population {
     }
     this.noRouteNotified = false;
     this.trips.startMoveIn(this.newHousehold(home));
+    this.moveMisses = 0;
   }
 
   // --- Save, hash, checks ------------------------------------------------------------------------
   save(): PopulationSave {
     return {
       rng: this.rng.state(), nextTrip: this.nextTrip, lastMoveIn: this.lastMoveIn, noRouteNotified: this.noRouteNotified,
+      moveCursor: this.moveCursor, moveMisses: this.moveMisses,
       demand: this.demand.save(),
       households: saveColumns(HH_FIELDS, this.hh, this.hwm),
       owners: saveColumns(OWN_FIELDS, this.own, this.hwm * SLOTS),
@@ -754,7 +820,7 @@ export class Population {
   hash(): string {
     const f = new Hasher();
     for (const v of this.rng.state()) f.num(v);
-    f.num(this.nextTrip); f.num(this.lastMoveIn); f.num(this.noRouteNotified ? 1 : 0);
+    f.num(this.nextTrip); f.num(this.lastMoveIn); f.num(this.noRouteNotified ? 1 : 0); f.num(this.moveCursor); f.num(this.moveMisses);
     for (const v of this.demand.hashValues()) f.num(v);
     f.columns(HH_FIELDS, this.hh, this.hwm);
     f.columns(OWN_FIELDS, this.own, this.hwm * SLOTS);

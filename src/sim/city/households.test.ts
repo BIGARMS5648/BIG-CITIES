@@ -11,6 +11,7 @@ import type { Command } from '../protocol';
 import { Sim } from '../sim';
 import { SaveError } from '../save/migrate';
 import { Dir, MAP_W, tileIdx } from '../types';
+import { SHIFTS } from '../../content/population';
 import { ko } from '../../content/i18n/ko';
 import { en } from '../../content/i18n/en';
 
@@ -195,6 +196,8 @@ describe('saves and determinism', () => {
       ['nextTrip', (p) => { p.nextTrip++; }],
       ['lastMoveIn', (p) => { p.lastMoveIn--; }],
       ['noRouteNotified', (p) => { p.noRouteNotified = !p.noRouteNotified; }],
+      ['moveCursor', (p) => { p.moveCursor++; }],
+      ['moveMisses', (p) => { p.moveMisses++; }],
       ['demand.res', (p) => { p.demand.res += 1e-9; }],
       ['demand.moveIn', (p) => { p.demand.moveIn += 1e-9; }],
     ];
@@ -238,6 +241,7 @@ describe('saves and determinism', () => {
       ['rng all zero', (s) => { s.population.rng = [0, 0, 0, 0]; }, /population\.rng/],
       ['negative nextTrip', (s) => { s.population.nextTrip = -1; }, /nextTrip/],
       ['lastMoveIn in the future', (s) => { s.population.lastMoveIn = 1e9; }, /lastMoveIn/],
+      ['a negative move-in rotation', (s) => { s.population.moveMisses = -1; }, /moveCursor/],
       ['demand out of range', (s) => { s.population.demand.res = 2; }, /demand\.res/],
       ['state column is a plain array', (s) => { s.population.households.state = [...hh.state]; }, /households\.state/],
       ['a column of the wrong length', (s) => { s.population.households.sat = new Float64Array(n + 1); }, /households\.sat/],
@@ -247,6 +251,7 @@ describe('saves and determinism', () => {
       ['no members', (s) => { s.population.households.members[resident] = 0; }, /members/],
       ['satisfaction NaN', (s) => { s.population.households.sat[resident] = NaN; }, /sat/],
       ['a job at a home', (s) => { s.population.owners.job[worker] = homeOf(resident); }, /job/],
+      ['a day without a route in the future', (s) => { s.population.owners.nrDay[worker] = 99; s.population.owners.nrRun[worker] = 1; }, /nrDay/],
       ['a departure time outside the shift', (s) => { s.population.owners.leave[worker] = 0; }, /leave/],
       ['unknown leg', (s) => { s.population.owners.leg[worker] = 7; }, /leg/],
       ['in a car without a trip', (s) => { s.population.owners.trip[inCar] = -1; }, /trip/],
@@ -409,6 +414,79 @@ describe('households (design sheet §C)', () => {
     sim.city.flush();
     expect(p.wealth(hs[0])).toBe(2);
     expect(p.wealth(p.hwm)).toBe(-1);
+    expect(p.checkInvariants()).toEqual([]);
+  });
+});
+
+/**
+ * A one-way street running from (x, za − 12) south into street A: in the town's road network, but
+ * nothing can drive into it. Returns the x of the pocket.
+ */
+function pocket(sim: Sim, x: number, za: number): void {
+  street(sim, x, za - 12, x, za, 'oneway');
+}
+
+describe('directed routes (connected roads are not enough)', () => {
+  test('free homes the entry cannot reach (only against a one-way) do not hold up arrivals to the others; the player is told once nothing is reachable', () => {
+    const t = town({ homes: 4, works: ['ind.2x2.1', 'ind.2x2.1'], residents: false });
+    const { sim } = t;
+    const p = sim.population;
+    pocket(sim, t.x1 + 2, t.za);
+    street(sim, t.x1, t.za, t.x1 + 2, t.za);
+    for (let k = 0; k < 10; k++) place(sim, 'res.low.1x1.1', t.x1 + 3, t.za - 11 + k, Dir.W);
+    sim.history.clear();
+    expect(p.freeHomes()).toBe(14);
+    let early = 0, told = 0;
+    for (let i = 0; i < TICKS_PER_DAY; i++) {
+      sim.step();
+      const n = sim.takeEvents().filter((e) => e.t === 'notify' && e.key === 'notify.noOutsideRoute').length;
+      if (p.households + p.hh.state.filter((v, h) => h < p.hwm && v === HState.Moving).length < 4) early += n;
+      told += n;
+    }
+    expect(early).toBe(0); // no notice while a reachable home is free
+    expect(p.households).toBe(4);
+    expect(told).toBe(1); // once every free home was tried
+    expect(p.checkInvariants()).toEqual([]);
+  });
+
+  test('a worker whose commute had no route on 2 days in a row gives up the job (not after 1)', () => {
+    const t = town({ homes: 1, works: ['ind.2x2.1'] });
+    const { sim } = t;
+    const p = sim.population;
+    const day = SHIFTS.findIndex((x) => x.kind === 'ind' && x.leave[0] === 6 * 60);
+    const workers = [0, 1].filter((s) => p.own.job[s] !== 0);
+    expect(workers.length).toBeGreaterThan(0);
+    const job = p.own.job[workers[0]];
+    for (const o of workers) {
+      p.own.shift[o] = day;
+      p.own.leave[o] = (6 * 60 + 30) * 4;
+      p.trips.cancel(o);
+      p.trips.scheduleWork(o);
+    }
+    // The workplace's street front becomes an island: no route there or back, from day 2 on.
+    apply(sim, { t: 'bulldoze', x0: t.x0, z0: t.zb, x1: t.x0, z1: t.zb });
+    apply(sim, { t: 'bulldoze', x0: t.x0 + 3, z0: t.zb, x1: t.x0 + 3, z1: t.zb });
+    expect(sim.world.buildings.get(job)?.state).toBe('active');
+    runTo(sim, 3, 5 * 60);
+    for (const o of workers) expect(p.own.job[o]).toBe(job); // one day without a route: still employed
+    expect(p.stats.failedStarts.work).toBeGreaterThan(0);
+    runTo(sim, 3, 9 * 60);
+    for (const o of workers) expect(p.own.job[o]).toBe(0);
+    expect(p.checkInvariants()).toEqual([]);
+  });
+
+  test('the job search takes a workplace the worker can drive to and back from, not a nearer one only reachable against a one-way', () => {
+    const t = town({ homes: 1, works: [], residents: false });
+    const { sim } = t;
+    const p = sim.population;
+    pocket(sim, t.x0 + 3, t.za);
+    const near = place(sim, 'ind.2x2.1', t.x0 + 4, t.za - 7, Dir.W).id;
+    const far = place(sim, 'ind.2x2.1', t.x0 + 1, t.zb + 1, Dir.N).id;
+    const home = t.homes[0];
+    expect(Math.abs(p.accessOf(near) - p.accessOf(home))).toBeGreaterThan(0);
+    const h = p.addResident(home);
+    expect(h).toBeGreaterThanOrEqual(0);
+    for (let s = 0; s < p.hh.workers[h]; s++) expect(p.own.job[h * 4 + s]).toBe(far);
     expect(p.checkInvariants()).toEqual([]);
   });
 });

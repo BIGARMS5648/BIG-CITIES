@@ -92,6 +92,13 @@ export const ROUTES = {
 export const JOB_SEARCH = {
   /** Workplaces with vacancies sampled per search (the nearest is taken). */
   sample: 16,
+  /**
+   * Of those, the nearest this many beyond walking distance are tried for a route there and back
+   * (a connected road is not enough: one-way streets); none with routes, no job this time.
+   */
+  routeChecks: 4,
+  /** A worker whose commute (either way) found no route on this many days in a row gives up the job. */
+  noRouteDays: 2,
 } as const;
 
 export const MOVE_IN = {
@@ -102,6 +109,11 @@ export const MOVE_IN = {
    */
   baseTicks: 40,
   minDemand: 0.1,
+  /**
+   * Free homes whose route from the outside connection is looked up per arrival at most; the
+   * rotation through the free homes goes on from there at the next arrival.
+   */
+  routeChecks: 8,
 } as const;
 
 export const MOVE_OUT = {

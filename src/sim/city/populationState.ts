@@ -54,6 +54,9 @@ export const OWN_FIELDS = {
   ev: Float64Array,
   /** Day the worker was last absent (a failed trip to work), −1 never. */
   absent: Int32Array,
+  /** Last day the worker's commute found no route (0: never) and how many days in a row that ended on. */
+  nrDay: Int32Array,
+  nrRun: Uint8Array,
 } as const;
 
 export type HH = Columns<typeof HH_FIELDS>;
@@ -68,6 +71,9 @@ export interface PopulationSave {
   nextTrip: number;
   lastMoveIn: number;
   noRouteNotified: boolean;
+  /** Move-in rotation through the free homes: where it goes on, and free homes tried in a row without a route. */
+  moveCursor: number;
+  moveMisses: number;
   demand: DemandValues;
   /** HH_FIELDS columns of n households; OWN_FIELDS columns of n × SLOTS owners. */
   households: HH;
@@ -83,7 +89,7 @@ export const MOVE_MODELS = MODE.moveModels.map((id) => vehicleIndex(id));
 /** A new game's (empty) population section. */
 export function emptyPopulationSave(rng: Rng): PopulationSave {
   return {
-    rng: rng.state(), nextTrip: 0, lastMoveIn: -MOVE_IN_FIRST, noRouteNotified: false,
+    rng: rng.state(), nextTrip: 0, lastMoveIn: -MOVE_IN_FIRST, noRouteNotified: false, moveCursor: 0, moveMisses: 0,
     demand: new Demand().save(), households: allocColumns(HH_FIELDS, 0), owners: allocColumns(OWN_FIELDS, 0, OWN_FILL),
   };
 }

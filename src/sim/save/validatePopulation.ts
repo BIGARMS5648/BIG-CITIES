@@ -2,11 +2,11 @@
 // population's checkInvariants uses it too): column shapes and ranges, homes and jobs within the
 // capacities of active buildings, the trip state rules, and every trip the households wait for
 // carried by a saved vehicle.
-import { TICKS_PER_GAME_MINUTE } from '../clock';
+import { Clock, TICKS_PER_GAME_MINUTE } from '../clock';
 import type { TripSpec } from '../traffic/types';
 import type { Building } from '../types';
 import { BUILDING_BY_ID } from '../../content/buildings';
-import { SHIFTS } from '../../content/population';
+import { JOB_SEARCH, SHIFTS } from '../../content/population';
 import { KIND_OF_ZONE } from '../../content/zones';
 import {
   CAR_MODELS, HH_FIELDS, HH_KEYS, HState, MEMBER_WEIGHTS, MOVE_MODELS, OWN_FIELDS, OWN_FILL, OWN_KEYS, type HH, type OWN,
@@ -42,6 +42,7 @@ export function populationProblem(s: unknown, buildings: readonly Building[], ti
   if (!safeInt(p.nextTrip) || p.nextTrip < 0) return 'population.nextTrip';
   if (!safeInt(p.lastMoveIn) || p.lastMoveIn > tick) return 'population.lastMoveIn';
   if (typeof p.noRouteNotified !== 'boolean') return 'population.noRouteNotified';
+  if (!safeInt(p.moveCursor) || p.moveCursor < 0 || !safeInt(p.moveMisses) || p.moveMisses < 0) return 'population.moveCursor';
   const d = p.demand as Record<string, unknown> | null;
   if (typeof d !== 'object' || d === null) return 'population.demand';
   for (const k of ['res', 'com', 'ind', 'off', 'moveIn']) {
@@ -68,6 +69,7 @@ export function populationProblem(s: unknown, buildings: readonly Building[], ti
     return def ? def[what] : 0;
   };
   const occ = new Map<number, number>(), filled = new Map<number, number>(), serials = new Set<number>();
+  const today = new Clock(tick).day;
   for (let h = 0; h < n; h++) {
     const state = hh.state[h];
     if (state > HState.Resident) return `population.households[${h}].state`;
@@ -99,6 +101,7 @@ export function populationProblem(s: unknown, buildings: readonly Building[], ti
         if (!shift || shift.kind !== KIND_OF_ZONE[BUILDING_BY_ID.get(b.def)!.zone]) return `${at}.shift`;
         if (own.leave[o] < shift.leave[0] * TICKS_PER_GAME_MINUTE || own.leave[o] > shift.leave[1] * TICKS_PER_GAME_MINUTE) return `${at}.leave`;
       }
+      if (own.nrRun[o] >= JOB_SEARCH.noRouteDays || (own.nrRun[o] === 0) !== (own.nrDay[o] === 0) || own.nrDay[o] > today || (job === 0 && own.nrRun[o] !== 0)) return `${at}.nrDay`;
       if (leg > Leg.Back || mode > Mode.Walk) return `${at}.leg`;
       if (!safeInt(own.start[o]) || !safeInt(own.left[o]) || own.start[o] > tick || own.left[o] > tick || own.dest[o] < 0) return `${at}.start`;
       if (ev !== -1 && !(safeInt(ev) && ev > tick && ev - tick < WHEEL)) return `${at}.ev`;
