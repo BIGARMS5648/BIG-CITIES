@@ -1,4 +1,4 @@
-// Water surfaces: one quad per water tile at `groundY − WATER_DEPTH`, waterfall sheets where water
+// Water surfaces at `groundY − WATER_DEPTH`, built cell by cell with the ground (chunks.ts), waterfall sheets where water
 // steps down a level, and the water material (Kenney water-tile colour + a ripple shader patch:
 // swell by vertex displacement, ripples by normal perturbation, advected along river flow).
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, MeshStandardMaterial, type WebGLProgramParametersWithUniforms } from 'three';
@@ -81,77 +81,56 @@ export function createWaterKit(assets: AssetStore): WaterKit {
 const isWaterTile = (world: World, x: number, z: number) => world.water[z * W + x] !== 0;
 
 /**
- * Water geometry for the tiles [x0, x1) × [z0, z1): attributes position, normal, aWater =
- * (flow x, flow z, shore 0..1, fall 0/1) and aDepth (0 at a bank .. 1 in open water, from the
- * per-tile `depth` field; averaged per vertex). Returns null when the area has no water.
+ * Collects water triangles. Attributes: position, normal, aWater = (flow x, flow z, thickness,
+ * fall 0/1) and aDepth (0 .. 1 shade depth). Thickness is the water surface height above the ground
+ * at the vertex; the surface triangles share their vertices with the ground triangles under them
+ * (chunks.ts), so the interpolated thickness is exactly the water column and is 0 on the waterline:
+ * the shader draws foam there and only there.
  */
-export function buildWaterGeometry(
-  world: World, kit: WaterKit, x0: number, z0: number, x1: number, z1: number, depth?: ArrayLike<number>,
-): BufferGeometry | null {
-  const pos: number[] = [];
-  const nor: number[] = [];
-  const aw: number[] = [];
-  const ad: number[] = [];
-  const height = world.height, water = world.water, flow = world.flow;
+export class WaterWriter {
+  pos: number[] = [];
+  nor: number[] = [];
+  aw: number[] = [];
+  ad: number[] = [];
 
-  // Per-vertex flow and shore: averaged over the (up to four) tiles that share the vertex.
-  const vertexAttr = (vx: number, vz: number, level: number): [number, number, number, number] => {
-    let fx = 0, fz = 0, n = 0, shore = 0, dep = 0, nw = 0;
-    for (let dz = -1; dz <= 0; dz++)
-      for (let dx = -1; dx <= 0; dx++) {
-        const tx = vx + dx, tz = vz + dz;
-        if (tx < 0 || tz < 0 || tx >= W || tz >= H) continue;
-        const i = tz * W + tx;
-        if (water[i] === 0) {
-          if (height[i] >= level) shore = 1;
-          continue;
-        }
-        dep += depth ? depth[i] : 0;
-        nw++;
-        const f = flow[i];
-        if (f) {
-          fx += DXL[f - 1];
-          fz += DZL[f - 1];
-          n++;
-        }
-      }
-    const d = nw ? dep / nw : 0;
-    return n ? [fx / n, fz / n, shore, d] : [0, 0, shore, d];
-  };
-
-  for (let z = z0; z < z1; z++)
-    for (let x = x0; x < x1; x++) {
-      const i = z * W + x;
-      if (!water[i]) continue;
-      const level = height[i];
-      const y = level * LH - WATER_DEPTH;
-      const corners: [number, number][] = [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]];
-      const attrs = corners.map(([vx, vz]) => vertexAttr(vx, vz, level));
-      for (const k of [0, 3, 1, 1, 3, 2]) {
-        pos.push(corners[k][0], y, corners[k][1]);
-        nor.push(0, 1, 0);
-        aw.push(attrs[k][0], attrs[k][1], attrs[k][2], 0);
-        ad.push(attrs[k][3]);
-      }
-      // A waterfall where the river runs into lower water: the strip stretched across the shared edge.
-      for (let d = 0; d < 4; d++) {
-        const nx = x + DXL[d], nz = z + DZL[d];
-        if (nx < 0 || nz < 0 || nx >= W || nz >= H || !isWaterTile(world, nx, nz)) continue;
-        const lower = height[nz * W + nx];
-        if (lower >= level) continue;
-        const before = aw.length;
-        appendFall(pos, nor, aw, kit.stripe, x, z, d, y, lower * LH - WATER_DEPTH);
-        for (let k = before; k < aw.length; k += 4) ad.push(0);
-      }
+  /** An up-facing surface triangle; v = 3 × [x, y, z], a = 3 × [flow x, flow z, thickness]. */
+  tri(v: number[][], a: number[][]): void {
+    const ux = v[1][0] - v[0][0], uz = v[1][2] - v[0][2], wx = v[2][0] - v[0][0], wz = v[2][2] - v[0][2];
+    const ny = uz * wx - ux * wz;
+    if (Math.abs(ny) < 1e-9) return;
+    const order = ny > 0 ? [0, 1, 2] : [0, 2, 1];
+    for (const k of order) {
+      this.pos.push(v[k][0], v[k][1], v[k][2]);
+      this.nor.push(0, 1, 0);
+      this.aw.push(a[k][0], a[k][1], a[k][2], 0);
+      this.ad.push(Math.min(1, Math.max(0, a[k][2] / WATER_LOOK.depthRange)));
     }
-  if (!pos.length) return null;
-  const g = new BufferGeometry();
-  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
-  g.setAttribute('normal', new BufferAttribute(new Float32Array(nor), 3));
-  g.setAttribute('aWater', new BufferAttribute(new Float32Array(aw), 4));
-  g.setAttribute('aDepth', new BufferAttribute(new Float32Array(ad), 1));
-  g.computeBoundingSphere();
-  return g;
+  }
+
+  geometry(): BufferGeometry | null {
+    if (!this.pos.length) return null;
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(new Float32Array(this.pos), 3));
+    g.setAttribute('normal', new BufferAttribute(new Float32Array(this.nor), 3));
+    g.setAttribute('aWater', new BufferAttribute(new Float32Array(this.aw), 4));
+    g.setAttribute('aDepth', new BufferAttribute(new Float32Array(this.ad), 1));
+    g.computeBoundingSphere();
+    return g;
+  }
+}
+
+/** Waterfall sheets of water tile (x, z): the stripe stretched across each edge to lower water. */
+export function appendTileFalls(world: World, kit: WaterKit, x: number, z: number, out: WaterWriter): void {
+  const level = world.height[z * W + x];
+  for (let d = 0; d < 4; d++) {
+    const nx = x + DXL[d], nz = z + DZL[d];
+    if (nx < 0 || nz < 0 || nx >= W || nz >= H || !isWaterTile(world, nx, nz)) continue;
+    const lower = world.height[nz * W + nx];
+    if (lower >= level) continue;
+    const before = out.aw.length;
+    appendFall(out.pos, out.nor, out.aw, kit.stripe, x, z, d, level * LH - WATER_DEPTH, lower * LH - WATER_DEPTH);
+    for (let k = before; k < out.aw.length; k += 4) out.ad.push(0);
+  }
 }
 
 /** Edge of tile (x, z) toward direction d, as two endpoints in the order that faces outward. */
@@ -263,16 +242,16 @@ export function createWaterMaterial(kit: WaterKit, shared: SharedUniforms): Mesh
           // Fresnel-like opacity: clearer when looking down into it, more opaque at grazing angles.
           float facing = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
           diffuseColor.a = mix(0.97, 0.72, pow(facing, 1.5));
-          // Foam along the shore, broken up by the ripple pattern.
-          // vWater.z falls from 1 on a land edge to 0 a tile away; the bank meets the water at ~0.77.
-          float sh = vWater.z + r.x * 3.0;
-          float foam = smoothstep(0.6, 0.72, sh) * (1.0 - smoothstep(0.8, 0.88, sh)) * (1.0 - vWater.w);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), foam * 0.32);
+          // Foam on the waterline only: vWater.z is the water column above the ground, exactly 0 where
+          // the bank leaves the water (shared vertices), so the band follows the real outline.
+          float col = vWater.z + r.x * 0.35;
+          float foam = (1.0 - smoothstep(0.0, ${WATER_LOOK.foamColumn.toFixed(4)}, col)) * (1.0 - vWater.w);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), foam * 0.45);
           diffuseColor.a = max(diffuseColor.a, foam * 0.55);
           if (vWater.w > 0.5) diffuseColor.a = 0.88;
         }`,
       );
   };
-  m.customProgramCacheKey = () => 'water-v3';
+  m.customProgramCacheKey = () => 'water-v4';
   return m;
 }

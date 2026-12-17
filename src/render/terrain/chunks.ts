@@ -5,19 +5,22 @@
 // Heights. Land tiles are flat at level × LEVEL_H over their whole footprint. Water tiles have a bed
 // below the water surface (deeper away from the shore); a shared vertex takes the highest of the
 // tiles that meet there, so banks slope only inside water tiles and land stays flat and dry.
+// Shores. Cells on one level that hold water are cut by marching squares (shoreCell): the waterline
+// runs through the land/water edge midpoints, diagonal steps become 45° banks, saddles keep the
+// water connected. The water surface is built in the same pass on the same vertices (water.ts).
 // Colours. Per-tile ground colours come from TerrainField (groundField.ts) and are interpolated
 // between tile centres, so ground types meet in soft half-tile gradients. Chunks are merged into
 // parcel-sized draw regions (REGION_CHUNKS); the shader-side ownership look lives in ownership.ts.
 import { BufferAttribute, BufferGeometry, Color, Group, type Material, Mesh } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { AssetStore } from '../../assets/store';
-import { Ground, LEVEL_H, MAP_H, MAP_W } from '../../sim/types';
+import { DX, DZ, Ground, LEVEL_H, MAP_H, MAP_W } from '../../sim/types';
 import type { World } from '../../sim/world';
 import { CLIFF_MODELS, QUAD_DX, QUAD_DZ, piecesForMask } from './cliffs';
 import { buildApronGround, buildApronWater } from './apron';
 import { hash01, TerrainField } from './groundField';
 import type { SharedUniforms } from './ownership';
-import { buildWaterGeometry, createWaterKit, createWaterMaterial, type WaterKit } from './water';
+import { appendTileFalls, createWaterKit, createWaterMaterial, WaterWriter, WATER_DEPTH, type WaterKit } from './water';
 
 const W = MAP_W, H = MAP_H, LH = LEVEL_H, N = MAP_W * MAP_H;
 const QDX = QUAD_DX.slice(), QDZ = QUAD_DZ.slice();
@@ -136,9 +139,6 @@ export function createTerrainKit(assets: AssetStore): TerrainKit {
   return { pieces, grass, sand, stone, cliff, water };
 }
 
-/** How far a bevelled coast corner sits below the land top: just under the water surface (0.12). */
-const COAST_BEVEL_DEPTH = 0.14;
-
 // ---------------------------------------------------------------------------------------------
 // Chunk geometry.
 
@@ -186,12 +186,15 @@ const clampX = (x: number) => (x < 0 ? 0 : x >= W ? W - 1 : x);
 const clampZ = (z: number) => (z < 0 ? 0 : z >= H ? H - 1 : z);
 const clampW = (v: number, max: number) => (v < 0 ? 0 : v > max ? max : v);
 
-/** Terrain geometry of chunk (cx, cz): the dual cells owned by its tiles (the cell at each tile's SE corner). */
-export function buildTerrainGeometry(world: World, field: TerrainField, kit: TerrainKit, cx: number, cz: number): BufferGeometry | null {
+/** Terrain and water geometry of chunk (cx, cz): the dual cells owned by its tiles (the cell at each tile's SE corner). */
+export function buildChunkGeometry(
+  world: World, field: TerrainField, kit: TerrainKit, cx: number, cz: number,
+): { terrain: BufferGeometry | null; water: BufferGeometry | null } {
   const out = new TriWriter();
+  const wet = new WaterWriter();
   const x0 = cx * CHUNK - (cx === 0 ? 1 : 0), z0 = cz * CHUNK - (cz === 0 ? 1 : 0);
   const x1 = Math.min(W - 1, cx * CHUNK + CHUNK - 1), z1 = Math.min(H - 1, cz * CHUNK + CHUNK - 1);
-  const { height, water, ground } = world;
+  const { height, water, ground, flow } = world;
   const floorF = field.floor, colF = field.color;
   const lv = [0, 0, 0, 0], gf = [0, 0, 0, 0], ti = [0, 0, 0, 0];
   const px = [0, 0, 0, 0], pz = [0, 0, 0, 0];
@@ -218,6 +221,22 @@ export function buildTerrainGeometry(world: World, field: TerrainField, kit: Ter
         const c = (q: number) => [cols[q].r, cols[q].g, cols[q].b];
         out.tri([...v(0), ...v(1), ...v(2)], [...c(0), ...c(1), ...c(2)], true);
         out.tri([...v(0), ...v(2), ...v(3)], [...c(0), ...c(2), ...c(3)], true);
+        continue;
+      }
+      // Mean flow of the water tiles among qs at level `level` (rivers advect their ripples).
+      const flowAt = (qs: readonly number[], level: number): [number, number] => {
+        let fx = 0, fz = 0, n = 0;
+        for (const q of qs) {
+          const f = flow[ti[q]];
+          if (!water[ti[q]] || lv[q] !== level || !f) continue;
+          fx += DX[f - 1];
+          fz += DZ[f - 1];
+          n++;
+        }
+        return n ? [fx / n, fz / n] : [0, 0];
+      };
+      if (lo === hi) {
+        shoreCell(out, wet, lo, water, ti, gf, cols, px, pz, x, z, flowAt);
         continue;
       }
       // Floor: quadrant quads. Tiles at the low level give heights and colours; high tiles' quadrants
@@ -247,19 +266,7 @@ export function buildTerrainGeometry(world: World, field: TerrainField, kit: Ter
           }
         return [h, c.multiplyScalar(1 / n)];
       };
-      const centre = vertex([0, 1, 2, 3]);
-      const centreC = centre[1];
-      let centreH = centre[0];
-      if (lo === hi) {
-        // Coast bevel: where a lone land corner (or two diagonal ones) pokes into water, the shared
-        // corner drops just below the water surface. The waterline then runs diagonally across the
-        // corner (a bevel) instead of wrapping around it, which softens saw-tooth coasts. Sinking it
-        // to the bed instead leaves a notch, because the edge midpoints must stay at land height.
-        let landMask = 0;
-        for (let q = 0; q < 4; q++) if (!water[ti[q]]) landMask |= 1 << q;
-        if (landMask === 1 || landMask === 2 || landMask === 4 || landMask === 8 || landMask === 5 || landMask === 10)
-          centreH = Math.min(centreH, lo * LH - COAST_BEVEL_DEPTH);
-      }
+      const [centreH, centreC] = vertex([0, 1, 2, 3]);
       for (let q = 0; q < 4; q++) {
         const qn = (q + 1) & 3, qp = (q + 3) & 3;
         const [hn, cn] = vertex([q, qn]);
@@ -271,11 +278,115 @@ export function buildTerrainGeometry(world: World, field: TerrainField, kit: Ter
         const o = [clampW(x + 1, W), centreH, clampW(z + 1, H)];
         out.tri([...pc, ...mn, ...o], [cq.r, cq.g, cq.b, cn.r, cn.g, cn.b, centreC.r, centreC.g, centreC.b], true);
         out.tri([...pc, ...o, ...mp], [cq.r, cq.g, cq.b, centreC.r, centreC.g, centreC.b, cp.r, cp.g, cp.b], true);
+        if (!water[ti[q]]) continue;
+        // This water tile's quadrant at its own surface. The water column is measured against the
+        // tile's own level: higher neighbours are banks (column 0, foam at the cliff foot), lower ones
+        // are ignored (the surface ends at a drop or a fall).
+        const s = lv[q] * LH - WATER_DEPTH;
+        const groundAt = (qs: number[]) => {
+          let g = -Infinity;
+          for (const t of qs) {
+            if (lv[t] > lv[q]) return lv[q] * LH;
+            if (lv[t] === lv[q]) g = Math.max(g, gf[t]);
+          }
+          return g;
+        };
+        const at = (p: number[], qs: number[]): number[] => [...flowAt(qs, lv[q]), s - groundAt(qs)];
+        const ws = (p: number[]) => [p[0], s, p[2]];
+        wet.tri([ws(pc), ws(mn), ws(o)], [at(pc, [q]), at(mn, [q, qn]), at(o, [0, 1, 2, 3])]);
+        wet.tri([ws(pc), ws(o), ws(mp)], [at(pc, [q]), at(o, [0, 1, 2, 3]), at(mp, [q, qp])]);
       }
-      if (lo === hi) continue;
       for (let t = lo + 1; t <= hi; t++) appendStep(out, kit, t, x, z, lv, gf, cols, ti, ground);
     }
-  return out.geometry();
+  // Waterfalls of the chunk's own tiles.
+  for (let tz = cz * CHUNK; tz < cz * CHUNK + CHUNK; tz++)
+    for (let tx = cx * CHUNK; tx < cx * CHUNK + CHUNK; tx++) if (water[tz * W + tx]) appendTileFalls(world, kit.water, tx, tz, wet);
+  return { terrain: out.geometry(), water: wet.geometry() };
+}
+
+/**
+ * A cell whose four tiles share one level and include water: marching squares on the tile centres.
+ * The waterline runs through the midpoints of the cell edges between land and water tiles, so a
+ * lone land corner (or a lone water corner) is cut off along the diagonal and diagonal steps of a
+ * river or shore become straight 45° banks. On a saddle (two diagonal water tiles) the water stays
+ * connected, so a river never pinches. Land stays flat up to that line; the bank slopes from it to
+ * the beds of the water tiles. The water surface is laid over exactly the water triangles of the
+ * ground, so the two share vertices and the water column interpolates exactly.
+ */
+function shoreCell(
+  out: TriWriter, wet: WaterWriter, level: number, water: Uint8Array, ti: number[], gf: number[], cols: Color[],
+  px: number[], pz: number[], x: number, z: number, flowAt: (qs: readonly number[], level: number) => [number, number],
+): void {
+  let wm = 0, nW = 0;
+  for (let q = 0; q < 4; q++) if (water[ti[q]]) { wm |= 1 << q; nW++; }
+  const isW = (q: number) => ((wm >> (q & 3)) & 1) === 1;
+  const s = level * LH - WATER_DEPTH;
+  // Ring: corner P_q at 2q, the midpoint of edge (q, q+1) at 2q+1. A vertex shared by tiles takes the
+  // highest floor among them and the colour of the tiles at that floor (land at a land/water edge).
+  interface V { x: number; z: number; y: number; c: Color; qs: number[] }
+  const mk = (qs: number[], vx: number, vz: number): V => {
+    let h = -Infinity;
+    for (const q of qs) h = Math.max(h, gf[q]);
+    const c = new Color(0, 0, 0);
+    let n = 0;
+    for (const q of qs) if (gf[q] >= h - 1e-4) { c.add(cols[q]); n++; }
+    return { x: clampW(vx, W), z: clampW(vz, H), y: h, c: c.multiplyScalar(1 / n), qs };
+  };
+  const ring: V[] = [];
+  for (let q = 0; q < 4; q++) {
+    const qn = (q + 1) & 3;
+    ring.push(mk([q], px[q], pz[q]));
+    ring.push(mk([q, qn], (px[q] + px[qn]) / 2, (pz[q] + pz[qn]) / 2));
+  }
+  const all = [0, 1, 2, 3];
+  const emit = (vs: V[], isWater: boolean) => {
+    out.tri(
+      [vs[0].x, vs[0].y, vs[0].z, vs[1].x, vs[1].y, vs[1].z, vs[2].x, vs[2].y, vs[2].z],
+      [vs[0].c.r, vs[0].c.g, vs[0].c.b, vs[1].c.r, vs[1].c.g, vs[1].c.b, vs[2].c.r, vs[2].c.g, vs[2].c.b],
+      true,
+    );
+    if (isWater) wet.tri(vs.map((v) => [v.x, s, v.z]), vs.map((v) => [...flowAt(v.qs, level), s - v.y]));
+  };
+  if (nW === 4) {
+    // Open water: the bed as quadrant fans (as dry cells' neighbours expect), the surface as one quad.
+    const o = mk(all, x + 1, z + 1);
+    for (let k = 0; k < 8; k++) out.tri(
+      [o.x, o.y, o.z, ring[k].x, ring[k].y, ring[k].z, ring[(k + 1) & 7].x, ring[(k + 1) & 7].y, ring[(k + 1) & 7].z],
+      [o.c.r, o.c.g, o.c.b, ring[k].c.r, ring[k].c.g, ring[k].c.b, ring[(k + 1) & 7].c.r, ring[(k + 1) & 7].c.g, ring[(k + 1) & 7].c.b],
+      true,
+    );
+    const p = [0, 2, 4, 6].map((k) => ring[k]);
+    const a = (v: V) => [...flowAt(v.qs, level), s - v.y];
+    wet.tri([p[0], p[1], p[2]].map((v) => [v.x, s, v.z]), [a(p[0]), a(p[1]), a(p[2])]);
+    wet.tri([p[0], p[2], p[3]].map((v) => [v.x, s, v.z]), [a(p[0]), a(p[2]), a(p[3])]);
+    return;
+  }
+  const saddle = wm === 5 || wm === 10;
+  // A corner is cut off when both its ring neighbours are of the other kind (on a saddle only the
+  // land corners, so the water connects).
+  const isolated = (q: number) => isW(q - 1) !== isW(q) && isW(q + 1) !== isW(q) && (!saddle || !isW(q));
+  // The centre: water on the water side (mean bed), else land height (also on a straight bank,
+  // where the waterline passes through it).
+  const oWater = nW === 3 || saddle;
+  const centreQs = all.filter((q) => isW(q) === oWater);
+  const o = mk(centreQs, x + 1, z + 1);
+  if (oWater) {
+    o.y = centreQs.reduce((t, q) => t + gf[q], 0) / centreQs.length;
+    o.c.setRGB(0, 0, 0);
+    for (const q of centreQs) o.c.add(cols[q]);
+    o.c.multiplyScalar(1 / centreQs.length);
+  }
+  o.qs = all;
+  for (let q = 0; q < 4; q++) {
+    const prev = ring[(2 * q + 7) & 7], p = ring[2 * q], next = ring[2 * q + 1];
+    if (isolated(q)) {
+      emit([prev, p, next], isW(q));
+      emit([o, next, prev], oWater);
+    } else {
+      emit([o, prev, p], isW(q));
+      emit([o, p, next], isW(q));
+    }
+  }
 }
 
 /** Cliff pieces for the level step t of the cell at tile (x, z), draped between floor and top. */
@@ -508,9 +619,9 @@ export class TerrainLayer {
     const ch = this.chunks[ci];
     ch.terrain?.dispose();
     ch.water?.dispose();
-    ch.terrain = buildTerrainGeometry(this.world, this.field, this.kit, cx, cz);
-    const x0 = cx * CHUNK, z0 = cz * CHUNK;
-    ch.water = buildWaterGeometry(this.world, this.kit.water, x0, z0, x0 + CHUNK, z0 + CHUNK, this.field.depth);
+    const g = buildChunkGeometry(this.world, this.field, this.kit, cx, cz);
+    ch.terrain = g.terrain;
+    ch.water = g.water;
   }
 
   dispose(): void {

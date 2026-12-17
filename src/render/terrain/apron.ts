@@ -186,7 +186,7 @@ export function buildApronWater(world: World, field: TerrainField, extent = APRO
     for (const v of [0, 3, 1, 1, 3, 2]) {
       pos.push(q[v][0], q[v][1], q[v][2]);
       nor.push(0, 1, 0);
-      aw.push(0, 0, 0, 0);
+      aw.push(0, 0, 1, 0); // no flow; a deep column, so no waterline foam
       ad.push(v === 0 || v === 1 ? depthIn : 1);
     }
   };

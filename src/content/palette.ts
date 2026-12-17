@@ -39,6 +39,10 @@ export const PALETTE_GRADE: Partial<Record<string, readonly GradeBand[]>> = {
 export const WATER_LOOK = {
   shallow: [0.82, 0.98, 1.0] as const,
   deep: [0.42, 0.6, 0.92] as const,
+  /** Water column (world units) that counts as fully deep for the shallow → deep tint. */
+  depthRange: 0.8,
+  /** Foam band on the waterline: full foam at water column 0, none from this column up. */
+  foamColumn: 0.08,
 };
 
 /** Band weight at hue h (degrees) and saturation s (0..1). */
