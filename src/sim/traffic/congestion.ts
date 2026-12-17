@@ -62,7 +62,7 @@ export class Congestion {
     if (this.done[x] < 65535) this.done[x]++;
   }
 
-  /** Closes the window at `tick`: `waited[x]` = 1 where a vehicle stood the whole window. */
+  /** Closes the current window at `tick`: `waited[x]` = 1 where a vehicle stood the whole window through. */
   close(tick: number, waited: Uint8Array): void {
     const v = this.values;
     for (let x = 0; x < v.length; x++) {
@@ -85,7 +85,7 @@ export function noteTraversal(tr: TrafficCore, slot: number, hin: number, hout: 
   tr.cong.note(slot, hout, free > 0 ? (tr.tick - enterTick) / free : 1);
 }
 
-/** Every CONGESTION_TICKS: closes the window. */
+/** Every CONGESTION_TICKS: closes the current window (then a new one starts). */
 export function stepCongestion(tr: TrafficCore, waited: Uint8Array): void {
   if (tr.tick - tr.cong.windowStart < CONGESTION_TICKS) return;
   const st = tr.st, start = tr.cong.windowStart;

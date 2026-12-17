@@ -152,14 +152,22 @@ export function buildScenario(name: ScenarioName, seed = 1): Scenario {
       return s(h, 6000, { x0: 102, z0: 100, x1: 138, z1: 140 });
     }
     case 'ramp-bridge': {
+      // A ground ring road; a north–south street across it; an east–west street that bridges the
+      // north–south one on ramps and joins the ring at both ends.
+      layRoad(w, 'street', 102, 104, 138, 104);
+      layRoad(w, 'street', 102, 136, 138, 136);
+      layRoad(w, 'street', 102, 104, 102, 136);
+      layRoad(w, 'street', 138, 104, 138, 136);
       layRoad(w, 'street', 120, 104, 120, 136);
-      const plan = planRoad(w, { type: 'street', from: tileIdx(104, 120), to: tileIdx(136, 120), mode: 'elevated' });
+      layRoad(w, 'street', 102, 120, 106, 120);
+      layRoad(w, 'street', 134, 120, 138, 120);
+      const plan = planRoad(w, { type: 'street', from: tileIdx(106, 120), to: tileIdx(134, 120), mode: 'elevated' });
       if (!plan.ok) throw new Error(`ramp-bridge: ${plan.reason}`);
       commitRoad(w, new DeltaRecorder(w), plan);
       const h = harness(w, seed);
-      const ends = [k0(120, 104), k0(120, 136), k0(104, 120), k0(136, 120)];
-      armTrips(h, ends.filter((k) => w.roads.has(k)), 160, rng);
-      return s(h, 6000, { x0: 102, z0: 102, x1: 138, z1: 138 });
+      const ends = [k0(120, 110), k0(138, 112), k0(120, 130), k0(102, 128), k0(110, 104), k0(130, 136)];
+      armTrips(h, ends, 180, rng);
+      return s(h, 6000, { x0: 100, z0: 100, x1: 140, z1: 140 });
     }
     case 'grid-rush':
     case 'bulldoze': {

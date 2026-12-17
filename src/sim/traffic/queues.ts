@@ -63,7 +63,7 @@ export class QueueIndex {
     st.behind[i] = -1;
   }
 
-  /** Releases every entry owned by vehicle i among queues a, b, c (−1 ignored). */
+  /** Releases queue q's entry if vehicle i owns it (q = −1 ignored). */
   release(i: number, q: number): void {
     if (q >= 0 && this.owner[q] === i + 1) this.owner[q] = 0;
   }

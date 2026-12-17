@@ -6,7 +6,8 @@ import { ROADS, TURN_SPEED } from '../../content/roads';
 import { STEEP_RAMP_SPEED } from '../../content/vehicles';
 import { GRAPH_TYPES, type RoadGraph } from '../roads/graph';
 import { laneLength } from './lanes';
-import { pieceKind, ringOutward } from '../roads/pieces';
+import { pieceKind, ringOutward, ringTiles } from '../roads/pieces';
+import { roadKey } from '../types';
 import { roundaboutCentreOf } from '../roads/network';
 
 export const RC_JUNCTION = 1;
@@ -53,6 +54,10 @@ export class RoadCache {
   sigOff = new Uint16Array(0);
   /** Speed cap of the piece itself (steep ramps), tiles/s. */
   cap0 = new Float32Array(0);
+  /** Per ring slot: index of its roundabout's 8 ring slots in `ringSlots` (−1: not a ring tile). */
+  ringBase = new Int32Array(0);
+  /** Ring slots of each roundabout in driving order, 8 per roundabout (−1 where a tile is missing). */
+  ringSlots = new Int32Array(0);
   /** Junction slots in ascending order. */
   junctions = new Int32Array(0);
   junctionCount = 0;
@@ -64,11 +69,13 @@ export class RoadCache {
       this.flags = new Uint8Array(n); this.type = new Uint8Array(n); this.ramp = new Uint8Array(n);
       this.rampDir = new Uint8Array(n); this.exits = new Uint8Array(n); this.conn = new Uint8Array(n);
       this.ctrl = new Uint8Array(n); this.ringOut = new Int8Array(n); this.sigOff = new Uint16Array(n);
-      this.cap0 = new Float32Array(n);
+      this.cap0 = new Float32Array(n); this.ringBase = new Int32Array(n);
       this.junctions = new Int32Array(n);
     }
     this.flags.fill(0);
+    this.ringBase.fill(-1);
     this.junctionCount = 0;
+    let rings = 0;
     for (let s = 0; s < g.slotCount; s++) {
       const key = g.keys[s];
       if (key < 0) continue;
@@ -92,11 +99,28 @@ export class RoadCache {
       if (centre >= 0 && p.q === 2 * w.height[centre]) {
         f |= RC_RING;
         out = ringOutward(w, p.idx);
+        if (this.ringBase[s] < 0) rings = this.addRing(g, ringTiles(centre), p.q, rings);
       }
       this.ringOut[s] = out;
       if (pieceKind(w, p) === 'tunnel') f |= RC_TUNNEL;
       this.flags[s] = f;
     }
+  }
+
+  /** Records the ring slots of one roundabout (first seen at rebuild); returns the ring count. */
+  private addRing(g: RoadGraph, tiles: readonly number[], q: number, rings: number): number {
+    if ((rings + 1) * 8 > this.ringSlots.length) {
+      const a = new Int32Array(Math.max(64, this.ringSlots.length * 2));
+      a.set(this.ringSlots);
+      this.ringSlots = a;
+    }
+    const base = rings * 8;
+    for (let k = 0; k < 8; k++) {
+      const rs = g.slot(roadKey(tiles[k], q));
+      this.ringSlots[base + k] = rs;
+      if (rs >= 0) this.ringBase[rs] = base;
+    }
+    return rings + 1;
   }
 
   /** Lowest and highest lane a vehicle entering `slot` with heading `hin` may use, packed lo × 2 + hi. */

@@ -1,7 +1,8 @@
 // Placing a new vehicle: it appears standing at the middle of its first tile on a straight move
 // towards the second, only where a stretch of its length + 0.2 around that point is free, no
 // vehicle behind would have to brake harder than it can, and no room there is promised to a
-// vehicle leaving a junction. On a junction tile it also needs that junction (chain) to itself.
+// vehicle leaving a junction, and no vehicle behind holds a reservation further on (it would wait
+// for the newcomer, which may wait for room that vehicle was promised). On a junction tile it also needs that junction (chain) to itself.
 import { BRAKE } from '../../content/vehicles';
 import { ROOM_MARGIN, type TrafficCore } from './core';
 import { moveCode } from './conflicts';
@@ -37,7 +38,7 @@ export function place(tr: TrafficCore, i: number): boolean {
   for (let v = qi.head[q]; v >= 0; v = st.behind[v]) {
     const vh = st.vlen[v] * 0.5;
     if (st.s[v] - vh < hi && st.s[v] + vh > lo) return false;
-    if (st.s[v] < at && lo - (st.s[v] + vh) < (st.v[v] * st.v[v]) / (2 * BRAKE) + 0.05) return false;
+    if (st.s[v] < at && (lo - (st.s[v] + vh) < (st.v[v] * st.v[v]) / (2 * BRAKE) + 0.05 || reserved(tr, v))) return false;
   }
   // Vehicles on the tile behind heading into this one.
   const back = g.link[fs * 4 + ((hin + 2) & 3)];
@@ -46,7 +47,7 @@ export function place(tr: TrafficCore, i: number): boolean {
       for (let v = qi.head[bq]; v >= 0; v = st.behind[v]) {
         if (st.hout[v] !== hin || st.pos[v] + 1 >= st.pathLen[v] || st.paths[v][st.pos[v] + 1] !== path[0]) continue;
         const dist = st.end[v] - st.s[v] - st.vlen[v] * 0.5 + lo;
-        if (dist < (st.v[v] * st.v[v]) / (2 * BRAKE) + 0.05) return false;
+        if (dist < (st.v[v] * st.v[v]) / (2 * BRAKE) + 0.05 || reserved(tr, v)) return false;
       }
     }
   }
@@ -97,4 +98,12 @@ export function place(tr: TrafficCore, i: number): boolean {
   st.v[i] = 0;
   qi.insert(st, q, i);
   return true;
+}
+
+/** Whether vehicle v holds a junction reservation or promised exit room. */
+function reserved(tr: TrafficCore, v: number): boolean {
+  const st = tr.st;
+  if (st.exitPos[v] >= 0) return true;
+  for (let h = v * HOLDS; h < v * HOLDS + HOLDS; h++) if (st.holdPos[h] >= 0) return true;
+  return false;
 }

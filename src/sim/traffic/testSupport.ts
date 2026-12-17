@@ -193,3 +193,29 @@ export function summary(s: TripStats): string {
     + ` (free ${mean(s.free).toFixed(0)}, ×${mean(ratio).toFixed(2)}) worst ${Math.max(0, ...s.times)}`
     + ` (×${Math.max(0, ...ratio).toFixed(2)}) | longest still ${s.maxStill} | flow ${s.flow.map((f) => f.toFixed(2)).join(' ')}`;
 }
+
+/**
+ * Text picture of tiles [x0..x1] × [z0..z1], 3 × 3 characters per tile: road tiles `·`, junction
+ * tiles `+` (`#` while reserved), no road blank; vehicles as `^ > v <` by heading (`*` stopped).
+ */
+export function asciiView(t: Traffic, x0: number, z0: number, x1: number, z1: number): string {
+  const W = (x1 - x0 + 1) * 3, H = (z1 - z0 + 1) * 3;
+  const grid = Array.from({ length: H }, () => Array<string>(W).fill(' '));
+  for (const [key, p] of t.world.roads) {
+    const x = (p.idx % 240) - x0, z = Math.floor(p.idx / 240) - z0;
+    if (x < 0 || z < 0 || x > x1 - x0 || z > z1 - z0) continue;
+    const s = t.graph.slot(key);
+    const jn = t.rc.isJunction(s);
+    const ch = jn ? (t.jhN[s] > 0 ? '#' : '+') : '·';
+    for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) grid[z * 3 + b][x * 3 + a] = ch;
+  }
+  const f = frame(t);
+  for (let k = 0; k < f.length; k += FRAME_STRIDE) {
+    const gx = Math.floor((f[k + F_X] - x0) * 3), gz = Math.floor((f[k + F_X + 2] - z0) * 3);
+    if (gx < 0 || gz < 0 || gx >= W || gz >= H) continue;
+    const i = t.st.indexOf(f[k + F_ID]);
+    const h = ((Math.round(f[k + F_HEADING] / (Math.PI / 2)) % 4) + 4) % 4;
+    grid[gz][gx] = t.st.v[i] < 0.05 ? '*' : '^>v<'[h];
+  }
+  return grid.map((r) => r.join('')).join('\n');
+}

@@ -45,7 +45,7 @@ export function lookAhead(tr: TrafficCore, i: number): void {
       if (jn && !tr.holds(i, k)) {
         const line = d - half - 0.02;
         gapL = Math.min(gapL, line);
-        if (gapV === Infinity && k <= pos + 2 && line <= (v * v) / (2 * PLAN_BRAKE) + REQUEST_SLACK) req = k;
+        if (gapV === Infinity && k <= pos + 2 && st.exitPos[i] < 0 && line <= (v * v) / (2 * PLAN_BRAKE) + REQUEST_SLACK) req = k;
         if (k === pos + 1) noteStop(tr, i, ks, line);
         break;
       }

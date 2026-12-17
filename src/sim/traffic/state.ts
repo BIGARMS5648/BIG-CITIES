@@ -21,7 +21,7 @@ export const F_WAIT_ROUTED = 4;
 /** Braking harder than 2 tiles/s² this tick (frame flag). */
 export const F_BRAKING = 8;
 
-/** Held junction reservations per vehicle (a chain of up to MAX_CHAIN tiles). */
+/** Held junction reservations per vehicle (its current chain plus the next one, requested from inside). */
 export const HOLDS = 6;
 
 export class VehicleStore {
@@ -77,11 +77,10 @@ export class VehicleStore {
   /** Junction holds: path index of each held junction tile (−1 free), and its movement code. */
   holdPos = new Int32Array(0);
   holdMove = new Uint8Array(0);
-  /** Exit room reserved by the hold chain: path index of the exit tile (−1 none), its lane, the length, whether the old lane was reserved too. */
+  /** Exit room promised to the hold chain: path index of the exit tile (−1 none), its lane, the length. */
   exitPos = new Int32Array(0);
   exitLane = new Uint8Array(0);
   exitRoom = new Float32Array(0);
-  exitOld = new Uint8Array(0);
   // Derived links (rebuilt by the index, never saved).
   /** Queue the vehicle is in, the vehicle ahead (larger s) and behind in it (−1 none). */
   queue = new Int32Array(0);
@@ -166,7 +165,7 @@ export class VehicleStore {
     this.pathLen = g(this.pathLen, Int32Array); this.pos = g(this.pos, Int32Array);
     this.holdPos = g(this.holdPos, Int32Array, HOLDS, -1); this.holdMove = g(this.holdMove, Uint8Array, HOLDS);
     this.exitPos = g(this.exitPos, Int32Array, 1, -1); this.exitLane = g(this.exitLane, Uint8Array, 1, 255);
-    this.exitRoom = g(this.exitRoom, Float32Array); this.exitOld = g(this.exitOld, Uint8Array);
+    this.exitRoom = g(this.exitRoom, Float32Array);
     this.queue = g(this.queue, Int32Array, 1, -1); this.ahead = g(this.ahead, Int32Array, 1, -1);
     this.behind = g(this.behind, Int32Array, 1, -1);
     for (let i = this.paths.length; i < cap; i++) { this.paths.push(new Int32Array(0)); this.trips.push(null); }

@@ -193,12 +193,12 @@ export class Traffic extends TrafficCore {
       vehicle: trip.kind, congestion: this.cong.values, startHeading: (fromCurrent ? st.hin[i] : st.hout[i]) as Dir,
     });
     if (!route) return false;
+    if (st.exitPos[i] > start) this.releaseExit(i); // reads the old path
     const old = st.paths[i], n = start + route.length;
     let buf = old;
     if (buf.length < n) { buf = new Int32Array(n + 8); buf.set(old.subarray(0, start)); st.paths[i] = buf; }
     for (let k = 0; k < route.length; k++) buf[start + k] = route[k];
     st.pathLen[i] = n;
-    if (st.exitPos[i] > start) this.releaseExit(i);
     if (fromCurrent) {
       const hout = this.outDir(i, st.pos[i]);
       st.hout[i] = hout;

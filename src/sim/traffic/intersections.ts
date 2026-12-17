@@ -20,6 +20,9 @@
 import { Ctrl } from '../types';
 import { SIGNAL_CYCLE, SIGNAL_GREEN, SIGNAL_CLEAR, STOP_TICKS, YIELD_DISTANCE, YIELD_PATIENCE } from '../../content/vehicles';
 import { DUAL, JH, ROOM_MARGIN, type TrafficCore } from './core';
+
+/** Most vehicles a 3×3 roundabout (four corners to stand on) may hold before arms must wait. */
+const RING_LIMIT = 3;
 import { conflicts, moveCode } from './conflicts';
 import { F_STOPPED, HOLDS, NO_LANE } from './state';
 import { RC_RING, stepDir } from './roadCache';
@@ -38,6 +41,8 @@ export function signalPhase(tick: number, sigOff: number): number {
 export function holdsConflict(t: number, a: number, b: number): boolean {
   const am = a & 31, bm = b & 31;
   if (conflicts(t, am, bm)) return true;
+  // Same approach and lane is one queue — unless one of them changes into that lane here.
+  if ((a | b) & DUAL && (am >> 3) === (bm >> 3) && (am & 1) === (bm & 1)) return true;
   if (a & DUAL) {
     const ao = am ^ 1;
     if (ao === bm || conflicts(t, ao, bm)) return true;
@@ -56,6 +61,33 @@ const chainSlot = new Int32Array(8);
 const chainCode = new Int32Array(8);
 const claims = new Int32Array(64);
 let nClaims = 0;
+/** Per roundabout (ring base / 8): the arm vehicle whose turn it is this tick, or −1. */
+let ringTurn = new Int32Array(8);
+
+/**
+ * Arm entries take turns: among the requests from arms that have waited YIELD_PATIENCE, the one
+ * waiting longest (then lowest index) is the only arm vehicle a roundabout may admit this tick, so
+ * a busy ring drains and the starved arm gets in.
+ */
+function pickRingTurns(tr: TrafficCore, heads: Int32Array, nextReq: Int32Array): void {
+  const rc = tr.rc, st = tr.st, js = rc.junctions;
+  if (ringTurn.length * 8 < rc.ringSlots.length) ringTurn = new Int32Array(rc.ringSlots.length);
+  ringTurn.fill(-1);
+  for (let a = 0; a < rc.junctionCount; a++) {
+    const j = js[a];
+    if ((rc.flags[j] & RC_RING) === 0) continue;
+    const r8 = rc.ringBase[j] >> 3;
+    for (let r = heads[j]; r >= 0; r = nextReq[r]) {
+      if (!armEntry(tr, j, r) || st.arrive[r] < 0 || tr.tick - st.arrive[r] < YIELD_PATIENCE) continue;
+      const b = ringTurn[r8];
+      if (b < 0 || st.arrive[r] < st.arrive[b] || (st.arrive[r] === st.arrive[b] && r < b)) ringTurn[r8] = r;
+    }
+  }
+}
+
+/** Whether vehicle i's request at ring junction j comes in from the arm. */
+const armEntry = (tr: TrafficCore, j: number, i: number): boolean =>
+  approachHeading(tr, i) === ((tr.rc.ringOut[j] + 2) & 3);
 
 /**
  * Resolves this tick's requests: `heads[slot]` is the first requesting vehicle of each junction
@@ -65,6 +97,7 @@ let nClaims = 0;
 export function resolveJunctions(tr: TrafficCore, heads: Int32Array, nextReq: Int32Array, granted: Int32Array): number {
   let ng = 0;
   const js = tr.rc.junctions, nj = tr.rc.junctionCount;
+  pickRingTurns(tr, heads, nextReq);
   for (let a = 0; a < nj; a++) {
     const j = js[a];
     if (heads[j] < 0) continue;
@@ -144,7 +177,8 @@ function firstCode(tr: TrafficCore, i: number): number {
 function tryGrant(tr: TrafficCore, j: number, i: number): boolean {
   const st = tr.st, rc = tr.rc, k0 = tr.reqK[i];
   const c = tr.chainLength(i, k0);
-  if (c === 0) return false;
+  // One promised exit at a time: the next chain is asked for once the vehicle is past the last exit.
+  if (c === 0 || st.exitPos[i] >= 0) return false;
   // Lane into the chain: from the current lane, or the decided/inherited lane of the tile before it.
   let off = rc.offset(st.slot[i], st.lane[i]);
   if (k0 === st.pos[i] + 2) {
@@ -188,6 +222,11 @@ function tryGrant(tr: TrafficCore, j: number, i: number): boolean {
     return false;
   }
   if (grp === 1 && !gapClear(tr, j, i, code0)) return false;
+  // A roundabout takes a new vehicle from an arm only while it can still turn over.
+  if ((rc.flags[j] & RC_RING) && hin0 === ((rc.ringOut[j] + 2) & 3)) {
+    const turn = ringTurn[rc.ringBase[j] >> 3];
+    if ((turn >= 0 && turn !== i) || ringLoad(tr, j) >= RING_LIMIT) return false;
+  }
   // (c) room after the chain.
   const e = k0 + c, n = st.pathLen[i];
   let qE = -1, room = 0;
@@ -221,6 +260,23 @@ function tryGrant(tr: TrafficCore, j: number, i: number): boolean {
     st.nextLane[i] = rc.inheritLane(ps, st.hout[i], rc.offset(st.slot[i], st.lane[i]));
   }
   return true;
+}
+
+/**
+ * Vehicles on the roundabout of ring slot j: those standing on its ring tiles plus arm vehicles
+ * holding one of its tiles. With at most RING_LIMIT of them one corner always stays free, so the
+ * ring cannot lock with every corner waiting for the next.
+ */
+function ringLoad(tr: TrafficCore, j: number): number {
+  const rc = tr.rc, st = tr.st, base = rc.ringBase[j];
+  let n = 0;
+  for (let k = base; k < base + 8; k++) {
+    const s = rc.ringSlots[k];
+    if (s < 0) continue;
+    for (let q = s * 8; q < s * 8 + 8; q++) for (let v = tr.qi.head[q]; v >= 0; v = st.behind[v]) n++;
+    for (let h = s * JH; h < s * JH + tr.jhN[s]; h++) if (rc.ringBase[st.slot[tr.jhV[h]]] !== base) n++;
+  }
+  return n;
 }
 
 /**
