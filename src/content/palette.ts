@@ -43,7 +43,44 @@ export const WATER_LOOK = {
   depthRange: 0.8,
   /** Foam band on the waterline: full foam at water column 0, none from this column up. */
   foamColumn: 0.08,
+  /** Foam: white mix and minimum opacity at full foam; `ripple` = how far the ripple height moves
+   * the foam edge (share of the ripple height added to the water column). */
+  foam: { mix: 0.45, alpha: 0.55, ripple: 0.35 },
 };
+
+/**
+ * Parcel-ownership look: `line` = white mix of the owned-parcel border on land; `waterShare` = its
+ * mix on water surfaces as a share of that (the bed under water draws none). The water colour is
+ * darker than grass, so the same mix shows more contrast there: 0.15 gives about 35 % of the land
+ * line's contrast on screen (pixel profiles, highlands and islands default poses).
+ */
+export const OWNERSHIP_LOOK = { line: 0.55, waterShare: 0.15 } as const;
+
+/**
+ * Haze over the apron: beyond the map edge the ground and water fade into the fog (= sky horizon)
+ * colour between `start` and `end` tiles out, so the horizon meets the sky without a line and the
+ * far apron never shows an edge. The camera's limits keep its outer edge out of view anyway.
+ */
+export const APRON_HAZE = { start: 10, end: 140 } as const;
+
+/**
+ * Distance thinning of the nature props, per `chunk`-tile chunk by its distance to the eye. Each prop
+ * has a fixed rank in 0..1; a chunk keeps the props whose rank is below its kept share (so the sets
+ * are nested: the quarter is part of the half), and the survivors grow so the canopy keeps its cover.
+ * Kept share and growth change smoothly with distance and a prop just above the share shrinks to
+ * nothing over a band of ranks (`fade`), so zooming never pops a tree in or out.
+ */
+export const NATURE_LOD = {
+  chunk: 16,
+  /** Eye distances (world units): all props up to `full`, half at `half`, a quarter from `quarter` on. */
+  full: 95,
+  half: 140,
+  quarter: 190,
+  /** Survivor scale at half and at a quarter. */
+  grow: [1.2, 1.45] as const,
+  /** Rank band (share of the kept share) over which a prop above the share shrinks away. */
+  fade: 0.3,
+} as const;
 
 /** Band weight at hue h (degrees) and saturation s (0..1). */
 export function gradeWeight(b: GradeBand, h: number, s: number): number {

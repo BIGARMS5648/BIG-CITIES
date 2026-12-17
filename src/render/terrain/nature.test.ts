@@ -73,3 +73,25 @@ describe('nature distance thinning', () => {
     expect(lodWeight(0.99, 1)).toBe(1); // nothing shrinks at full density
   });
 });
+
+describe('ModelBatch culling', () => {
+  it('draws an instance added later far from the first ones (no stale whole-batch bounds)', async () => {
+    const { BoxGeometry, Frustum, Matrix4, MeshBasicMaterial, PerspectiveCamera } = await import('three');
+    const { ModelBatch } = await import('./nature');
+    const assets = { geometry: () => new BoxGeometry() } as unknown as ConstructorParameters<typeof ModelBatch>[0];
+    const batch = new ModelBatch(assets, ['a'], new MeshBasicMaterial(), 16);
+    batch.add({ id: 'a', x: 0, y: 0, z: 0 });
+    // A camera looking at (1000, 0, 0), where nothing is yet.
+    const cam = new PerspectiveCamera(40, 1, 0.1, 100);
+    cam.position.set(1000, 10, 20);
+    cam.lookAt(1000, 0, 0);
+    cam.updateMatrixWorld();
+    const frustum = new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    // What the renderer does for a mesh: skip it when frustumCulled and its bounds miss the frustum.
+    const drawn = () => !batch.mesh.frustumCulled || frustum.intersectsObject(batch.mesh);
+    expect(frustum.intersectsObject(batch.mesh)).toBe(false); // bounds now cached around the first instance
+    batch.add({ id: 'a', x: 1000, y: 0, z: 0 });
+    expect(frustum.intersectsObject(batch.mesh)).toBe(false); // three's cached bounds are stale…
+    expect(drawn()).toBe(true); // …but the batch is not culled as a whole, so the new instance is drawn.
+  });
+});

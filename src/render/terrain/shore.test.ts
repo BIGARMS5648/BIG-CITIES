@@ -82,3 +82,22 @@ describe('shore cells (marching squares on the tile centres)', () => {
     expect(columnAt(water, 5.95, 6.95)).not.toBeNull();
   });
 });
+
+describe('ground under water (one border line on water)', () => {
+  it('flags exactly the ground covered by the water surface (aWet), so the bed draws no border there', () => {
+    const { terrain, water } = build(staircase);
+    const p = terrain.getAttribute('position'), wetA = terrain.getAttribute('aWet');
+    expect(wetA.count).toBe(p.count);
+    let wet = 0, dry = 0;
+    for (let t = 0; t < p.count; t += 3) {
+      const cx = (p.getX(t) + p.getX(t + 1) + p.getX(t + 2)) / 3, cz = (p.getZ(t) + p.getZ(t + 1) + p.getZ(t + 2)) / 3;
+      const covered = columnAt(water, cx, cz) !== null;
+      expect(wetA.getX(t), `triangle at ${cx.toFixed(2)},${cz.toFixed(2)}`).toBe(covered ? 1 : 0);
+      expect(wetA.getX(t + 1)).toBe(wetA.getX(t));
+      if (covered) wet++;
+      else dry++;
+    }
+    expect(wet).toBeGreaterThan(0);
+    expect(dry).toBeGreaterThan(0);
+  });
+});

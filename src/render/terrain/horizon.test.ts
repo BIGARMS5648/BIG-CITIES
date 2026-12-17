@@ -3,7 +3,7 @@ import { PerspectiveCamera, Vector3 } from 'three';
 import { CAMERA_FOV, CameraRig, MAX_DISTANCE, MIN_PITCH } from '../camera';
 import { MAP_H, MAP_W, MAX_LEVEL, LEVEL_H } from '../../sim/types';
 import { APRON_EXTENT } from './apron';
-import { APRON_HAZE } from './ownership';
+import { APRON_HAZE } from '../../content/palette';
 
 // Beyond the map edge, how far out (tiles) the view ray through a screen corner meets the ground.
 function farthestGroundOut(aspect: number, target: Vector3, yaw: number): number {

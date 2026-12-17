@@ -3,7 +3,7 @@
 // builds over a tile. ModelBatch is the shared helper; later layers can use it for static props.
 import { BatchedMesh, type BufferGeometry, type Material, Matrix4, Quaternion, Vector3 } from 'three';
 import type { AssetStore } from '../../assets/store';
-import { GROUND_LOOK } from '../../content/palette';
+import { GROUND_LOOK, NATURE_LOD } from '../../content/palette';
 import { Feature, Ground, LEVEL_H, MAP_W } from '../../sim/types';
 import type { World } from '../../sim/world';
 import { hash01 } from './groundField';
@@ -60,6 +60,12 @@ export class ModelBatch {
     this.mesh = new BatchedMesh(Math.max(16, capacity), Math.max(1, verts), Math.max(1, idx), material);
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
+    // No whole-mesh frustum test: three computes the batch's bounding sphere once, at the first test,
+    // so instances added or grown later outside it would be culled with the whole batch. Recomputing
+    // it after every change costs ~2 ms for 16k instances (LOD moves instances while zooming); the
+    // per-instance culling (perObjectFrustumCulled, main and shadow pass) already skips what is off
+    // screen, so the whole-mesh test saved nothing.
+    this.mesh.frustumCulled = false;
     for (const [id, g] of geos) this.geometryIds.set(id, this.mesh.addGeometry(g));
   }
 
@@ -129,33 +135,23 @@ export function featurePlacement(world: World, i: number, minY: (id: string) => 
   };
 }
 
-/**
- * Distance thinning of the nature props, per 16-tile chunk by its distance to the eye. Each prop has
- * a fixed rank in 0..1; a chunk keeps the props whose rank is below its kept share (so the sets are
- * nested: the quarter is part of the half), and the survivors grow so the canopy keeps its cover.
- * Kept share and growth change smoothly with distance and a prop just above the share shrinks to
- * nothing over a band of ranks (`fade`), so zooming never pops a tree in or out.
- */
-export const NATURE_LOD = {
-  chunk: 16,
-  /** Eye distances (world units): all props up to `full`, half at `half`, a quarter from `quarter` on. */
-  full: 95,
-  half: 140,
-  quarter: 190,
-  /** Survivor scale at half and at a quarter. */
-  grow: [1.2, 1.45] as const,
-  /** Rank band (share of the kept share) over which a prop above the share shrinks away. */
-  fade: 0.3,
-} as const;
+export { NATURE_LOD };
 
-/** Kept share (1, ½, ¼ and between) and survivor scale at an eye distance. */
-export function natureLod(distance: number): { keep: number; grow: number } {
+export interface NatureLod {
+  keep: number;
+  grow: number;
+}
+
+/** Kept share (1, ½, ¼ and between) and survivor scale at an eye distance (written into `out`). */
+export function natureLod(distance: number, out: NatureLod = { keep: 1, grow: 1 }): NatureLod {
   const L = NATURE_LOD;
   const t = distance <= L.full ? 0
     : distance <= L.half ? (distance - L.full) / (L.half - L.full)
     : 1 + Math.min(1, (distance - L.half) / (L.quarter - L.half));
   const grow = t <= 1 ? 1 + (L.grow[0] - 1) * t : L.grow[0] + (L.grow[1] - L.grow[0]) * (t - 1);
-  return { keep: 2 ** -t, grow };
+  out.keep = 2 ** -t;
+  out.grow = grow;
+  return out;
 }
 
 /** Size factor 0..1 of a prop of the given rank when a chunk keeps `keep`: 1 at or below the share. */
@@ -184,6 +180,8 @@ export class NatureLayer {
   private readonly chunkGrow: Float32Array;
   private readonly chunksX = Math.ceil(W / NATURE_LOD.chunk);
   private readonly tmp: ModelPlacement = { id: '', x: 0, y: 0, z: 0 };
+  /** Reused by update (no allocation per chunk and frame). */
+  private readonly lod: NatureLod = { keep: 1, grow: 1 };
 
   constructor(private readonly world: World, assets: AssetStore, material: Material) {
     this.minY = (id) => assets.info(id).min[1];
@@ -212,7 +210,7 @@ export class NatureLayer {
       const tiles = this.chunkTiles[c];
       if (!tiles.size) continue;
       const cx = (c % this.chunksX + 0.5) * C, cz = (Math.floor(c / this.chunksX) + 0.5) * C;
-      const lod = natureLod(Math.hypot(cx - eye.x, eye.y, cz - eye.z));
+      const lod = natureLod(Math.hypot(cx - eye.x, eye.y, cz - eye.z), this.lod);
       // Skip chunks whose share moved less than 1 % (log steps keep the work rare while zooming).
       if (Math.abs(Math.log(lod.keep / this.chunkKeep[c])) < 0.01) continue;
       this.chunkKeep[c] = lod.keep;

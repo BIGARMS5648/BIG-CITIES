@@ -7,7 +7,7 @@ import { DX, DZ, LEVEL_H, MAP_H, MAP_W } from '../../sim/types';
 import type { World } from '../../sim/world';
 import { WATER_LOOK, gradeColor } from '../../content/palette';
 import { ungradedAssets } from '../gradedAssets';
-import { ANIM_PERIOD, APRON_HAZE_FRAGMENT, OWN_LINE_LOOK, OWNERSHIP_FRAGMENT, OWNERSHIP_PARS, OWNERSHIP_VERTEX, type SharedUniforms } from './ownership';
+import { ANIM_PERIOD, APRON_HAZE_FRAGMENT, shadowFadeLights, OWN_LINE_LOOK, OWNERSHIP_FRAGMENT, OWNERSHIP_PARS, OWNERSHIP_VERTEX, type SharedUniforms } from './ownership';
 
 const W = MAP_W, H = MAP_H, LH = LEVEL_H;
 const DXL = DX.slice(), DZL = DZ.slice();
@@ -156,7 +156,7 @@ export function appendTileFalls(
     // From the upper surface down to the foot of the rock, so the face never shows under the lower
     // water. The lean is measured from the lower level's top (the highest foot along the edge).
     const foot = floor[j] - 0.03, top = level * LH, lean = lower * LH - 0.03;
-    appendFall(out.pos, out.nor, out.aw, kit.stripe, x, z, d, level * LH - WATER_DEPTH, foot, (y) => faceInset(face, y, lean, top));
+    appendFall(out.pos, out.nor, out.aw, kit.stripe, x, z, d, level * LH - WATER_DEPTH, foot, (y) => faceInset(face, y, lean, top), lean);
     for (let k = before; k < out.aw.length; k += 4) out.ad.push(0);
   }
 }
@@ -173,19 +173,44 @@ function edgeOf(x: number, z: number, d: number): [number, number, number, numbe
 
 function appendFall(
   pos: number[], nor: number[], aw: number[], stripe: Float32Array, x: number, z: number, d: number, top: number, bottom: number,
-  inset: (y: number) => number,
+  inset: (y: number) => number, kink: number,
 ): void {
   const [ax, az, bx, bz] = edgeOf(x, z, d);
-  for (let i = 0; i < stripe.length; i += 2) {
+  // The face inset bends at y = kink (where the drape's lean starts): the sheet is cut there so it
+  // follows the face exactly, and neighbouring sheets along one cliff (same top and kink, maybe a
+  // different bottom) share their edge vertices instead of leaving a sliver of rock between them.
+  const vk = (kink - bottom) / Math.max(1e-6, top - bottom);
+  const emit = (u: number, v: number) => {
     // Mirrored along the edge: the strip faces -Z as authored; mirrored, its front faces outward.
-    const u = 1 - stripe[i], v = stripe[i + 1];
     const y = bottom + (top - bottom) * v;
     // Pulled back onto the cliff face (into the upper tile).
     const k = -inset(y);
-    pos.push(ax + (bx - ax) * u + DXL[d] * k, y, az + (bz - az) * u + DZL[d] * k);
+    const uu = 1 - u;
+    pos.push(ax + (bx - ax) * uu + DXL[d] * k, y, az + (bz - az) * uu + DZL[d] * k);
     nor.push(DXL[d], 0, DZL[d]);
     aw.push(0, 0, 0, 1);
+  };
+  for (let i = 0; i < stripe.length; i += 6) {
+    const tri: [number, number][] = [[stripe[i], stripe[i + 1]], [stripe[i + 2], stripe[i + 3]], [stripe[i + 4], stripe[i + 5]]];
+    for (const poly of vk > 0 && vk < 1 ? cutAtV(tri, vk) : [tri])
+      for (let k = 1; k + 1 < poly.length; k++) for (const p of [poly[0], poly[k], poly[k + 1]]) emit(p[0], p[1]);
   }
+}
+
+/** Splits a uv triangle by the line v = c into the parts below and above (convex polygons, same winding). */
+function cutAtV(tri: [number, number][], c: number): [number, number][][] {
+  const below: [number, number][] = [], above: [number, number][] = [];
+  for (let k = 0; k < 3; k++) {
+    const a = tri[k], b = tri[(k + 1) % 3];
+    (a[1] <= c ? below : above).push(a);
+    if ((a[1] < c && b[1] > c) || (a[1] > c && b[1] < c)) {
+      const t = (c - a[1]) / (b[1] - a[1]);
+      const m: [number, number] = [a[0] + (b[0] - a[0]) * t, c];
+      below.push(m);
+      above.push(m);
+    }
+  }
+  return [below, above].filter((p) => p.length >= 3);
 }
 
 /** The water material: Kenney water colour, translucent, with the ripple and ownership patches. */
@@ -196,11 +221,12 @@ export function createWaterMaterial(kit: WaterKit, shared: SharedUniforms): Mesh
   });
   m.name = 'water';
   // The parcel border is drawn on the water surface too, lighter than on land.
-  m.defines = { ...m.defines, OWN_LINE: '', OWN_LINE_MIX: OWN_LINE_LOOK.water.toFixed(3) };
+  m.defines = { ...m.defines, OWN_LINE: '', OWN_LINE_MIX: OWN_LINE_LOOK.water.toFixed(4) };
   m.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
     shader.uniforms.uTime = shared.uTime;
     shader.uniforms.uOwned = shared.uOwned;
     shader.uniforms.uOwnShow = shared.uOwnShow;
+    shader.uniforms.uShadowFade = shared.uShadowFade;
     shader.uniforms.uFallColor = { value: kit.fallColor };
     shader.uniforms.uShallow = { value: new Color(...WATER_LOOK.shallow) };
     shader.uniforms.uDeep = { value: new Color(...WATER_LOOK.deep) };
@@ -278,15 +304,16 @@ export function createWaterMaterial(kit: WaterKit, shared: SharedUniforms): Mesh
           diffuseColor.a = mix(0.97, 0.72, pow(facing, 1.5));
           // Foam on the waterline only: vWater.z is the water column above the ground, exactly 0 where
           // the bank leaves the water (shared vertices), so the band follows the real outline.
-          float col = vWater.z + r.x * 0.35;
+          float col = vWater.z + r.x * ${WATER_LOOK.foam.ripple.toFixed(4)};
           float foam = (1.0 - smoothstep(0.0, ${WATER_LOOK.foamColumn.toFixed(4)}, col)) * (1.0 - vWater.w);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), foam * 0.45);
-          diffuseColor.a = max(diffuseColor.a, foam * 0.55);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), foam * ${WATER_LOOK.foam.mix.toFixed(4)});
+          diffuseColor.a = max(diffuseColor.a, foam * ${WATER_LOOK.foam.alpha.toFixed(4)});
           if (vWater.w > 0.5) diffuseColor.a = 0.88;
         }`,
       )
-      .replace('#include <fog_fragment>', APRON_HAZE_FRAGMENT);
+      .replace('#include <fog_fragment>', APRON_HAZE_FRAGMENT)
+      .replace('#include <lights_fragment_begin>', shadowFadeLights());
   };
-  m.customProgramCacheKey = () => 'water-v5';
+  m.customProgramCacheKey = () => 'water-v8';
   return m;
 }

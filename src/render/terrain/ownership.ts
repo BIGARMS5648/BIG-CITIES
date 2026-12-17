@@ -1,7 +1,8 @@
 // Shared shader uniforms and the parcel-ownership look: unowned parcels are slightly darker and
 // desaturated, and OWN_LINE draws a thin line where an owned parcel meets an unowned one. Parcel
 // size and count come from the sim constants. The apron outside the map is tinted like unowned land.
-import type { MeshStandardMaterial, WebGLProgramParametersWithUniforms } from 'three';
+import { type MeshStandardMaterial, ShaderChunk, Vector2, type WebGLProgramParametersWithUniforms } from 'three';
+import { APRON_HAZE, OWNERSHIP_LOOK } from '../../content/palette';
 import { MAP_W, PARCEL, PARCEL_COUNT, PARCELS_PER_SIDE } from '../../sim/types';
 
 export interface SharedUniforms {
@@ -11,6 +12,8 @@ export interface SharedUniforms {
   uOwned: { value: Float32Array };
   /** 0 hides the ownership treatment (e.g. in test scenes). */
   uOwnShow: { value: number };
+  /** Eye distances (start, end) over which sun shadows fade out (Lighting.shadowFade). */
+  uShadowFade: { value: Vector2 };
 }
 
 /**
@@ -26,21 +29,16 @@ export function advanceTime(shared: SharedUniforms, dt: number): void {
 }
 
 export function createSharedUniforms(): SharedUniforms {
-  return { uTime: { value: 0 }, uOwned: { value: new Float32Array(PARCEL_COUNT) }, uOwnShow: { value: 1 } };
+  return {
+    uTime: { value: 0 }, uOwned: { value: new Float32Array(PARCEL_COUNT) }, uOwnShow: { value: 1 },
+    uShadowFade: { value: new Vector2(1e6, 1e6 + 1) },
+  };
 }
 
 const glslFloat = (v: number) => (Number.isInteger(v) ? `${v}.0` : `${v}`);
 
-/** Strength of the owned-parcel border line: on land, and on water surfaces (lighter, so a border
- * across a lake or river does not read as a bar). */
-export const OWN_LINE_LOOK = { land: 0.55, water: 0.35 } as const;
-
-/**
- * Haze over the apron: beyond the map edge the ground and water fade into the fog (= sky horizon)
- * colour between `start` and `end` tiles out, so the horizon meets the sky without a line and the
- * far apron never shows an edge. The camera's limits keep its outer edge out of view anyway.
- */
-export const APRON_HAZE = { start: 10, end: 140 } as const;
+/** Border line white mix on land and on water surfaces (palette OWNERSHIP_LOOK). */
+export const OWN_LINE_LOOK = { land: OWNERSHIP_LOOK.line, water: OWNERSHIP_LOOK.line * OWNERSHIP_LOOK.waterShare } as const;
 
 /** Fragment snippet replacing fog_fragment: three's fog, then the apron haze (needs vOwnWorld). */
 export const APRON_HAZE_FRAGMENT = /* glsl */ `
@@ -53,6 +51,19 @@ export const APRON_HAZE_FRAGMENT = /* glsl */ `
 }
 #endif`;
 
+const SUN_SHADOW_CALL = 'directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias';
+
+/**
+ * lights_fragment_begin with the sun's shadow faded out by eye distance (uShadowFade, needs
+ * vOwnWorld): shadows end smoothly where the shadow range cuts the view.
+ */
+export function shadowFadeLights(): string {
+  const chunk = ShaderChunk.lights_fragment_begin;
+  if (!chunk.includes(SUN_SHADOW_CALL)) throw new Error('shadowFadeLights: three changed lights_fragment_begin');
+  return `float ownShadowFade = 1.0 - smoothstep(uShadowFade.x, uShadowFade.y, distance(vOwnWorld, cameraPosition));
+${chunk.replace(SUN_SHADOW_CALL, 'directionalLightShadow.shadowIntensity * ownShadowFade, directionalLightShadow.shadowBias')}`;
+}
+
 /** Parcel geometry for the shader, derived from the sim constants. */
 export const OWNERSHIP_PARS = /* glsl */ `
 #define OWN_PARCEL ${glslFloat(PARCEL)}
@@ -61,7 +72,11 @@ export const OWNERSHIP_PARS = /* glsl */ `
 #define OWN_MAP ${glslFloat(MAP_W)}
 uniform float uOwned[${PARCEL_COUNT}];
 uniform float uOwnShow;
-varying vec3 vOwnWorld;`;
+uniform vec2 uShadowFade;
+varying vec3 vOwnWorld;
+#ifdef OWN_LINE_DRY
+varying float vOwnWet;
+#endif`;
 
 /** Vertex snippet: world position of the vertex, including batching and instancing transforms. */
 export const OWNERSHIP_VERTEX = /* glsl */ `
@@ -74,6 +89,9 @@ export const OWNERSHIP_VERTEX = /* glsl */ `
     ow = instanceMatrix * ow;
   #endif
   vOwnWorld = (modelMatrix * ow).xyz;
+  #ifdef OWN_LINE_DRY
+    vOwnWet = aWet;
+  #endif
 }`;
 
 /** Fragment snippet (after color_fragment): desaturate unowned ground; OWN_LINE draws the border. */
@@ -107,6 +125,10 @@ if (uOwnShow > 0.5) {
       float a1 = uOwned[(int(bc.y) - 1) * OWN_SIDE + int(oc.x)], a2 = uOwned[int(bc.y) * OWN_SIDE + int(oc.x)];
       if (a1 != a2) line = max(line, 1.0 - smoothstep(wdt.y, wdt.y + aa.y, d.y));
     }
+    #ifdef OWN_LINE_DRY
+      // Ground under water: the water surface draws the border (once, lighter), the bed does not.
+      line *= step(vOwnWet, 0.5);
+    #endif
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.97, 0.86), line * OWN_LINE_MIX);
   }
   #endif
@@ -114,17 +136,20 @@ if (uOwnShow > 0.5) {
 
 /** Adds the ownership patch to a material (a clone of the kits' shared vertex-colour material). */
 export function patchOwnership(m: MeshStandardMaterial, shared: SharedUniforms, borderLine: boolean, key: string): void {
-  if (borderLine) m.defines = { ...m.defines, OWN_LINE: '' };
+  // OWN_LINE_DRY: geometry may carry `aWet` (terrain: 1 under water); models without it read 0.
+  if (borderLine) m.defines = { ...m.defines, OWN_LINE: '', OWN_LINE_DRY: '' };
   m.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
     shader.uniforms.uOwned = shared.uOwned;
     shader.uniforms.uOwnShow = shared.uOwnShow;
+    shader.uniforms.uShadowFade = shared.uShadowFade;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${OWNERSHIP_PARS}`)
+      .replace('#include <common>', `#include <common>\n${OWNERSHIP_PARS}\n#ifdef OWN_LINE_DRY\nattribute float aWet;\n#endif`)
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>\n${OWNERSHIP_VERTEX}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${OWNERSHIP_PARS}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${OWNERSHIP_FRAGMENT}`)
-      .replace('#include <fog_fragment>', APRON_HAZE_FRAGMENT);
+      .replace('#include <fog_fragment>', APRON_HAZE_FRAGMENT)
+      .replace('#include <lights_fragment_begin>', shadowFadeLights());
   };
   m.customProgramCacheKey = () => key;
 }

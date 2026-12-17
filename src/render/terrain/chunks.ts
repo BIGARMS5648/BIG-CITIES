@@ -157,14 +157,18 @@ export function cliffFace(piece: PreparedPiece): CliffFace {
 // ---------------------------------------------------------------------------------------------
 // Chunk geometry.
 
-/** Collects flat-shaded triangles (position, normal, colour) into a non-indexed geometry. */
+/**
+ * Collects flat-shaded triangles (position, normal, colour, and `aWet`: 1 on ground that lies under
+ * a water surface, so the ownership border is drawn once, by the water) into a non-indexed geometry.
+ */
 export class TriWriter {
   pos: number[] = [];
   nor: number[] = [];
   col: number[] = [];
+  wet: number[] = [];
 
   /** Adds a flat-shaded triangle; `up` flips it to face +Y. Degenerate triangles are dropped. */
-  tri(v: number[], c: number[], up: boolean): void {
+  tri(v: number[], c: number[], up: boolean, underWater = false): void {
     const ux = v[3] - v[0], uy = v[4] - v[1], uz = v[5] - v[2];
     const wx = v[6] - v[0], wy = v[7] - v[1], wz = v[8] - v[2];
     let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
@@ -183,6 +187,8 @@ export class TriWriter {
       }
     }
     this.nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    const w = underWater ? 1 : 0;
+    this.wet.push(w, w, w);
   }
 
   geometry(): BufferGeometry | null {
@@ -191,6 +197,7 @@ export class TriWriter {
     g.setAttribute('position', new BufferAttribute(new Float32Array(this.pos), 3));
     g.setAttribute('normal', new BufferAttribute(new Float32Array(this.nor), 3));
     g.setAttribute('color', new BufferAttribute(new Float32Array(this.col), 3));
+    g.setAttribute('aWet', new BufferAttribute(new Float32Array(this.wet), 1));
     g.computeBoundingSphere();
     g.computeBoundingBox();
     return g;
@@ -291,8 +298,9 @@ export function buildChunkGeometry(
         const mp = [clampW((px[q] + px[qp]) / 2, W), hp, clampW((pz[q] + pz[qp]) / 2, H)];
         const pc = [clampW(px[q], W), hq, clampW(pz[q], H)];
         const o = [clampW(x + 1, W), centreH, clampW(z + 1, H)];
-        out.tri([...pc, ...mn, ...o], [cq.r, cq.g, cq.b, cn.r, cn.g, cn.b, centreC.r, centreC.g, centreC.b], true);
-        out.tri([...pc, ...o, ...mp], [cq.r, cq.g, cq.b, centreC.r, centreC.g, centreC.b, cp.r, cp.g, cp.b], true);
+        const under = water[ti[q]] !== 0;
+        out.tri([...pc, ...mn, ...o], [cq.r, cq.g, cq.b, cn.r, cn.g, cn.b, centreC.r, centreC.g, centreC.b], true, under);
+        out.tri([...pc, ...o, ...mp], [cq.r, cq.g, cq.b, centreC.r, centreC.g, centreC.b, cp.r, cp.g, cp.b], true, under);
         if (!water[ti[q]]) continue;
         // This water tile's quadrant at its own surface. The water column is measured against the
         // tile's own level: higher neighbours are banks (column 0, foam at the cliff foot), lower ones
@@ -370,6 +378,7 @@ function shoreCell(
       [vs[0].x, vs[0].y, vs[0].z, vs[1].x, vs[1].y, vs[1].z, vs[2].x, vs[2].y, vs[2].z],
       [vs[0].c.r, vs[0].c.g, vs[0].c.b, vs[1].c.r, vs[1].c.g, vs[1].c.b, vs[2].c.r, vs[2].c.g, vs[2].c.b],
       true,
+      isWater,
     );
     if (isWater) wet.tri(vs.map((v) => [v.x, s, v.z]), vs.map((v) => [...flowAt(v.qs, level), s - v.y]));
   };
@@ -379,6 +388,7 @@ function shoreCell(
     for (let k = 0; k < 8; k++) out.tri(
       [o.x, o.y, o.z, ring[k].x, ring[k].y, ring[k].z, ring[(k + 1) & 7].x, ring[(k + 1) & 7].y, ring[(k + 1) & 7].z],
       [o.c.r, o.c.g, o.c.b, ring[k].c.r, ring[k].c.g, ring[k].c.b, ring[(k + 1) & 7].c.r, ring[(k + 1) & 7].c.g, ring[(k + 1) & 7].c.b],
+      true,
       true,
     );
     const p = [0, 2, 4, 6].map((k) => ring[k]);
