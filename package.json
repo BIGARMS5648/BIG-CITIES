@@ -20,7 +20,8 @@
     "audit:kits": "node tools/audit-kits.mjs",
     "sim:run": "tsx tools/sim-run.ts",
     "hud:check": "node tools/hud-check.mjs",
-    "traffic:dump": "tsx tools/trafficdump.ts"
+    "traffic:dump": "tsx tools/trafficdump.ts",
+    "traffic:jam": "tsx tools/jamtown.ts"
   },
   "dependencies": {
     "@preact/signals": "^2.12.0",
