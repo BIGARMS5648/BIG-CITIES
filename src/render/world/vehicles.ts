@@ -38,7 +38,6 @@ const MODELS = VEHICLES.length;
 const LOD1_2 = VEHICLE_DRAW.lod1 * VEHICLE_DRAW.lod1;
 const LOD0_BACK_2 = (VEHICLE_DRAW.lod1 - VEHICLE_DRAW.lodHysteresis) ** 2;
 const FADE_START = VEHICLE_DRAW.fadeStart, FADE_END = VEHICLE_DRAW.fadeEnd;
-const SHADOW_PROXY_2 = VEHICLE_DRAW.shadowProxy * VEHICLE_DRAW.shadowProxy;
 const FADE_START_2 = FADE_START * FADE_START, FADE_END_2 = FADE_END * FADE_END;
 /**
  * A vehicle is drawn when a sphere of this radius around it touches the view: the longest model is 0.48 tiles and
@@ -319,7 +318,7 @@ export class VehicleLayer implements RenderLayer {
     if ((pool.n + 1) * 16 > pool.arr.length) pool.grow();
     vehicleMatrix(pool.arr, pool.n * 16, x, y, z, bl[o + F_HEADING], bl[o + F_PITCH], scale);
     pool.n++;
-    if (lod === 1 && d2 < SHADOW_PROXY_2) {
+    if (lod === 1) { // the far level's shadow, as long as the vehicle is drawn
       const px = this.proxy;
       if ((px.n + 1) * 16 > px.arr.length) px.grow();
       const def = VEHICLES[model], a = px.arr, q = px.n * 16;
@@ -493,6 +492,8 @@ export class VehicleLayer implements RenderLayer {
 
   dispose(): void {
     for (const p of this.pools) p.mesh.dispose();
+    this.proxy.mesh.geometry.dispose(); // the box is the layer's own (the models' geometry belongs to the asset store)
+    (this.proxy.mesh.material as Material).dispose();
     this.route.dispose();
     this.followId = null;
     this.routeSeq++;

@@ -393,6 +393,19 @@ describe('a second frame of the same tick (the host sends one after a command)',
   });
 });
 
+describe('dispose', () => {
+  it('frees the shadow box’s own geometry and material (the models’ geometry is the asset store’s)', () => {
+    const { layer, proxy, meshes } = setup();
+    let freed = 0;
+    proxy.geometry.addEventListener('dispose', () => freed++);
+    (proxy.material as { addEventListener: (t: string, f: () => void) => void }).addEventListener('dispose', () => freed++);
+    const modelGeometry = meshes[0].geometry;
+    modelGeometry.addEventListener('dispose', () => { freed += 100; });
+    layer.dispose();
+    expect(freed).toBe(2);
+  });
+});
+
 describe('shadows', () => {
   it('the near level casts them; the far level (@1) does not, a depth-only box does for it', () => {
     const { meshes, proxy } = setup();
@@ -413,20 +426,31 @@ describe('shadows', () => {
   };
   const zAt = (d: number) => 200 - Math.sqrt(d * d - 60 * 60);
 
-  it('a far vehicle within the shadow cap casts through a box of its size; one beyond the cap does not', () => {
-    const { layer, proxy, counts } = setup(lowCam());
-    layer.push(frameOf(1, [CAR(1, 100, zAt(VEHICLE_DRAW.shadowProxy - 5)), CAR(2, 102, zAt(VEHICLE_DRAW.shadowProxy + 5))]));
+  it('every drawn far vehicle casts through a box of its size, pitch and height; the box shrinks with the car in the fade; none beyond', () => {
+    const { layer, proxy, counts, assets } = setup(lowCam());
+    const dEdge = (VEHICLE_DRAW.fadeStart + VEHICLE_DRAW.fadeEnd) / 2; // inside the fade: the car and its box are smaller
+    layer.push(frameOf(1, [
+      CAR(1, 100, zAt(100), { pitch: 0.3 }), CAR(2, 102, zAt(dEdge)), CAR(3, 98, zAt(VEHICLE_DRAW.fadeEnd + 4)),
+    ]));
     layer.update(0.016, 1);
-    expect(counts()).toEqual({ 'vehicle:sedan@1': 2 }); // both drawn, far level
-    expect(proxy.count).toBe(1);
+    expect(counts()).toEqual({ 'vehicle:sedan@1': 2 }); // car 3 is beyond fadeEnd: not drawn, no box
+    expect(proxy.count).toBe(2);
+    const def = VEHICLES[SEDAN], height = assets.info(def.model).size[1];
     const m = proxy.getMatrixAt(0, new Matrix4());
-    expect(posOf(m).x).toBeCloseTo(100, 3);
-    expect(posOf(m).z).toBeCloseTo(zAt(VEHICLE_DRAW.shadowProxy - 5), 2);
-    const def = VEHICLES[SEDAN];
-    // The unit box (1 x 1 x 1, standing on y = 0) is scaled to the car: length along the heading (north here: z), width across.
-    expect(new Vector3(0, 0, 1).transformDirection(m).z).toBeCloseTo(-1, 5);
-    expect(new Vector3(0, 0, 1).applyMatrix4(m).distanceTo(posOf(m))).toBeCloseTo(def.length, 4);
-    expect(new Vector3(1, 0, 0).applyMatrix4(m).distanceTo(posOf(m))).toBeCloseTo(def.width, 4);
+    const origin = posOf(m);
+    expect(origin.x).toBeCloseTo(100, 3);
+    expect(origin.z).toBeCloseTo(zAt(100), 2);
+    const col = (x: number, y: number, z: number) => new Vector3(x, y, z).applyMatrix4(m).sub(origin);
+    expect(col(0, 0, 1).length()).toBeCloseTo(def.length, 4); // length along the heading
+    expect(col(1, 0, 0).length()).toBeCloseTo(def.width, 4);
+    expect(col(0, 1, 0).length()).toBeCloseTo(height, 4); // height
+    expect(col(0, 0, 1).z).toBeCloseTo(-def.length * Math.cos(0.3), 4); // heading north, nose up by the pitch:
+    expect(col(0, 0, 1).y).toBeCloseTo(def.length * Math.sin(0.3), 4);
+    expect(col(0, 1, 0).y).toBeCloseTo(height * Math.cos(0.3), 4); // and the box's up tilts with it
+    // In the fade the box is as small as the car.
+    const f = proxy.getMatrixAt(1, new Matrix4());
+    const shrink = (VEHICLE_DRAW.fadeEnd - dEdge) / (VEHICLE_DRAW.fadeEnd - VEHICLE_DRAW.fadeStart);
+    expect(new Vector3(0, 0, 1).applyMatrix4(f).distanceTo(posOf(f))).toBeCloseTo(def.length * shrink, 3); // (the eye distance includes the road lift)
   });
 
   it('a near vehicle has no proxy (its own full model casts)', () => {
