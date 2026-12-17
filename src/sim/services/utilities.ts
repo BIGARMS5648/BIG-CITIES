@@ -1,27 +1,36 @@
 // Power and water supply (design sheet §E). Derived from the world, never saved and never hashed:
 // a loaded game answers exactly like the game that was saved.
 //
-// - Networks are connected sets of road pieces under roadNeighbour links (direction of travel is
-//   ignored; bridges, tunnels, ramps and highways carry utilities). A facility feeds the network of
-//   its access piece, a zone building draws from the network of its `access` piece.
+// - Networks are connected sets of road pieces (networks.ts). A facility feeds the network of its
+//   access piece, a zone building draws from the network of its `access` piece.
 // - Demand comes from capacity (UTILITY_DEMAND × household / job slots), for active zone buildings.
 // - Per network and kind: Σ output ≥ Σ demand → everyone served. Otherwise the buildings are served
 //   in order of road distance (piece hops from the access pieces of that kind's facilities, ties by
 //   id) while the remaining output covers the next one's whole demand; from the first that does not
 //   fit, everything after is cut.
-// - The result is cached and recomputed on the first read after a relevant change. UtilityRecorder
-//   (the Sim's recorder) reports those changes: buildings added, removed or changed in state, def,
-//   access or footprint; road pieces added, removed or reconnected; terrain height. Construction
-//   progress alone does not count. A read never changes simulation state.
+//
+// Always current, never stale, and cheap for the common changes. UtilityRecorder (the Sim's
+// recorder) reports every write that can change the result, with the record before and after:
+// - a zone building that has no demand before nor after (absent, under construction, abandoned)
+//   changes nothing; construction progress is not even reported;
+// - a zone building turning active, leaving, or changing level in a network where everyone is
+//   served updates that network's numbers in O(1) when the spare output allows; a facility added to
+//   or removed from such a network likewise; anything else marks only that network and kind dirty;
+// - a road write marks the graph stale: the next read relabels the networks once, and a network
+//   whose pieces, buildings and facilities are all unchanged keeps its numbers; the others are dirty;
+// - a terrain height write or `invalidate()` recomputes everything at the next read.
+// A dirty network is recomputed on the first read that needs it. Amounts are kept in integer
+// milli-units (UNIT), so the incremental numbers equal a from-scratch computation exactly.
+// A read never changes simulation state.
 import type { SimEvent } from '../protocol';
 import type { World } from '../world';
-import { Dir, roadKey, tileIdx, type Building, type LayerName, type RoadPiece } from '../types';
+import { roadKey, tileIdx, type Building, type LayerName, type RoadPiece } from '../types';
 import { BUILDING_BY_ID } from '../../content/buildings';
-import { FACILITY_BY_ID, UTILITY_DEMAND, UTILITY_KINDS, type UtilityKind } from '../../content/facilities';
+import { FACILITY_BY_ID, UTILITY_DEMAND, UTILITY_KINDS, type FacilityDef, type UtilityKind } from '../../content/facilities';
 import { KIND_OF_ZONE } from '../../content/zones';
 import { CityRecorder } from '../city/growth';
 import { currentAccess, reoccupiedDefId } from '../city/buildings';
-import { roadNeighbour } from '../roads/network';
+import { HopSearch, buildNetworks, netOf, type RoadNetworks } from './networks';
 import { facilityOutput } from './facilities';
 
 /**
@@ -36,7 +45,7 @@ export interface UtilityMemory {
 }
 
 export interface Totals {
-  /** Output of the facilities with road access (factor included). */
+  /** Output of the facilities with road access (factor included, to 0.001). */
   made: number;
   /** Demand of all active zone buildings, served or not. */
   demand: number;
@@ -50,42 +59,63 @@ export interface Totals {
   upkeepWeekly: number;
 }
 
+/** Internal amounts are integers of 1/UNIT. */
+const UNIT = 1000;
 const KIND_INDEX: Readonly<Record<UtilityKind, number>> = { power: 0, water: 1 };
-const SIDES = [Dir.N, Dir.E, Dir.S, Dir.W] as const;
+const KINDS = UTILITY_KINDS.length;
 
-/** Demand of a zone building def when active, per kind (index KIND_INDEX), from its capacity. */
+/** Demand of a zone building def when active, per kind (index KIND_INDEX), in 1/UNIT. */
 const DEF_DEMAND: ReadonlyMap<string, readonly number[]> = new Map([...BUILDING_BY_ID.values()].map((def) => {
   const zk = KIND_OF_ZONE[def.zone];
   return [def.id, UTILITY_KINDS.map((k) => {
     const d = UTILITY_DEMAND[k];
-    return def.households * d.household + (zk && zk !== 'res' ? def.jobs * d.job[zk] : 0);
+    return Math.round((def.households * d.household + (zk && zk !== 'res' ? def.jobs * d.job[zk] : 0)) * UNIT);
   })];
 }));
 
 /** Utility demand of a zone building def when active (0 for anything else). */
-export const utilityDemand = (defId: string, kind: UtilityKind): number => DEF_DEMAND.get(defId)?.[KIND_INDEX[kind]] ?? 0;
+export const utilityDemand = (defId: string, kind: UtilityKind): number => (DEF_DEMAND.get(defId)?.[KIND_INDEX[kind]] ?? 0) / UNIT;
 
-/** The answers of one recomputation. */
-interface Result {
-  /** The road graph the result was computed on. */
-  graph: RoadGraphLite;
-  /** Per kind: ids of the active zone buildings served. */
-  served: Set<number>[];
-  /** Per kind and network: output left after serving. */
-  spare: number[][];
-  totals: Totals[];
-  /** Per kind: the first cut building (by distance order, then id), for notifications. */
-  firstCut: (Building | null)[];
-}
+/** An active zone building: its network (−1: none), access piece, demand per kind and served bits. */
+interface User { net: number; access: number; d: readonly number[]; bits: number }
+/** A facility: its network (−1: none), access piece, kind index and output in 1/UNIT. */
+interface Source { net: number; access: number; kind: number; def: FacilityDef; level: number; out: number }
+
+/** Per network numbers of one kind. */
+interface KindState { made: number[]; need: number[]; spare: number[]; served: number[]; cut: number[]; /** First building cut in serving order, 0 for none. */ minCut: number[]; dirty: Uint8Array }
+const kindState = (n: number): KindState => ({
+  made: new Array<number>(n).fill(0), need: new Array<number>(n).fill(0), spare: new Array<number>(n).fill(0),
+  served: new Array<number>(n).fill(0), cut: new Array<number>(n).fill(0), minCut: new Array<number>(n).fill(0), dirty: new Uint8Array(n).fill(1),
+});
 
 export class Utilities {
-  /** How many times the result was recomputed (tests use it to prove the cache). */
+  /** Network-and-kind recomputations (tests and guards count them). */
   recomputes = 0;
-  private result: Result | null = null;
+  /** Network relabellings after road writes (or full resets). */
+  rebuilds = 0;
   private readonly factor: number[] = [1, 1];
   /** Per kind: `cut` at the last shortage check and the day of the last notification (saved: see UtilityMemory). */
   private lastCut: number[] = [0, 0];
   private lastNotifyDay: number[] = [-1, -1];
+
+  private g: RoadNetworks | null = null;
+  private search: HopSearch | null = null;
+  /** Relabel at the next read; `full`: and keep nothing. */
+  private stale = true;
+  private full = true;
+  /** Road pieces written, buildings changed, and the access pieces they had, since the graph went stale. */
+  private readonly touched = new Set<number>();
+  private readonly changed = new Set<number>();
+  private readonly changedAccess: number[] = [];
+
+  private users = new Map<number, User>();
+  private noNet = new Set<number>();
+  private sources = new Map<number, Source>();
+  private members: Set<number>[] = [];
+  private ks: KindState[] = [kindState(0), kindState(0)];
+  private readonly demandTotal = [0, 0];
+  private readonly facilityCount = [0, 0];
+  private readonly upkeep = [0, 0];
 
   constructor(private readonly world: World, memory?: UtilityMemory) {
     if (memory) {
@@ -99,17 +129,29 @@ export class Utilities {
     return { lastCut: [...this.lastCut], lastNotifyDay: [...this.lastNotifyDay] };
   }
 
-  /** Forgets the cached result (the next read recomputes). */
+  /** Recompute everything at the next read. */
   invalidate(): void {
-    this.result = null;
+    this.stale = true;
+    this.full = true;
   }
 
-  /** Output multiplier of every facility of `kind` (the economy task drives it from the service budget). */
+  /**
+   * Output multiplier of every facility of `kind` (the economy task drives it from the service
+   * budget). Not saved: its owner must apply it again after a load, before any read.
+   */
   setFactor(kind: UtilityKind, f: number): void {
     const k = KIND_INDEX[kind];
     if (this.factor[k] === f) return;
     this.factor[k] = f;
-    this.invalidate();
+    if (this.stale) return; // the relabelling computes outputs with the new factor
+    const s = this.ks[k];
+    for (const src of this.sources.values()) {
+      if (src.kind !== k) continue;
+      const out = this.outputOf(src.def, src.level);
+      if (src.net >= 0) s.made[src.net] += out - src.out;
+      src.out = out;
+    }
+    s.dirty.fill(1);
   }
 
   powered(buildingId: number): boolean {
@@ -121,189 +163,250 @@ export class Utilities {
   }
 
   totals(kind: UtilityKind): Totals {
-    return { ...this.current().totals[KIND_INDEX[kind]] };
+    const k = KIND_INDEX[kind];
+    const s = this.settle(k);
+    let made = 0, served = 0, cut = this.noNet.size;
+    for (let n = 0; n < this.members.length; n++) { made += s.made[n]; served += s.served[n]; cut += s.cut[n]; }
+    return { made: made / UNIT, demand: this.demandTotal[k] / UNIT, served, cut, facilities: this.facilityCount[k], upkeepWeekly: this.upkeep[k] };
   }
 
   /**
    * The shortage notification, run once per game hour by the Sim (Sim.stepUtilities; never from a
    * read): when `cut` of a kind went from 0 at the previous check to more now,
-   * `notify.<kind>.short` (params { n }, at the first cut building), at most once per game day per
-   * kind. It may recompute (at most once per game hour), so its result and the tick it fires on
+   * `notify.<kind>.short` (params { n }, at the lowest id among the first building cut in each
+   * network's serving order and the buildings without access), at most once per
+   * game day per kind. It may recompute dirty networks, so its result and the tick it fires on
    * depend only on the simulation, never on what the host reads in between.
    */
   checkShortage(day: number, emit: (e: SimEvent) => void): void {
-    const r = this.current();
     UTILITY_KINDS.forEach((kind, k) => {
-      const cut = r.totals[k].cut, before = this.lastCut[k];
+      const cut = this.totals(kind).cut, before = this.lastCut[k];
       this.lastCut[k] = cut;
       if (before !== 0 || cut === 0 || this.lastNotifyDay[k] === day) return;
       this.lastNotifyDay[k] = day;
-      const at = r.firstCut[k];
+      const at = this.world.buildings.get(this.firstCut(k));
       emit({ t: 'notify', key: `notify.${kind}.short`, params: { n: cut }, level: 'warn', ...(at ? { x: at.x, z: at.z } : {}) });
     });
   }
 
+  // ---- change reports (UtilityRecorder) ----
+
+  /** A road piece was added, removed or reconnected. */
+  roadChanged(key: number): void {
+    this.touched.add(key);
+    this.stale = true;
+  }
+
+  /** A building record changes from `prev` to `next` (either may be absent); called before the write. */
+  buildingChanged(prev: Building | undefined, next: Building | undefined): void {
+    const pf = prev && FACILITY_BY_ID.get(prev.def), nf = next && FACILITY_BY_ID.get(next.def);
+    const pd = prev?.state === 'active' ? DEF_DEMAND.get(prev.def) : undefined;
+    const nd = next?.state === 'active' ? DEF_DEMAND.get(next.def) : undefined;
+    if (!pf && !nf && !pd && !nd) return; // no demand and no output before or after
+    if (this.stale) {
+      this.changed.add((prev ?? next)!.id);
+      if (prev) this.changedAccess.push(prev.access);
+      return;
+    }
+    if (pf) this.dropSource(prev!.id);
+    if (pd) this.dropUser(prev!.id);
+    if (nf) this.addSource(next!, nf, true);
+    if (nd) this.addUser(next!, nd, true);
+  }
+
+  // ---- internals ----
+
+  private outputOf(def: FacilityDef, level: number): number {
+    return Math.round(facilityOutput(def, level) * this.factor[KIND_INDEX[def.kind]] * UNIT);
+  }
+
   private supplied(k: number, id: number): boolean {
     const b = this.world.buildings.get(id);
-    if (!b) return false;
-    const demand = DEF_DEMAND.get(b.def);
-    if (!demand) return false; // a facility
-    const r = this.current();
-    if (b.state === 'active') return r.served[k].has(id);
+    if (!b || !DEF_DEMAND.has(b.def)) return false; // unknown, or a facility
+    this.relabel();
+    const s = this.ks[k];
+    if (b.state === 'active') {
+      const u = this.users.get(id);
+      if (!u || u.net < 0) return false;
+      if (s.dirty[u.net]) this.recompute(k, u.net);
+      return (u.bits & (1 << k)) !== 0;
+    }
     // No demand now (under construction, abandoned): could its network serve it as the city would
     // bring it back, with the access the city would use and the def it would get (level 1)?
-    const n = r.graph.netOf(currentAccess(this.world, b));
-    return n >= 0 && r.spare[k][n] >= DEF_DEMAND.get(reoccupiedDefId(b))![k];
+    const n = this.g ? netOf(this.g, currentAccess(this.world, b)) : -1;
+    if (n < 0) return false;
+    if (s.dirty[n]) this.recompute(k, n);
+    return s.spare[n] >= DEF_DEMAND.get(reoccupiedDefId(b))![k];
   }
 
-  private current(): Result {
-    return (this.result ??= this.compute());
+  /** Recomputes every dirty network of kind `k`. */
+  private settle(k: number): KindState {
+    this.relabel();
+    const s = this.ks[k];
+    for (let n = 0; n < this.members.length; n++) if (s.dirty[n]) this.recompute(k, n);
+    return s;
   }
 
-  private compute(): Result {
-    this.recomputes++;
-    const w = this.world;
-    const graph = roadGraph(w);
-    const nets = graph.count;
-    const kinds = UTILITY_KINDS.length;
-    const made = Array.from({ length: kinds }, () => new Array<number>(nets).fill(0));
-    const need = Array.from({ length: kinds }, () => new Array<number>(nets).fill(0));
-    const sources = Array.from({ length: kinds }, () => Array.from({ length: nets }, () => [] as number[]));
-    const users = Array.from({ length: nets }, () => [] as Building[]);
-    const totals: Totals[] = UTILITY_KINDS.map(() => ({ made: 0, demand: 0, served: 0, cut: 0, facilities: 0, upkeepWeekly: 0 }));
+  /** Where the shortage notification points (see checkShortage; call after settle). */
+  private firstCut(k: number): number {
+    let best = 0;
+    for (const id of this.noNet) if (!best || id < best) best = id;
+    for (const id of this.ks[k].minCut) if (id && (!best || id < best)) best = id;
+    return best;
+  }
+
+  private addUser(b: Building, d: readonly number[], incremental: boolean, bits = 0): void {
+    const net = this.g ? netOf(this.g, b.access) : -1;
+    const u: User = { net, access: b.access, d, bits };
+    this.users.set(b.id, u);
+    for (let k = 0; k < KINDS; k++) this.demandTotal[k] += d[k];
+    if (net < 0) { this.noNet.add(b.id); return; }
+    this.members[net].add(b.id);
+    for (let k = 0; k < KINDS; k++) {
+      const s = this.ks[k];
+      s.need[net] += d[k];
+      if (!incremental) continue;
+      if (!s.dirty[net] && s.cut[net] === 0 && s.spare[net] >= d[k]) {
+        s.spare[net] -= d[k];
+        s.served[net]++;
+        u.bits |= 1 << k;
+      } else {
+        s.dirty[net] = 1;
+      }
+    }
+  }
+
+  private dropUser(id: number): void {
+    const u = this.users.get(id);
+    if (!u) return;
+    this.users.delete(id);
+    for (let k = 0; k < KINDS; k++) this.demandTotal[k] -= u.d[k];
+    if (u.net < 0) { this.noNet.delete(id); return; }
+    this.members[u.net].delete(id);
+    for (let k = 0; k < KINDS; k++) {
+      const s = this.ks[k];
+      s.need[u.net] -= u.d[k];
+      if (!s.dirty[u.net] && s.cut[u.net] === 0) { s.spare[u.net] += u.d[k]; s.served[u.net]--; } // everyone was served
+      else s.dirty[u.net] = 1;
+    }
+  }
+
+  private addSource(b: Building, def: FacilityDef, incremental: boolean): void {
+    const k = KIND_INDEX[def.kind];
+    const level = this.world.height[tileIdx(b.x, b.z)];
+    const src: Source = { net: this.g ? netOf(this.g, b.access) : -1, access: b.access, kind: k, def, level, out: this.outputOf(def, level) };
+    this.sources.set(b.id, src);
+    this.facilityCount[k]++;
+    this.upkeep[k] += def.upkeepWeekly;
+    if (src.net < 0) return;
+    const s = this.ks[k];
+    s.made[src.net] += src.out;
+    if (!incremental) return;
+    if (!s.dirty[src.net] && s.cut[src.net] === 0) s.spare[src.net] += src.out;
+    else s.dirty[src.net] = 1;
+  }
+
+  private dropSource(id: number): void {
+    const src = this.sources.get(id);
+    if (!src) return;
+    this.sources.delete(id);
+    this.facilityCount[src.kind]--;
+    this.upkeep[src.kind] -= src.def.upkeepWeekly;
+    if (src.net < 0) return;
+    const s = this.ks[src.kind];
+    s.made[src.net] -= src.out;
+    if (!s.dirty[src.net] && s.cut[src.net] === 0 && s.spare[src.net] >= src.out) s.spare[src.net] -= src.out;
+    else s.dirty[src.net] = 1;
+  }
+
+  /**
+   * After road writes (or a full reset): relabels the networks and rebuilds the per-network sums.
+   * A network made of exactly the pieces of one old network, none of them written, with no changed
+   * building or facility, keeps that network's served numbers; every other network is dirty.
+   */
+  private relabel(): void {
+    if (!this.stale) return;
+    this.rebuilds++;
+    const w = this.world, old = this.g, oldKs = this.ks, oldUsers = this.users;
+    const g = buildNetworks(w);
+    const keep = new Int32Array(g.count).fill(-2); // −2 undecided, −1 dirty, else the old network
+    if (old && !this.full) {
+      for (const [key, i] of g.index) {
+        const N = g.net[i];
+        if (keep[N] === -1) continue;
+        const oi = old.index.get(key);
+        const O = oi === undefined || this.touched.has(key) ? -1 : old.net[oi];
+        keep[N] = O < 0 || (keep[N] !== -2 && keep[N] !== O) ? -1 : O;
+      }
+      for (let N = 0; N < g.count; N++) if (keep[N] >= 0 && g.size[N] !== old.size[keep[N]]) keep[N] = -1;
+    } else {
+      keep.fill(-1);
+    }
+    this.g = g;
+    this.search = new HopSearch(g);
+    this.users = new Map();
+    this.noNet = new Set();
+    this.sources = new Map();
+    this.members = Array.from({ length: g.count }, () => new Set<number>());
+    this.ks = UTILITY_KINDS.map(() => kindState(g.count));
+    this.demandTotal.fill(0); this.facilityCount.fill(0); this.upkeep.fill(0);
     for (const b of w.buildings.values()) {
       const fac = FACILITY_BY_ID.get(b.def);
-      if (fac) {
-        const k = KIND_INDEX[fac.kind];
-        totals[k].facilities++;
-        totals[k].upkeepWeekly += fac.upkeepWeekly;
-        const n = graph.netOf(b.access);
-        if (n < 0) continue;
-        const out = facilityOutput(fac, w.height[tileIdx(b.x, b.z)]) * this.factor[k];
-        made[k][n] += out;
-        totals[k].made += out;
-        sources[k][n].push(graph.index.get(b.access)!);
-        continue;
-      }
-      const demand = DEF_DEMAND.get(b.def);
-      if (!demand || b.state !== 'active') continue;
-      for (let k = 0; k < kinds; k++) totals[k].demand += demand[k];
-      const n = graph.netOf(b.access);
-      if (n < 0) continue;
-      users[n].push(b);
-      for (let k = 0; k < kinds; k++) need[k][n] += demand[k];
+      if (fac) { this.addSource(b, fac, false); continue; }
+      const d = b.state === 'active' ? DEF_DEMAND.get(b.def) : undefined;
+      if (d) this.addUser(b, d, false, oldUsers.get(b.id)?.bits ?? 0);
     }
-    const served = UTILITY_KINDS.map(() => new Set<number>());
-    const spare = made.map((row) => [...row]);
-    const firstCut: (Building | null)[] = UTILITY_KINDS.map(() => null);
-    for (let k = 0; k < kinds; k++) {
-      for (let n = 0; n < nets; n++) {
-        if (!users[n].length) continue;
-        if (made[k][n] >= need[k][n]) {
-          for (const b of users[n]) served[k].add(b.id);
-          spare[k][n] -= need[k][n];
-          continue;
-        }
-        let order = users[n];
-        if (made[k][n] > 0) {
-          const dist = hops(graph, sources[k][n]);
-          const at = (b: Building) => dist[graph.index.get(b.access)!];
-          order = [...order].sort((a, b) => at(a) - at(b) || a.id - b.id);
-        } else {
-          order = [...order].sort((a, b) => a.id - b.id);
-        }
-        let left = made[k][n], i = 0;
-        for (; i < order.length; i++) {
-          const d = DEF_DEMAND.get(order[i].def)![k];
-          if (d > left) break;
-          left -= d;
-          served[k].add(order[i].id);
-        }
-        spare[k][n] = left;
-        const cut = order[i];
-        if (cut && (!firstCut[k] || cut.id < firstCut[k]!.id)) firstCut[k] = cut;
+    for (let N = 0; N < g.count; N++) {
+      const O = keep[N];
+      if (O < 0) continue;
+      for (let k = 0; k < KINDS; k++) {
+        const a = oldKs[k], s = this.ks[k];
+        if (a.dirty[O]) continue;
+        s.spare[N] = a.spare[O]; s.served[N] = a.served[O]; s.cut[N] = a.cut[O]; s.minCut[N] = a.minCut[O];
+        s.dirty[N] = 0;
       }
     }
-    // A building without access is cut too (it is active and counted in the demand).
-    for (const b of w.buildings.values()) {
-      if (b.state !== 'active' || !DEF_DEMAND.has(b.def)) continue;
-      for (let k = 0; k < kinds; k++) {
-        if (served[k].has(b.id)) totals[k].served++;
-        else {
-          totals[k].cut++;
-          if (!firstCut[k]) firstCut[k] = b;
-        }
-      }
-    }
-    return { graph, served, spare, totals, firstCut };
+    const dirty = (key: number) => {
+      const n = netOf(g, key);
+      if (n >= 0) for (const s of this.ks) s.dirty[n] = 1;
+    };
+    for (const id of this.changed) { const b = w.buildings.get(id); if (b) dirty(b.access); }
+    for (const key of this.changedAccess) dirty(key);
+    this.touched.clear(); this.changed.clear(); this.changedAccess.length = 0;
+    this.stale = false;
+    this.full = false;
   }
-}
 
-/** The road pieces as a dense graph: index per roadKey, 4 neighbour slots per piece, network per piece. */
-interface RoadGraphLite {
-  index: Map<number, number>;
-  /** nb[4 × i + side] = index of the piece connected through `side` (roadNeighbour), or −1. */
-  nb: Int32Array;
-  /** Network of each piece (connected sets, numbered in map order). */
-  net: Int32Array;
-  count: number;
-  /** Network of the piece `key`, or −1 when there is none. */
-  netOf(key: number): number;
-}
-
-function roadGraph(w: World): RoadGraphLite {
-  const index = new Map<number, number>();
-  for (const key of w.roads.keys()) index.set(key, index.size);
-  const n = index.size;
-  const nb = new Int32Array(4 * n).fill(-1);
-  let i = 0;
-  for (const key of w.roads.keys()) {
-    for (const side of SIDES) {
-      const nk = roadNeighbour(w, key, side);
-      if (nk >= 0) nb[4 * i + side] = index.get(nk)!;
+  /** Serves network `n` for kind `k` from scratch (the rule in the header). */
+  private recompute(k: number, n: number): void {
+    this.recomputes++;
+    const s = this.ks[k], bit = 1 << k;
+    const ids = [...this.members[n]];
+    for (const id of ids) this.users.get(id)!.bits &= ~bit;
+    if (s.made[n] >= s.need[n]) {
+      for (const id of ids) this.users.get(id)!.bits |= bit;
+      s.spare[n] = s.made[n] - s.need[n]; s.served[n] = ids.length; s.cut[n] = 0; s.minCut[n] = 0; s.dirty[n] = 0;
+      return;
     }
-    i++;
-  }
-  const net = new Int32Array(n).fill(-1);
-  const stack = new Int32Array(n);
-  let count = 0;
-  for (let start = 0; start < n; start++) {
-    if (net[start] >= 0) continue;
-    const id = count++;
-    net[start] = id;
-    let top = 0;
-    stack[top++] = start;
-    while (top) {
-      const p = stack[--top];
-      for (let s = 4 * p; s < 4 * p + 4; s++) {
-        const q = nb[s];
-        if (q >= 0 && net[q] < 0) { net[q] = id; stack[top++] = q; }
-      }
+    const g = this.g!;
+    let rank: (id: number) => number = () => 0;
+    if (s.made[n] > 0) {
+      const from: number[] = [];
+      for (const src of this.sources.values()) if (src.kind === k && src.net === n) from.push(g.index.get(src.access)!);
+      const search = this.search!;
+      search.run(from);
+      rank = (id) => search.hops(g.index.get(this.users.get(id)!.access)!);
     }
-  }
-  return {
-    index, nb, net, count,
-    netOf(key: number): number {
-      const p = index.get(key);
-      return p === undefined ? -1 : net[p];
-    },
-  };
-}
-
-/** Piece hops from the nearest of `sources` (piece indices) to every piece of their network (breadth-first; −1 elsewhere). */
-function hops(g: RoadGraphLite, sources: readonly number[]): Int32Array {
-  const dist = new Int32Array(g.net.length).fill(-1);
-  const queue = new Int32Array(g.net.length);
-  let head = 0, tail = 0;
-  for (const s of sources) if (dist[s] < 0) { dist[s] = 0; queue[tail++] = s; }
-  while (head < tail) {
-    const p = queue[head++];
-    for (let s = 4 * p; s < 4 * p + 4; s++) {
-      const q = g.nb[s];
-      if (q >= 0 && dist[q] < 0) { dist[q] = dist[p] + 1; queue[tail++] = q; }
+    const order = ids.map((id) => [rank(id), id]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    let left = s.made[n], i = 0;
+    for (; i < order.length; i++) {
+      const u = this.users.get(order[i][1])!;
+      if (u.d[k] > left) break;
+      left -= u.d[k];
+      u.bits |= bit;
     }
+    s.spare[n] = left; s.served[n] = i; s.cut[n] = order.length - i; s.minCut[n] = order[i][1]; s.dirty[n] = 0;
   }
-  return dist;
 }
 
 /** Whether a road piece change can change networks (anything but traffic control and exits). */
@@ -314,7 +417,7 @@ const reconnects = (a: RoadPiece | undefined, b: RoadPiece) =>
 const resupplies = (a: Building | undefined, b: Building) =>
   !a || a.state !== b.state || a.def !== b.def || a.access !== b.access || a.x !== b.x || a.z !== b.z || a.rot !== b.rot;
 
-/** The Sim's recorder: a CityRecorder that tells the utilities when their result may have changed. */
+/** The Sim's recorder: a CityRecorder that reports to the utilities every write that can change their result. */
 export class UtilityRecorder extends CityRecorder {
   constructor(private readonly uw: World, private readonly utilities: Utilities) {
     super(uw);
@@ -326,22 +429,25 @@ export class UtilityRecorder extends CityRecorder {
   }
 
   override setRoad(p: RoadPiece): void {
-    if (reconnects(this.uw.roads.get(roadKey(p.idx, p.q)), p)) this.utilities.invalidate();
+    const key = roadKey(p.idx, p.q);
+    if (reconnects(this.uw.roads.get(key), p)) this.utilities.roadChanged(key);
     super.setRoad(p);
   }
 
   override delRoad(key: number): void {
-    if (this.uw.roads.has(key)) this.utilities.invalidate();
+    if (this.uw.roads.has(key)) this.utilities.roadChanged(key);
     super.delRoad(key);
   }
 
   override setBuilding(b: Building): void {
-    if (resupplies(this.uw.buildings.get(b.id), b)) this.utilities.invalidate();
+    const prev = this.uw.buildings.get(b.id);
+    if (resupplies(prev, b)) this.utilities.buildingChanged(prev, b);
     super.setBuilding(b);
   }
 
   override delBuilding(id: number): void {
-    if (this.uw.buildings.has(id)) this.utilities.invalidate();
+    const prev = this.uw.buildings.get(id);
+    if (prev) this.utilities.buildingChanged(prev, undefined);
     super.delBuilding(id);
   }
 }

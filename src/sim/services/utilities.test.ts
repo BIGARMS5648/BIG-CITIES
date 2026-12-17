@@ -9,7 +9,9 @@ import { Dir, Zone, roadKey, tileIdx, type Building } from '../types';
 import { testWorld, type TestMap } from '../roads/testWorld';
 import { lotTiles } from '../city/lots';
 import { BUILDING_BY_ID } from '../../content/buildings';
-import { UTILITY_KINDS } from '../../content/facilities';
+import { UTILITY_KINDS, type UtilityKind } from '../../content/facilities';
+import type { CityEnv } from '../city/env';
+import { currentAccess, reoccupiedDefId } from '../city/buildings';
 import { Utilities } from './utilities';
 import { World } from '../world';
 import { DeltaRecorder } from '../delta';
@@ -233,29 +235,120 @@ describe('supply over road networks', () => {
 });
 
 describe('the cache', () => {
-  test('a read with nothing changed recomputes nothing; construction progress does not invalidate; a state change does', () => {
+  test('reads with nothing changed recompute nothing; construction progress, a site starting or a building turning active in a served network neither', () => {
     const m = testWorld(blank(6, 4));
     const sim = simOn(m);
     street(sim, m, [0, 1], [5, 1]);
     facility(sim, m, 'power.wind', 0, 0);
+    facility(sim, m, 'water.tower', 5, 0);
     const site = house(sim, m, 'res.low.1x1.1', 2, 2, Dir.N, [2, 1], 'building');
-    sim.utilities.totals('power');
+    sim.utilities.totals('power'); sim.utilities.totals('water');
     const n = sim.utilities.recomputes;
     for (let i = 0; i < 5; i++) { sim.utilities.powered(site.id); sim.utilities.totals('water'); }
     sim.rec.setBuilding({ ...sim.world.buildings.get(site.id)!, progress: 0.5 });
     sim.utilities.powered(site.id);
-    expect(sim.utilities.recomputes).toBe(n);
+    house(sim, m, 'res.low.1x1.1', 3, 2, Dir.N, [3, 1], 'building'); // a new site: no demand before or after
     sim.rec.setBuilding({ ...sim.world.buildings.get(site.id)!, state: 'active', progress: 1 });
-    expect(sim.utilities.totals('power').demand).toBe(1);
-    expect(sim.utilities.recomputes).toBe(n + 1);
+    expect(sim.utilities.totals('power')).toMatchObject({ demand: 1, served: 1, cut: 0 });
+    expect(sim.utilities.watered(site.id)).toBe(true);
+    sim.rec.setBuilding({ ...sim.world.buildings.get(site.id)!, def: 'res.low.1x1.2', level: 2 }); // level-up with spare output
     sim.rec.setRoad({ ...sim.world.roads.get(roadKey(m.idx(3, 1), 0))!, ctrl: 0 }); // nothing that matters changed
     sim.rec.setLayer('zone', m.idx(5, 3), Zone.ResLow);
-    sim.utilities.totals('power');
-    expect(sim.utilities.recomputes).toBe(n + 1);
-    // A piece deleted on its own (no neighbour rewritten) still splits the network.
-    expect(sim.utilities.powered(site.id)).toBe(true);
+    expect(sim.utilities.totals('power').demand).toBe(2);
+    sim.rec.setBuilding({ ...sim.world.buildings.get(site.id)!, state: 'abandoned' }); // leaving a served network
+    expect(sim.utilities.totals('power').demand).toBe(0);
+    expect(sim.utilities.recomputes).toBe(n);
+    expect(sim.utilities.rebuilds).toBe(1);
+    expectFresh(sim);
+  });
+
+  test('a building that does not fit, or one leaving a short network, recomputes only its network and kind', () => {
+    const m = testWorld(blank(13, 4));
+    const sim = simOn(m);
+    street(sim, m, [0, 1], [5, 1]);
+    street(sim, m, [7, 1], [12, 1]);
+    facility(sim, m, 'power.wind', 0, 0); // 40 power, west
+    facility(sim, m, 'power.wind', 7, 0); // 40 power, east
+    facility(sim, m, 'water.tower', 12, 0); // 120 water, east only
+    house(sim, m, 'res.low.1x1.1', 2, 2, Dir.N, [2, 1]);
+    house(sim, m, 'res.low.1x1.1', 9, 2, Dir.N, [9, 1]);
+    for (const k of UTILITY_KINDS) sim.utilities.totals(k);
+    const n = sim.utilities.recomputes;
+    const big = house(sim, m, 'res.high.2x2.3', 3, 2, Dir.N, [3, 1]); // 46 > the 39 spare of the west network
+    expect(sim.utilities.totals('power')).toMatchObject({ served: 2, cut: 1 });
+    expect(sim.utilities.recomputes).toBe(n + 1); // west power only
+    expect(sim.utilities.totals('water')).toMatchObject({ served: 1, cut: 2 });
+    expect(sim.utilities.recomputes).toBe(n + 2); // west water (no output there: everyone cut)
+    expectFresh(sim);
+    sim.rec.delBuilding(big.id); // leaving a short network: that network again
+    for (const k of UTILITY_KINDS) sim.utilities.totals(k);
+    expect(sim.utilities.recomputes).toBe(n + 4);
+    expectFresh(sim);
+  });
+
+  test('a road edit relabels once and recomputes only the networks it touched; joining and splitting recompute both sides', () => {
+    const m = testWorld(blank(13, 4));
+    const sim = simOn(m);
+    street(sim, m, [0, 1], [5, 1]);
+    street(sim, m, [7, 1], [12, 1]);
+    facility(sim, m, 'water.tower', 0, 0);
+    facility(sim, m, 'water.tower', 12, 0);
+    house(sim, m, 'res.low.1x1.1', 2, 2, Dir.N, [2, 1]);
+    house(sim, m, 'res.low.1x1.1', 9, 2, Dir.N, [9, 1]);
+    const count = () => { for (const k of UTILITY_KINDS) sim.utilities.totals(k); return [sim.utilities.recomputes, sim.utilities.rebuilds]; };
+    const [r0, b0] = count();
+    street(sim, m, [5, 1], [5, 3]); // a spur on the west network
+    expect(count()).toEqual([r0 + 2, b0 + 1]); // west power and water
+    street(sim, m, [5, 1], [7, 1]); // joins them: one network
+    expect(count()).toEqual([r0 + 4, b0 + 2]);
+    expect(sim.utilities.totals('water')).toMatchObject({ served: 2, cut: 0 });
+    expectFresh(sim);
+    ok(sim, { t: 'bulldoze', x0: m.x0 + 6, z0: m.z0 + 1, x1: m.x0 + 6, z1: m.z0 + 1 }); // splits it: two networks again
+    expect(count()).toEqual([r0 + 8, b0 + 3]);
+    expectFresh(sim);
+    sim.rec.setLayer('height', m.idx(10, 3), 1); // terrain: everything again
+    expect(count()).toEqual([r0 + 12, b0 + 4]);
+    expectFresh(sim);
+  });
+
+  test('a facility leaving a served network that then has too little output cuts the far buildings', () => {
+    const m = testWorld(blank(10, 4));
+    const sim = simOn(m);
+    street(sim, m, [0, 1], [9, 1]);
+    facility(sim, m, 'power.wind', 0, 0);
+    const second = facility(sim, m, 'power.wind', 9, 0); // 80 in all
+    const homes = [1, 2, 3, 4, 5].map((x) => house(sim, m, 'res.high.1x1.3', x, 2, Dir.N, [x, 1])); // 45: spare 35 < 40
+    expect(sim.utilities.totals('power')).toMatchObject({ served: 5, cut: 0 });
+    ok(sim, { t: 'bulldoze', x0: second.x, z0: second.z, x1: second.x, z1: second.z });
+    expect(supplied(sim, 'power')).toEqual(homes.slice(0, 4).map((b) => b.id));
+    expectFresh(sim);
+  });
+
+  test('a road edit that only changes connections inside a short network re-sorts it by the new distances', () => {
+    const m = testWorld(blank(8, 5));
+    const sim = simOn(m);
+    street(sim, m, [0, 1], [7, 1]);
+    street(sim, m, [0, 2], [7, 2]);
+    street(sim, m, [0, 1], [0, 2]); // a U: row 2 is reached through column 0
+    const pieces = sim.world.roads.size;
+    facility(sim, m, 'power.wind', 7, 0); // feeds (7,1)
+    const homes = [2, 3, 4, 5, 6, 7].map((x) => house(sim, m, 'res.high.1x1.3', x, 3, Dir.N, [x, 2])); // 54 > 40: four served
+    expect(supplied(sim, 'power')).toEqual(homes.slice(0, 4).map((b) => b.id)); // nearest through the bend
+    street(sim, m, [7, 1], [7, 2]); // a shortcut between existing pieces
+    expect(sim.world.roads.size).toBe(pieces);
+    expect(supplied(sim, 'power')).toEqual(homes.slice(2).map((b) => b.id));
+    expectFresh(sim);
+  });
+
+  test('a deleted piece on its own (no neighbour rewritten) still splits the network', () => {
+    const m = testWorld(blank(6, 4));
+    const sim = simOn(m);
+    street(sim, m, [0, 1], [5, 1]);
+    facility(sim, m, 'power.wind', 0, 0);
+    const h = house(sim, m, 'res.low.1x1.1', 2, 2, Dir.N, [2, 1]);
+    expect(sim.utilities.powered(h.id)).toBe(true);
     sim.rec.delRoad(roadKey(m.idx(1, 1), 0));
-    expect(sim.utilities.powered(site.id)).toBe(false);
+    expect(sim.utilities.powered(h.id)).toBe(false);
     expectFresh(sim);
   });
 });
@@ -300,6 +393,19 @@ describe('shortage notifications', () => {
     sim.utilities.setFactor('power', 1);
     run(TICKS_PER_HOUR);
     expect(shorts()).toHaveLength(2);
+  });
+
+  test('the notification points at the lowest id among buildings without access, whatever the map order', () => {
+    const m = testWorld(blank(8, 4));
+    const sim = simOn(m);
+    const low = house(sim, m, 'res.low.1x1.1', 5, 3, Dir.N, null);
+    const high = house(sim, m, 'res.low.1x1.1', 2, 3, Dir.N, null);
+    sim.rec.delBuilding(low.id);
+    sim.rec.setBuilding(low); // now after `high` in world.buildings
+    expect([...sim.world.buildings.keys()]).toEqual([high.id, low.id]);
+    const events: SimEvent[] = [];
+    sim.utilities.checkShortage(0, (e) => events.push(e));
+    expect(events).toEqual(UTILITY_KINDS.map((k) => expect.objectContaining({ key: `notify.${k}.short`, params: { n: 2 }, x: low.x, z: low.z })));
   });
 });
 
@@ -401,42 +507,97 @@ describe('saves', () => {
 });
 
 describe('random edits', () => {
-  test('place / bulldoze / road build / undo / redo / ticks never throw, keep buildingAt consistent and the cache fresh', () => {
+  /** A fresh Utilities on the world, with the same factors. */
+  const freshOf = (sim: Sim, factor: Record<UtilityKind, number>) => {
+    const u = new Utilities(sim.world);
+    for (const k of UTILITY_KINDS) u.setFactor(k, factor[k]);
+    return u;
+  };
+
+  test('place / bulldoze / roads / undo / redo / ticks / factors / abandon / re-occupy / level / remove never throw, keep buildingAt consistent and every answer fresh', () => {
     const W = 14, H = 10;
     const m = testWorld(blank(W, H));
     m.w.water[m.idx(0, 0)] = 3; m.w.water[m.idx(1, 0)] = 3; // a pond for pumps
     for (let x = 6; x < 10; x++) m.w.height[m.idx(x, 8)] = 1;
     const sim = simOn(m, 200_000, false);
     const rng = new Rng(99);
+    const factor: Record<UtilityKind, number> = { power: 1, water: 1 };
+    // Every answer the city reads during a step is checked against a fresh computation.
+    const inner = sim.env;
+    let reads = 0;
+    const check = (kind: UtilityKind, b: Building, got: boolean) => {
+      reads++;
+      const u = freshOf(sim, factor);
+      expect(got, `${kind} of ${b.id} at read ${reads}`).toBe(kind === 'power' ? u.powered(b.id) : u.watered(b.id));
+      return got;
+    };
+    sim.env = Object.assign(Object.create(inner) as CityEnv, {
+      powered: (b: Building) => check('power', b, inner.powered(b)),
+      watered: (b: Building) => check('water', b, inner.watered(b)),
+    });
     const defs = ['power.wind', 'power.solar', 'power.coal', 'water.pump', 'water.tower'];
     const legal = new Set(['err.place.outOfMap', 'err.place.unowned', 'err.place.water', 'err.place.uneven', 'err.place.occupied',
       'err.place.needsWater', 'err.noMoney', 'err.undo.empty', 'err.redo.empty', 'err.undo.stale', 'err.bulldoze.empty', 'err.bulldoze.anchored']);
     const pick = (n: number) => rng.int(n);
     const xz = () => [m.x0 + pick(W), m.z0 + pick(H)];
-    for (let step = 0; step < 400; step++) {
+    const ops = new Map<string, number>();
+    /** Writes a zone building change directly, as the city would (abandon, re-occupy, level change, removal, new access). */
+    const direct = () => {
+      const zone = zoneBuildings(sim);
+      if (!zone.length) return;
+      const b = zone[pick(zone.length)];
+      const op = pick(5);
+      const roads = [...sim.world.roads.keys()];
+      let next: Building | null = null;
+      if (op === 0) next = { ...b, state: 'abandoned' };
+      else if (op === 1) next = { ...b, state: 'active', progress: 1, def: reoccupiedDefId(b), level: 1, access: currentAccess(sim.world, b) };
+      else if (op === 2) {
+        const def = BUILDING_BY_ID.get(b.def.replace(/\d$/, String(1 + pick(3))))!;
+        next = { ...b, def: def.id, level: def.level };
+      } else if (op === 3) next = { ...b, access: roads.length && pick(4) ? roads[pick(roads.length)] : -1 };
+      const name = ['abandon', 'reoccupy', 'level', 'access', 'remove'][op];
+      ops.set(name, (ops.get(name) ?? 0) + 1);
+      if (next) sim.rec.setBuilding(next);
+      else {
+        for (const i of lotTiles(b)) sim.rec.setLayer('buildingAt', i, 0);
+        sim.rec.delBuilding(b.id);
+      }
+      sim.city.flush();
+    };
+    for (let step = 0; step < 1_500; step++) {
       const r = pick(100);
-      let c: Command;
-      if (r < 30) { const [x, z] = xz(); c = { t: 'place', def: defs[pick(defs.length)], x, z, rot: pick(4) as Dir }; }
-      else if (r < 50) {
+      let c: Command | null = null;
+      if (r < 22) { const [x, z] = xz(); c = { t: 'place', def: defs[pick(defs.length)], x, z, rot: pick(4) as Dir }; }
+      else if (r < 36) {
         const [x, z] = xz();
         c = pick(2) ? { t: 'road.build', type: 'street', from: tileIdx(x, z), to: tileIdx(m.x0 + pick(W), z), mode: 'auto' }
           : { t: 'road.build', type: 'street', from: tileIdx(x, z), to: tileIdx(x, m.z0 + pick(H)), mode: 'auto' };
-      } else if (r < 60) { const [x, z] = xz(); c = { t: 'bulldoze', x0: x, z0: z, x1: x + pick(3), z1: z + pick(3) }; }
-      else if (r < 68) c = { t: 'zone.paint', zone: Zone.ResLow, x0: m.x0, z0: m.z0, x1: m.x0 + W - 1, z1: m.z0 + H - 1 };
-      else if (r < 80) c = { t: 'undo' };
-      else if (r < 88) c = { t: 'redo' };
-      else c = { t: 'speed', speed: 1 };
-      const res = sim.apply(c);
-      if (!res.ok && c.t !== 'zone.paint' && c.t !== 'road.build') expect(legal.has(res.reason!), `${JSON.stringify(c)} → ${res.reason}`).toBe(true);
-      if (r >= 88) for (let i = 0; i < 1 + pick(300); i++) sim.step();
+      } else if (r < 44) { const [x, z] = xz(); c = { t: 'bulldoze', x0: x, z0: z, x1: x + pick(3), z1: z + pick(3) }; }
+      else if (r < 50) c = { t: 'zone.paint', zone: Zone.ResLow, x0: m.x0, z0: m.z0, x1: m.x0 + W - 1, z1: m.z0 + H - 1 };
+      else if (r < 57) c = { t: 'undo' };
+      else if (r < 62) c = { t: 'redo' };
+      else if (r < 72) direct();
+      else if (r < 76) {
+        const kind = UTILITY_KINDS[pick(2)];
+        factor[kind] = [0, 0.25, 0.5, 1, 1.5, 3][pick(6)];
+        sim.utilities.setFactor(kind, factor[kind]);
+      } else c = { t: 'speed', speed: 1 };
+      if (c) {
+        const res = sim.apply(c);
+        if (!res.ok && c.t !== 'zone.paint' && c.t !== 'road.build') expect(legal.has(res.reason!), `${JSON.stringify(c)} → ${res.reason}`).toBe(true);
+      }
+      if (r >= 76) { const ticks = 1 + pick(TICKS_PER_DAY / 2); for (let i = 0; i < ticks; i++) sim.step(); } // about 120 game days in all
       // buildingAt matches world.buildings exactly.
       const expected = new Int32Array(m.w.buildingAt.length);
       for (const b of m.w.buildings.values()) for (const i of lotTiles(b)) { expect(expected[i], `overlap at ${i}`).toBe(0); expected[i] = b.id; }
       expect(m.w.buildingAt).toEqual(expected);
-      expectFresh(sim);
+      expect(answers(sim, sim.utilities)).toEqual(answers(sim, freshOf(sim, factor)));
     }
     expect([...m.w.buildings.values()].some(isFacility)).toBe(true);
-  }, 120_000);
+    expect(reads).toBeGreaterThan(1_000);
+    expect(sim.city.state.lives.size).toBeGreaterThan(0);
+    if (process.env.UTIL_PERF) process.stdout.write(`random edits ${JSON.stringify({ days: sim.clock.day, reads, ops: Object.fromEntries(ops), recomputes: sim.utilities.recomputes, rebuilds: sim.utilities.rebuilds })}\n`);
+  }, 300_000);
 });
 
 describe('performance', () => {
