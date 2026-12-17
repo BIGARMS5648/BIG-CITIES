@@ -1,11 +1,12 @@
 // Per-tile terrain field: the floor height (ground top, or the bed of water tiles) and the ground
 // colour of every tile. Colours are the palette-graded kit ground colours (grass, beach sand, stone),
-// tinted by data (GROUND_LOOK in src/content/palette.ts): low-frequency patches, darker forest floor,
-// a little lift per terrain level, and a ±4 % per-tile tint. Vertices sit at tile centres, so the
+// tinted by data (GROUND_LOOK in src/content/palette.ts): broad patches (value, hue, dryness), a darker
+// forest floor with a soft edge, a wet band by rivers and lakes, a little lift per terrain level, and
+// a small per-tile jitter. Vertices sit at tile centres, so the
 // geometry interpolates these per-tile colours smoothly (soft ground-type borders, no checkerboard).
 import { Color } from 'three';
 import { GROUND_LOOK } from '../../content/palette';
-import { Feature, Ground, LEVEL_H, MAP_H, MAP_W } from '../../sim/types';
+import { Feature, Ground, LEVEL_H, MAP_H, MAP_W, Water } from '../../sim/types';
 import type { World } from '../../sim/world';
 
 const W = MAP_W, H = MAP_H, LH = LEVEL_H, N = MAP_W * MAP_H;
@@ -62,14 +63,14 @@ export class TerrainField {
     this.grass = look(kit.grass.clone(), t.grass, sat.grass);
     this.sand = look(kit.sand.clone(), t.sand, sat.sand);
     this.rock = look(kit.grass.clone().lerp(kit.stone, GROUND_LOOK.rockStone), t.rock, sat.rock);
-    this.deep = kit.water.color.clone().multiply(new Color(0.08, 0.2, 0.32));
+    this.deep = kit.water.color.clone().multiply(new Color(...GROUND_LOOK.bed.deep));
     this.update(0, 0, W, H);
   }
 
   /** Recomputes tiles in [x0, x1) × [z0, z1) (clamped to the map). */
   update(x0: number, z0: number, x1: number, z1: number): void {
-    const { height, water, ground, feature } = this.world;
-    const look = GROUND_LOOK, patch = look.patch, [p0, p1] = patch.periods;
+    const { height, water, ground } = this.world;
+    const look = GROUND_LOOK, patch = look.patch, [p0, p1] = patch.periods, bed = look.bed;
     const c = new Color();
     for (let z = Math.max(0, z0); z < Math.min(H, z1); z++)
       for (let x = Math.max(0, x0); x < Math.min(W, x1); x++) {
@@ -82,40 +83,73 @@ export class TerrainField {
           const t = Math.min(1, (depth - BED_DEPTHS[1]) / (BED_DEPTHS[4] - BED_DEPTHS[1]));
           this.depth[i] = depth <= BED_DEPTHS[1] ? 0 : t;
           // Bed: wet sand near the bank, darkening quickly toward the deep-water colour.
-          c.copy(this.sand).multiplyScalar(0.55).lerp(this.deep, Math.min(1, 0.35 + t));
+          c.copy(this.sand).multiplyScalar(bed.sand).lerp(this.deep, Math.min(1, bed.start + t));
         } else {
           this.depth[i] = 0;
           const g = ground[i];
           c.copy(g === Ground.Sand ? this.sand : g === Ground.Rock ? this.rock : this.grass);
-          // Low-frequency patches: brightness and dryness (toward yellow) from two noise octaves.
+          // Broad soft patches: hue, dryness (toward yellow) and brightness from value noise.
+          const hue = (valueNoise(x, z, p0, 71) * 2 - 1) * patch.hue;
+          if (hue) c.offsetHSL(hue / 360, 0, 0);
           const n = valueNoise(x, z, p0, 11) * 0.65 + valueNoise(x, z, p1, 29) * 0.35;
           const dry = Math.max(0, valueNoise(x, z, p1 * 0.8, 53) - 0.5) * 2 * patch.dryAmount;
           c.r *= 1 + (patch.dry[0] - 1) * dry;
           c.g *= 1 + (patch.dry[1] - 1) * dry;
           c.b *= 1 + (patch.dry[2] - 1) * dry;
+          // Brightness amounts are display-referred: the filmic tone curve compresses linear changes
+          // about `gain` times (in stops), so the product is raised to that power.
           let v = 1 + (n * 2 - 1) * patch.value;
-          // Forest floor: darker under trees, half as dark next to them.
           if (g !== Ground.Sand) {
-            let trees = isTree(feature[i]) ? 1 : 0;
-            if (!trees)
-              for (let k = 0; k < 4 && !trees; k++) {
-                const nx = x + (k === 0 ? 1 : k === 1 ? -1 : 0), nz = z + (k === 2 ? 1 : k === 3 ? -1 : 0);
-                if (nx >= 0 && nz >= 0 && nx < W && nz < H && isTree(feature[nz * W + nx])) trees = 0.5;
-              }
-            v *= 1 + (look.forest - 1) * trees;
+            // Forest floor: darker and cooler with the tree cover around the tile.
+            const cover = this.forestCover(x, z);
+            v *= 1 + (look.forest.value - 1) * cover;
+            c.r *= 1 + (look.forest.cool[0] - 1) * cover;
+            c.g *= 1 + (look.forest.cool[1] - 1) * cover;
+            c.b *= 1 + (look.forest.cool[2] - 1) * cover;
+            // A narrow wet band next to rivers and lakes.
+            if (this.nextToFreshWater(x, z)) v *= look.shore.value;
           }
-          // Higher terraces a little lighter and warmer.
-          v *= 1 + level * look.perLevel.value;
+          c.multiplyScalar(v ** look.gain);
+          // Higher terraces a little lighter and warmer (linear amounts).
+          c.multiplyScalar(1 + level * look.perLevel.value);
           c.r *= 1 + level * look.perLevel.warm;
-          c.multiplyScalar(v);
         }
-        const tint = 1 + (hash01(i) * 2 - 1) * 0.04;
+        const tint = 1 + (hash01(i) * 2 - 1) * look.tileJitter;
         this.floor[i] = f;
         this.color[i * 3] = c.r * tint;
         this.color[i * 3 + 1] = c.g * tint;
         this.color[i * 3 + 2] = c.b * tint;
       }
   }
+
+  /** Tree cover around tile (x, z), 0..1: the centre-weighted share of tree tiles within the radius, doubled (forests are not solid). */
+  private forestCover(x: number, z: number): number {
+    const r = GROUND_LOOK.forest.radius, feature = this.world.feature;
+    let sum = 0, wsum = 0;
+    for (let dz = -r; dz <= r; dz++)
+      for (let dx = -r; dx <= r; dx++) {
+        const nx = x + dx, nz = z + dz;
+        if (nx < 0 || nz < 0 || nx >= W || nz >= H) continue;
+        const w = 1 - Math.hypot(dx, dz) / (r + 1);
+        if (w <= 0) continue;
+        wsum += w;
+        if (isTree(feature[nz * W + nx])) sum += w;
+      }
+    return Math.min(1, (sum / wsum) * 2);
+  }
+
+  /** A land tile with a river or lake tile beside it (4-neighbours: a narrow band). */
+  private nextToFreshWater(x: number, z: number): boolean {
+    const water = this.world.water;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, nz = z + dz;
+      if (nx < 0 || nz < 0 || nx >= W || nz >= H) continue;
+      const w = water[nz * W + nx];
+      if (w === Water.River || w === Water.Lake) return true;
+    }
+    return false;
+  }
+
 
   /** Bed depth below the level top: deeper with the distance to land; shallow next to a drop. */
   private bedDepth(x: number, z: number, level: number): number {

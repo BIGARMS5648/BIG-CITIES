@@ -3,7 +3,8 @@
 // builds over a tile. ModelBatch is the shared helper; later layers can use it for static props.
 import { BatchedMesh, type BufferGeometry, type Material, Matrix4, Quaternion, Vector3 } from 'three';
 import type { AssetStore } from '../../assets/store';
-import { Feature, LEVEL_H, MAP_W } from '../../sim/types';
+import { GROUND_LOOK } from '../../content/palette';
+import { Feature, Ground, LEVEL_H, MAP_W } from '../../sim/types';
 import type { World } from '../../sim/world';
 import { hash01 } from './groundField';
 
@@ -17,8 +18,10 @@ export const FEATURE_MODELS: Readonly<Record<number, readonly string[]>> = {
   [Feature.Pine]: ['tree_pineTallA', 'tree_pineTallB', 'tree_pineSmallC', 'tree_pineSmallD', 'tree_pineGroundA', 'tree_pineTallC'],
   [Feature.Palm]: ['tree_palm', 'tree_palmShort', 'tree_palmTall', 'tree_palmBend'],
   [Feature.Bush]: ['plant_bush', 'plant_bushLarge', 'plant_bushTriangle', 'plant_bushSmall'],
-  [Feature.Rock]: ['rock_largeA', 'rock_largeC', 'rock_largeE', 'rock_smallE', 'rock_tallE'],
-  [Feature.Stone]: ['stone_largeA', 'stone_largeB', 'stone_smallF', 'stone_tallE'],
+  // Grey stone boulders only: the kit's rock_* pieces are orange-brown with grass caps and read as
+  // litter on rocky ground at the graded colours (checked in `kit-lineup?set=rocks`).
+  [Feature.Rock]: ['stone_largeA', 'stone_largeC', 'stone_largeE', 'stone_tallE', 'stone_smallF'],
+  [Feature.Stone]: ['stone_largeB', 'stone_tallG', 'stone_tallE', 'stone_smallF'],
   [Feature.Flowers]: ['flower_redA', 'flower_yellowA', 'flower_purpleA', 'flower_redC', 'flower_yellowC'],
 };
 
@@ -81,20 +84,37 @@ export class ModelBatch {
   }
 }
 
-/** Placement of the feature on tile i: variant, jitter (±0.12 tile), rotation and scale (±15 %) from hashes. */
-export function featurePlacement(world: World, i: number): ModelPlacement | null {
+/**
+ * Placement of the feature on tile i: variant, jitter (±0.12 tile), rotation and scale (±15 %) from
+ * hashes, standing on the ground by the model's lowest point (`minY` gives a model's bounds min y).
+ * Rocks and stones on rocky ground are kept only in clusters (GROUND_LOOK.rockProps).
+ */
+export function featurePlacement(world: World, i: number, minY: (id: string) => number = () => 0): ModelPlacement | null {
   const f = world.feature[i];
   const list = FEATURE_MODELS[f];
   if (!list || world.water[i]) return null;
   const x = i % W, z = (i - x) / W;
+  // Rocky ground: props survive in whole blocks (clusters of a few stones, gaps between) and lean
+  // toward their block's centre so each cluster reads as a group.
+  let px = 0, pz = 0;
+  if ((f === Feature.Rock || f === Feature.Stone) && world.ground[i] === Ground.Rock) {
+    const rp = GROUND_LOOK.rockProps;
+    const bx = Math.floor(x / rp.block), bz = Math.floor(z / rp.block);
+    if (hash01(bx * 7919 + bz * 104729 + 17) >= rp.keep) return null;
+    const pull = (d: number) => Math.max(-rp.pull, Math.min(rp.pull, d));
+    px = pull((bx + 0.5) * rp.block - (x + 0.5));
+    pz = pull((bz + 0.5) * rp.block - (z + 0.5));
+  }
   const h = (salt: number) => hash01(i * 7 + salt);
+  const id = `${NATURE_KIT}/${list[Math.floor(h(1) * list.length)]}`;
+  const scale = 0.85 + h(5) * 0.3; // ±15 %
   return {
-    id: `${NATURE_KIT}/${list[Math.floor(h(1) * list.length)]}`,
-    x: x + 0.5 + (h(2) - 0.5) * 0.24,
-    y: world.height[i] * LH,
-    z: z + 0.5 + (h(3) - 0.5) * 0.24,
+    id,
+    x: x + 0.5 + px + (h(2) - 0.5) * 0.24,
+    y: world.height[i] * LH - minY(id) * scale,
+    z: z + 0.5 + pz + (h(3) - 0.5) * 0.24,
     rotY: h(4) * Math.PI * 2,
-    scale: 0.85 + h(5) * 0.3, // ±15 %
+    scale,
   };
 }
 
@@ -105,7 +125,10 @@ export class NatureLayer {
   }
   private readonly instanceAt = new Map<number, number>();
 
+  private readonly minY: (id: string) => number;
+
   constructor(private readonly world: World, assets: AssetStore, material: Material) {
+    this.minY = (id) => assets.info(id).min[1];
     const ids: string[] = [];
     for (const list of Object.values(FEATURE_MODELS)) for (const m of list) ids.push(`${NATURE_KIT}/${m}`);
     let count = 0;
@@ -126,7 +149,7 @@ export class NatureLayer {
       this.batch.remove(old);
       this.instanceAt.delete(i);
     }
-    const p = featurePlacement(this.world, i);
+    const p = featurePlacement(this.world, i, this.minY);
     if (p) this.instanceAt.set(i, this.batch.add(p));
   }
 

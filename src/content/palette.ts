@@ -116,10 +116,18 @@ export function gradeLinearArray(kit: string, a: { length: number; [i: number]: 
  * Ground look (data for the terrain colour field, applied to the graded kit ground colours):
  * - `tint`, `saturation`: per ground type, an RGB multiplier and a saturation factor on the kit
  *   colour (grass is lifted and softened so tree crowns read darker and greener than the ground).
- * - `patch`: low-frequency variation (value noise, periods in tiles): ±`value` brightness, and "dry"
- *   patches pulled toward `dry` (an RGB multiplier) by up to `dryAmount`.
- * - `forest`: value multiplier under trees; neighbours get half of it.
+ * - `patch`: broad soft variation from value noise (periods in tiles): ±`value` brightness, ±`hue`
+ *   degrees, and "dry" patches pulled toward `dry` (an RGB multiplier) by up to `dryAmount`.
+ * - `forest`: the floor under and around trees: `value` multiplier and `cool` RGB multiplier at full
+ *   cover, cover = share of tree tiles within `radius` tiles (weighted toward the centre), so a
+ *   forest reads as a darker carpet with a soft edge.
+ * - `shore`: land (not sand) next to fresh water: `value` multiplier for a narrow wet band.
  * - `perLevel`: brightness/warmth added per terrain level, so terraces read from above.
+ * - `tileJitter`: ±share of per-tile brightness noise (ground and cliff rock).
+ * - `bed`: water beds: the sand colour × `sand` near the bank, lerped toward the deep colour
+ *   (water colour × `deep`) by `start` + depth (0..1).
+ * - `rockProps`: props on rocky ground survive by `block`×`block` tile blocks (share `keep`, so about
+ *   half of them, in groups of a few with gaps) and lean up to `pull` tiles toward the block centre.
  */
 export const GROUND_LOOK = {
   tint: { grass: [1.43, 1.64, 1.78], sand: [1.0, 0.98, 0.94], rock: [1.0, 1.0, 1.0] } as Record<'grass' | 'sand' | 'rock', readonly [number, number, number]>,
@@ -127,9 +135,15 @@ export const GROUND_LOOK = {
   saturation: { grass: 0.85, sand: 1.0, rock: 1.0 } as Record<'grass' | 'sand' | 'rock', number>,
   /** Share of the stone colour in rocky ground (the rest is grass). */
   rockStone: 0.6,
-  patch: { periods: [19, 47] as const, value: 0.06, dry: [1.1, 1.02, 0.72] as const, dryAmount: 0.35 },
-  forest: 0.9,
+  patch: { periods: [19, 47] as const, value: 0.11, hue: 6, dry: [1.1, 1.02, 0.72] as const, dryAmount: 0.5 },
+  forest: { value: 0.76, cool: [0.95, 1.0, 1.06] as const, radius: 2 },
+  shore: { value: 0.88 },
   perLevel: { value: 0.025, warm: 0.01 },
+  tileJitter: 0.04,
+  /** The brightness amounts (patch value, forest value, shore) are display-referred: their product is raised to this power (the tone curve compresses linear changes about this much). */
+  gain: 2.5,
+  bed: { sand: 0.55, deep: [0.08, 0.2, 0.32] as const, start: 0.35 },
+  rockProps: { block: 4, keep: 0.5, pull: 0.4 },
 };
 
 /**

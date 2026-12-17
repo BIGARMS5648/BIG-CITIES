@@ -1,5 +1,6 @@
 // `kit-lineup`: models of every M1 kit side by side on flat grass next to a 12-tile two-lane road,
-// for calibrating kit scales by eye. `?pose=close` looks from near street level.
+// for calibrating kit scales by eye. `?pose=close` looks from near street level; `?set=rocks` shows
+// the rocky-ground prop candidates instead.
 import { MathUtils, Vector3 } from 'three';
 import type { AssetStore } from '../../assets/store';
 import type { RenderLayer } from '../../render/renderer';
@@ -32,6 +33,14 @@ export const KIT_LINEUP_MODELS: readonly string[] = [
   'prototype-kit/figurine',
 ];
 
+/** `?set=rocks`: the candidates for props on rocky ground (FEATURE_MODELS), at the graded colours. */
+export const KIT_LINEUP_ROCKS: readonly string[] = [
+  'nature-kit/rock_largeA', 'nature-kit/rock_largeC', 'nature-kit/rock_largeE', 'nature-kit/rock_smallE', 'nature-kit/rock_tallE',
+  'nature-kit/stone_largeA', 'nature-kit/stone_largeB', 'nature-kit/stone_largeC', 'nature-kit/stone_largeD', 'nature-kit/stone_largeE',
+  'nature-kit/stone_largeF', 'nature-kit/stone_smallF', 'nature-kit/stone_tallA', 'nature-kit/stone_tallB', 'nature-kit/stone_tallE',
+  'nature-kit/stone_tallG', 'nature-kit/stone_smallA', 'nature-kit/stone_smallC',
+];
+
 /** Vehicles standing on the road, in the right-hand lane, facing the direction of travel (east). */
 export const KIT_LINEUP_VEHICLES: readonly string[] = ['car-kit/sedan', 'car-kit/truck', 'car-kit/ambulance'];
 
@@ -43,7 +52,7 @@ const X0 = 100, ROAD_Z = 120;
 
 const kitOf = (id: string) => id.slice(0, id.indexOf('/'));
 
-export function lineupPlacements(assets: AssetStore): ModelPlacement[] {
+export function lineupPlacements(assets: AssetStore, models: readonly string[] = KIT_LINEUP_MODELS): ModelPlacement[] {
   const y = LEVEL * LEVEL_H;
   const out: ModelPlacement[] = [];
   // The road runs east-west along row ROAD_Z.
@@ -56,7 +65,7 @@ export function lineupPlacements(assets: AssetStore): ModelPlacement[] {
   KIT_LINEUP_VEHICLES.forEach((id, i) => out.push({ id, x: X0 + 2.5 + i * 3, y: base(id) + road, z: ROAD_Z + 0.5 + 0.15, rotY: Math.PI / 2 }));
   // The row south of the road: each model's footprint plus a one-tile gap, fronts facing the road.
   let x = X0;
-  for (const id of KIT_LINEUP_MODELS) {
+  for (const id of models) {
     const info = assets.info(id);
     const w = info.size[0];
     out.push({ id, x: x - info.min[0], y: base(id), z: ROAD_Z + 1.6 - info.min[2], rotY: 0 });
@@ -67,13 +76,14 @@ export function lineupPlacements(assets: AssetStore): ModelPlacement[] {
 
 registerScene('kit-lineup', async (ctx, assets) => {
   const kits = new Set<string>([...RENDERER_KITS, kitOf(KIT_LINEUP_ROAD)]);
-  for (const id of [...KIT_LINEUP_MODELS, ...KIT_LINEUP_VEHICLES]) kits.add(kitOf(id));
+  const models = ctx.params.get('set') === 'rocks' ? KIT_LINEUP_ROCKS : KIT_LINEUP_MODELS;
+  for (const id of [...models, ...KIT_LINEUP_VEHICLES]) kits.add(kitOf(id));
   await assets.load([...kits]);
   const world = World.empty();
   world.height.fill(LEVEL);
   world.owned.fill(1);
   const renderer = new Renderer(ctx.canvas, assets, world, { quality: ctx.quality });
-  const placements = lineupPlacements(assets);
+  const placements = lineupPlacements(assets, models);
   const batch = new ModelBatch(assets, placements.map((p) => p.id), renderer.worldMaterial, placements.length);
   for (const p of placements) batch.add(p);
   const layer: RenderLayer = { object: batch.mesh, dispose: () => batch.dispose() };

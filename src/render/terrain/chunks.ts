@@ -18,6 +18,7 @@ import { DX, DZ, Ground, LEVEL_H, MAP_H, MAP_W } from '../../sim/types';
 import type { World } from '../../sim/world';
 import { CLIFF_MODELS, QUAD_DX, QUAD_DZ, piecesForMask } from './cliffs';
 import { buildApronGround, buildApronWater } from './apron';
+import { GROUND_LOOK } from '../../content/palette';
 import { hash01, TerrainField } from './groundField';
 import type { SharedUniforms } from './ownership';
 import { appendTileFalls, type CliffFace, createWaterKit, createWaterMaterial, faceInset, WaterWriter, WATER_DEPTH, type WaterKit } from './water';
@@ -432,7 +433,7 @@ function appendStep(
       nHigh++;
       highCol.add(cols[q]);
       if (ground[ti[q]] === Ground.Rock) rocky++;
-      tint += 1 + (hash01(ti[q]) * 2 - 1) * 0.04;
+      tint += 1 + (hash01(ti[q]) * 2 - 1) * GROUND_LOOK.tileJitter;
     } else {
       flo[q] = lv[q] === t - 1 ? gf[q] : (t - 1) * LH;
       floMin = Math.min(floMin, flo[q]);
