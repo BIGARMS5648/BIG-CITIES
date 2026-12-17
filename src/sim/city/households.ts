@@ -162,6 +162,9 @@ export class Population {
   private resN = new Uint16Array(0);
   private access = new Int32Array(0);
   private kind = new Uint8Array(0);
+  /** Capacity of a zone building under construction (homes or jobs of its def) and its kind code. */
+  private pipe = new Uint16Array(0);
+  private pipeKind = new Uint8Array(0);
   // Derived totals and indexes.
   private nHouseholds = 0;
   private nPop = 0;
@@ -171,6 +174,8 @@ export class Population {
   private nVacancies = 0;
   private nFreeHomes = 0;
   private readonly jobsByKind = [0, 0, 0, 0, 0];
+  /** Homes (K_RES) and jobs by kind of zone buildings under construction (the demand counts them, 17A ruling). */
+  private readonly pipeByKind = [0, 0, 0, 0, 0];
   private readonly vacancies = new SortedIds();
   private readonly freeHomeList = new SortedIds();
   private readonly workGrid = new Grid();
@@ -290,6 +295,8 @@ export class Population {
     this.resN = grow(this.resN, (k) => new Uint16Array(k));
     this.access = grow(this.access, (k) => new Int32Array(k), -1);
     this.kind = grow(this.kind, (k) => new Uint8Array(k));
+    this.pipe = grow(this.pipe, (k) => new Uint16Array(k));
+    this.pipeKind = grow(this.pipeKind, (k) => new Uint8Array(k));
     this.bCap = n;
   }
 
@@ -325,14 +332,22 @@ export class Population {
   private syncBuilding(id: number): void {
     this.ensureB(id);
     const b = this.host.world.buildings.get(id);
-    let hc = 0, jc = 0, kind = K_NONE, acc = -1;
+    let hc = 0, jc = 0, kind = K_NONE, acc = -1, pc = 0, pk = K_NONE;
     if (b && b.state === 'active' && isZoneBuilding(b)) {
       const def = defOf(b);
       hc = def.households;
       jc = def.jobs;
       kind = KIND_CODE[KIND_OF_ZONE[def.zone]!];
       acc = b.access;
+    } else if (b && b.state === 'building' && isZoneBuilding(b)) {
+      const def = defOf(b);
+      pk = KIND_CODE[KIND_OF_ZONE[def.zone]!];
+      pc = pk === K_RES ? def.households : def.jobs;
     }
+    this.pipeByKind[this.pipeKind[id]] -= this.pipe[id];
+    this.pipe[id] = pc;
+    this.pipeKind[id] = pk;
+    this.pipeByKind[pk] += pc;
     const oldKind = this.kind[id], oldAcc = this.access[id];
     if (oldKind !== kind || oldAcc !== acc) {
       if (oldKind >= K_COM && oldAcc >= 0) this.workGrid.remove(id, cellOf(oldAcc));
@@ -389,8 +404,11 @@ export class Population {
     this.resN = new Uint16Array(0);
     this.access = new Int32Array(0);
     this.kind = new Uint8Array(0);
+    this.pipe = new Uint16Array(0);
+    this.pipeKind = new Uint8Array(0);
     this.nHouseholds = this.nPop = this.nWorkers = this.nUnemployed = this.satTotal = this.nVacancies = this.nFreeHomes = 0;
     this.jobsByKind.fill(0);
+    this.pipeByKind.fill(0);
     this.vacancies.clear();
     this.freeHomeList.clear();
     this.workGrid.clear();
@@ -684,10 +702,13 @@ export class Population {
     i.workers = this.nWorkers;
     i.unemployed = this.nUnemployed;
     i.vacancies = this.nVacancies;
-    i.jobs.com = this.jobsByKind[K_COM];
-    i.jobs.ind = this.jobsByKind[K_IND];
-    i.jobs.off = this.jobsByKind[K_OFF];
-    i.freeHomes = this.nFreeHomes;
+    // Capacity under construction counts as jobs and free homes (17A ruling, amends §D: demand sees
+    // what is already being built, so it does not build all the land before anyone arrives).
+    const pipe = this.pipeByKind;
+    i.jobs.com = this.jobsByKind[K_COM] + pipe[K_COM];
+    i.jobs.ind = this.jobsByKind[K_IND] + pipe[K_IND];
+    i.jobs.off = this.jobsByKind[K_OFF] + pipe[K_OFF];
+    i.freeHomes = this.nFreeHomes + pipe[K_RES];
     i.households = this.nHouseholds;
     i.population = this.nPop;
     i.happiness = this.happiness();
@@ -831,9 +852,9 @@ export class Population {
   checkInvariants(): string[] {
     const problems: string[] = [];
     const before = {
-      totals: [this.nHouseholds, this.nPop, this.nWorkers, this.nUnemployed, this.satTotal, this.nVacancies, this.nFreeHomes, ...this.jobsByKind],
+      totals: [this.nHouseholds, this.nPop, this.nWorkers, this.nUnemployed, this.satTotal, this.nVacancies, this.nFreeHomes, ...this.jobsByKind, ...this.pipeByKind],
       per: [...this.host.world.buildings.keys()].sort((a, b) => a - b).map((id) =>
-        [id, this.homeCap[id], this.occ[id], this.jobCap[id], this.filled[id], this.satSum[id], this.resN[id], this.access[id], this.kind[id]]),
+        [id, this.homeCap[id], this.occ[id], this.jobCap[id], this.filled[id], this.satSum[id], this.resN[id], this.access[id], this.kind[id], this.pipe[id], this.pipeKind[id]]),
       vac: Array.from(this.vacancies.a.subarray(0, this.vacancies.n)),
       free: Array.from(this.freeHomeList.a.subarray(0, this.freeHomeList.n)),
       grids: [this.workGrid, this.shopGrid].map((g) => g.cells.map((c) => [...c].sort((a, b) => a - b))),
@@ -841,9 +862,9 @@ export class Population {
     };
     const fresh = new Population(this.host, this.save());
     const after = {
-      totals: [fresh.nHouseholds, fresh.nPop, fresh.nWorkers, fresh.nUnemployed, fresh.satTotal, fresh.nVacancies, fresh.nFreeHomes, ...fresh.jobsByKind],
+      totals: [fresh.nHouseholds, fresh.nPop, fresh.nWorkers, fresh.nUnemployed, fresh.satTotal, fresh.nVacancies, fresh.nFreeHomes, ...fresh.jobsByKind, ...fresh.pipeByKind],
       per: [...this.host.world.buildings.keys()].sort((a, b) => a - b).map((id) =>
-        [id, fresh.homeCap[id], fresh.occ[id], fresh.jobCap[id], fresh.filled[id], fresh.satSum[id], fresh.resN[id], fresh.access[id], fresh.kind[id]]),
+        [id, fresh.homeCap[id], fresh.occ[id], fresh.jobCap[id], fresh.filled[id], fresh.satSum[id], fresh.resN[id], fresh.access[id], fresh.kind[id], fresh.pipe[id], fresh.pipeKind[id]]),
       vac: Array.from(fresh.vacancies.a.subarray(0, fresh.vacancies.n)),
       free: Array.from(fresh.freeHomeList.a.subarray(0, fresh.freeHomeList.n)),
       grids: [fresh.workGrid, fresh.shopGrid].map((g) => g.cells.map((c) => [...c].sort((a, b) => a - b))),

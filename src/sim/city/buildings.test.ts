@@ -127,6 +127,9 @@ describe('blocks fill completely (no stranded back tiles)', () => {
     const W = 46;
     const m = testWorld(blank(W, deep + 2), { x0: 96 });
     const sim = new Sim({ seed: 1, preset: 'plains', sandbox: true }, { world: m.w, tick: 0, rng: new Rng(11), speed: 1, money: 0 });
+    // Fixed demand: this is about how lots pack, not how much the town wants (with the real demand,
+    // which counts buildings under construction, a town without people builds few workplaces).
+    sim.env = new TestEnv();
     const ok = (c: Parameters<Sim['apply']>[0]) => expect(sim.apply(c)).toMatchObject({ ok: true });
     ok({ t: 'road.build', type: 'street', from: m.idx(0, 0), to: m.idx(W - 1, 0), mode: 'auto' });
     if (!opts.frontOnly) ok({ t: 'road.build', type: 'street', from: m.idx(0, deep + 1), to: m.idx(W - 1, deep + 1), mode: 'auto' });

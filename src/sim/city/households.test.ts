@@ -5,13 +5,14 @@ import { TICKS_PER_DAY } from '../clock';
 import type { Population } from './households';
 import { HState, type PopulationSave } from './populationState';
 import { Leg, Mode } from './trips';
-import { TownEnv, apply, emptySim, place, recordSpawns, runTo, street, town } from './testTown';
+import { TownEnv, apply, emptySim, place, recordSpawns, runTo, street, town, zonedTown } from './testTown';
 import { Rng } from '../rng';
 import type { Command } from '../protocol';
 import { Sim } from '../sim';
 import { SaveError } from '../save/migrate';
 import { Dir, MAP_W, tileIdx } from '../types';
 import { SHIFTS } from '../../content/population';
+import { BUILDING_BY_ID } from '../../content/buildings';
 import { ko } from '../../content/i18n/ko';
 import { en } from '../../content/i18n/en';
 
@@ -44,6 +45,60 @@ describe('jobs and demand (plan Task 17 step 1)', () => {
     expect(working.population.demand.res).toBeGreaterThan(res.at(-1)! + 0.3);
     expect(jobless.env.demand('res')).toBe(p.demand.res); // what growth reads
   });
+
+  test('capacity under construction counts: jobs and free homes the demand sees include buildings being built, at their level\'s capacity (17A ruling, amends §D)', () => {
+    const t = town({ homes: 4, works: ['ind.2x2.1'] });
+    const { sim } = t;
+    const p = sim.population;
+    const before = { ...p.demandInputs(), jobs: { ...p.demandInputs().jobs } };
+    const underway = (def: string, x: number, z: number, rot: Dir) => {
+      const b = place(sim, def, x, z, rot);
+      sim.rec.setBuilding({ ...b, state: 'building', progress: 0 });
+      sim.city.flush();
+      return b.id;
+    };
+    const work = underway('ind.3x2.1', t.x1 - 4, t.zb + 1, Dir.N); // 22 jobs
+    const home = underway('res.low.2x2.1', t.x1 - 3, t.za - 2, Dir.S); // 3 households
+    let i = p.demandInputs();
+    expect(i.jobs.ind).toBe(before.jobs.ind + 22);
+    expect(i.freeHomes).toBe(before.freeHomes + 3);
+    // Not jobs or homes yet: nobody works or lives there, and the counts shown stay as they were.
+    expect(p.jobs).toBe(before.jobs.com + before.jobs.ind + before.jobs.off);
+    expect(i.vacancies).toBe(before.vacancies);
+    expect(p.freeHomes()).toBe(before.freeHomes);
+    // Done: the same capacity, now active (counted once).
+    for (const id of [work, home]) sim.rec.setBuilding({ ...sim.world.buildings.get(id)!, state: 'active', progress: 1 });
+    sim.city.flush();
+    i = p.demandInputs();
+    expect(i.jobs.ind).toBe(before.jobs.ind + 22);
+    expect(i.freeHomes).toBe(before.freeHomes + 3);
+    expect(p.jobs).toBe(before.jobs.com + before.jobs.ind + before.jobs.off + 22);
+    expect(p.checkInvariants()).toEqual([]);
+  });
+
+  test.each([1, 2, 3])('an empty zoned town grows for 10 days (seed %i): jobs follow the workers, and no workplace is abandoned for want of staff', (seed) => {
+    const { sim } = zonedTown(seed);
+    const p = sim.population;
+    const cap = (what: 'households' | 'jobs') => {
+      let n = 0;
+      for (const b of sim.world.buildings.values()) if (b.state === 'active') n += BUILDING_BY_ID.get(b.def)?.[what] ?? 0;
+      return n;
+    };
+    const rows = ['day  jobs  workers  unemployed  homes  households'];
+    for (let day = 1; day <= 10; day++) {
+      for (let i = 0; i < TICKS_PER_DAY; i++) sim.step();
+      sim.takeEvents();
+      const idle = [...sim.world.buildings.values()].filter((b) => b.state === 'abandoned' && (BUILDING_BY_ID.get(b.def)?.jobs ?? 0) > 0);
+      expect(idle.map((b) => b.id), `day ${day}`).toEqual([]);
+      rows.push([day, p.jobs, p.workers, p.unemployed(), cap('households'), p.households].map((v) => String(v).padStart(5)).join('  '));
+    }
+    if (process.env.POP_REPORT) process.stdout.write(`zoned town, seed ${seed}\n${rows.join('\n')}\n`);
+    expect(p.households).toBeGreaterThan(150);
+    expect(p.jobs).toBeGreaterThan(200);
+    expect(p.jobs).toBeLessThan(cap('jobs') + 1);
+    expect(p.unemployed()).toBeLessThan(0.1 * p.workers);
+    expect(p.checkInvariants()).toEqual([]);
+  }, 60_000);
 
   test('a bulldozed workplace: its workers look for work again and find it', () => {
     const t = town({ homes: 30, works: ['ind.2x2.1', 'ind.2x2.1', 'ind.2x2.1', 'ind.2x2.1', 'ind.2x2.1'] });

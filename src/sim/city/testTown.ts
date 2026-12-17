@@ -3,7 +3,7 @@
 import { Sim } from '../sim';
 import { Rng } from '../rng';
 import { World } from '../world';
-import { Dir, PARCEL_COUNT, tileIdx, type Building } from '../types';
+import { Dir, PARCEL_COUNT, Zone, tileIdx, type Building } from '../types';
 import type { Command } from '../protocol';
 import { TICKS_PER_DAY } from '../clock';
 import { BUILDING_BY_ID } from '../../content/buildings';
@@ -128,6 +128,29 @@ export function town(o: TownOptions): Town {
     for (const id of homes) for (let n = BUILDING_BY_ID.get(sim.world.buildings.get(id)!.def)!.households; n > 0; n--) sim.population.addResident(id);
   }
   return { sim, homes, works, za, zb, x0, x1 };
+}
+
+/**
+ * An empty zoned town that grows by itself: the outside connection down to street A (z = 20,
+ * x 10–70), street B (z = 40) and streets between them every 20 tiles; low-density homes zoned
+ * 4 deep on both sides of A, commerce 2 deep north of B and industry 2 deep south of B on its
+ * western half. With TownEnv (power and water everywhere, land value 0) the zones hold about 210
+ * households (about 300 workers) and 410 jobs, so growth, not the zoning, decides the balance.
+ */
+export function zonedTown(seed = 1): { sim: Sim; x0: number; x1: number; za: number; zb: number } {
+  const sim = emptySim(seed);
+  const x0 = 10, x1 = 70, za = 20, zb = 40;
+  sim.world.entry = { idx: tileIdx(x0, 0), dir: Dir.S, length: 0 };
+  street(sim, x0, 0, x0, za);
+  street(sim, x0, za, x1, za);
+  street(sim, x0, zb, x1, zb);
+  for (let x = x0; x <= x1; x += 20) street(sim, x, za, x, zb);
+  apply(sim, { t: 'zone.paint', zone: Zone.ResLow, x0: x0 + 1, z0: za - 4, x1: x1 - 1, z1: za - 1 });
+  apply(sim, { t: 'zone.paint', zone: Zone.ResLow, x0: x0 + 1, z0: za + 1, x1: x1 - 1, z1: za + 4 });
+  apply(sim, { t: 'zone.paint', zone: Zone.ComLow, x0: x0 + 1, z0: zb - 2, x1: x0 + 29, z1: zb - 1 });
+  apply(sim, { t: 'zone.paint', zone: Zone.Industry, x0: x0 + 1, z0: zb + 1, x1: x0 + 29, z1: zb + 2 });
+  sim.history.clear();
+  return { sim, x0, x1, za, zb };
 }
 
 /** Steps until the clock shows `minute` of `day` (it must lie ahead). */

@@ -6,6 +6,9 @@
 // same smoothing and pioneer floor. It gates and paces moving in; the bars, CityEnv.demand and growth
 // use `res`. (With the free-homes term in the gate, homes built during the pioneer phase kept
 // residential demand below 0 for good and nobody moved in any more.)
+// 17A ruling (fix round 1, amends §D): J_k and H_free include the capacity of buildings under
+// construction (their def's jobs and homes), so demand sees what is already being built; without it
+// all job land was built on day 1 and then abandoned for want of staff.
 import { Zone } from '../types';
 import { DEMAND } from '../../content/population';
 
@@ -16,9 +19,9 @@ export interface DemandInputs {
   unemployed: number;
   /** Vacant jobs in active workplaces. */
   vacancies: number;
-  /** Job capacity of active workplaces by kind. */
+  /** Job capacity of active workplaces by kind, plus that of workplaces under construction (17A ruling). */
   jobs: { com: number; ind: number; off: number };
-  /** Free household slots in active homes (moving-in households hold theirs). */
+  /** Free household slots in active homes (moving-in households hold theirs), plus the slots of homes under construction (17A ruling). */
   freeHomes: number;
   /** Resident households and their members. */
   households: number;
