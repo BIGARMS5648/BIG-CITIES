@@ -158,6 +158,29 @@ describe('roadPlacements: structures', () => {
     }
   });
 
+  test('piers reach the floor and no segment is buried below it', () => {
+    // River bridges one and two levels up (floor: the bed − pillarBelowWater).
+    for (const map of ['11~~~~~11', '22~~~~~22']) {
+      const m = testWorld(map);
+      build(m, [0, 0], [8, 0]);
+      const floorOf = (x: number) => (m.w.water[m.idx(x, 0)] ? -ROAD_LOOK.pillarBelowWater : 0);
+      for (let x = 0; x < 9; x++) {
+        const piers = all(m).filter((p) => p.id === ROAD_FURNITURE.pillar.model && Math.floor(p.x) === m.x0 + x);
+        if (!piers.length) continue;
+        const floor = floorOf(x);
+        const deckOrigin = Math.max(...piers.map((p) => p.y)) + ROAD_LOOK.pillarStep;
+        const lowest = Math.min(...piers.map((p) => p.y));
+        expect(lowest, `x ${x}`).toBeLessThanOrEqual(floor + 1e-9); // reaches the floor
+        expect(lowest + ROAD_LOOK.pillarStep, `x ${x}`).toBeGreaterThan(floor + ROAD_LOOK.lift + 1e-6); // not buried (beyond the z-fight lift)
+        expect(deckOrigin).toBeGreaterThan(floor);
+      }
+    }
+    // A deck whose frame already stands on the ground needs no pier at all.
+    const low = testWorld('.........\n.........');
+    build(low, [0, 0], [8, 0], 'street', 'elevated');
+    expect(all(low).filter((q) => q.id === ROAD_FURNITURE.pillar.model && q.y + ROAD_LOOK.pillarStep <= ROAD_LOOK.lift + 1e-6)).toEqual([]);
+  });
+
   test('no pier on a tile that holds another road; elevated ramps stand on an embankment', () => {
     const m = testWorld('.........\n.........\n.........');
     build(m, [4, 0], [4, 2]); // a street N–S under the elevated road

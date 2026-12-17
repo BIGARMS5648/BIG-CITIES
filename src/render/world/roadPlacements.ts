@@ -87,7 +87,8 @@ function piers(w: World, p: RoadPiece, key: number, frameY: number, ground: numb
   }
   if (!end && along % ROAD_LOOK.pillarEvery !== 0) return;
   const floor = w.water[p.idx] !== Water.None ? ground - ROAD_LOOK.pillarBelowWater : ground;
-  const n = Math.ceil((frameY - floor) / ROAD_LOOK.pillarStep - 1e-3);
+  // The frame's own origin carries the z-fight lift: a deck whose frame stands on the floor needs none.
+  const n = Math.ceil((frameY - ROAD_LOOK.lift - floor) / ROAD_LOOK.pillarStep - 1e-3);
   const x = tileX(p.idx) + 0.5, z = tileZ(p.idx) + 0.5;
   for (let i = 1; i <= n; i++) out.push({ id: ROAD_FURNITURE.pillar.model, x, y: frameY - i * ROAD_LOOK.pillarStep, z, rotY: 0, scale: 1 });
 }
