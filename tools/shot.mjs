@@ -1,6 +1,8 @@
 // Screenshot of a scene: npm run shot -- <scene> [--quality low|medium|high|ultra] [--pose <name>] [--res 0.5]
-//                                          [--size 1600x900] [--out <file>] [--dominant]
+//                                          [--size 1600x900] [--out <file>] [--dominant] [--then-quality <tier>]
 //                                          [--query "k=v&k2=v2"] [--wait <global>]
+// --then-quality switches the tier at runtime (renderer.setQuality) after the first frame and
+// waits two frames before the shot.
 // Builds dist/ when it is missing or older than the sources, serves it with `vite preview` on a free
 // port, opens `?scene=<scene>` (plus the --query parameters) in headless Chromium, waits for
 // window.__ready (and, with --wait, until window[<global>] is set, which it prints), saves
@@ -13,7 +15,7 @@ import { dominantColor } from './dominant.mjs';
 import { root, startPreview } from './lib/preview.mjs';
 
 function parseArgs(argv) {
-  const opts = { scene: null, quality: 'high', pose: null, res: null, size: [1600, 900], out: null, dominant: false, query: null, wait: null };
+  const opts = { scene: null, quality: 'high', pose: null, res: null, size: [1600, 900], out: null, dominant: false, query: null, wait: null, thenQuality: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -28,6 +30,7 @@ function parseArgs(argv) {
     else if (a === '--dominant') opts.dominant = true;
     else if (a === '--query') opts.query = next();
     else if (a === '--wait') opts.wait = next();
+    else if (a === '--then-quality') opts.thenQuality = next();
     else if (a === '--size') {
       const m = /^(\d+)x(\d+)$/.exec(next());
       if (!m) throw new Error('--size must look like 1600x900');
@@ -37,7 +40,8 @@ function parseArgs(argv) {
     else throw new Error(`unexpected argument ${a}`);
   }
   if (!opts.scene) throw new Error('usage: npm run shot -- <scene> [--quality q] [--pose p] [--size WxH] [--out file]');
-  if (!['low', 'medium', 'high', 'ultra'].includes(opts.quality)) throw new Error(`unknown quality ${opts.quality}`);
+  for (const q of [opts.quality, opts.thenQuality ?? opts.quality])
+    if (!['low', 'medium', 'high', 'ultra'].includes(q)) throw new Error(`unknown quality ${q}`);
   return opts;
 }
 
@@ -81,6 +85,13 @@ async function main() {
       failed,
     ]);
     if (await page.evaluate(() => document.querySelector('.unsupported') !== null)) problems.push('WebGL2 is not available');
+    else if (opts.thenQuality) {
+      await page.evaluate(async (tier) => {
+        window.__setQuality(tier);
+        for (let i = 0; i < 2; i++) await new Promise((res) => requestAnimationFrame(res));
+      }, opts.thenQuality);
+      console.log(`shot: switched to ${opts.thenQuality}`);
+    }
     if (opts.wait) {
       await Promise.race([page.waitForFunction((g) => window[g] !== undefined, opts.wait, { timeout: 60000, polling: 100 }), failed]);
       console.log(`shot: ${opts.wait} ${JSON.stringify(await page.evaluate((g) => window[g], opts.wait))}`);

@@ -1,5 +1,6 @@
-// Post-processing chain: RenderPass → GTAOPass (contact shading, 'high'+) → UnrealBloomPass (gentle,
-// 'medium'+) → OutputPass (AgX tone mapping + sRGB) → SMAAPass. 'low' renders without this chain.
+// Render chain of every quality tier: RenderPass into a (multisampled where the tier asks) half-float
+// target → GTAOPass (contact shading, 'high'+) → UnrealBloomPass (gentle, 'medium'+) → OutputPass
+// (AgX tone mapping + sRGB) → SMAAPass ('medium'+). 'low' is RenderPass (4× MSAA) → OutputPass.
 import {
   DepthTexture, HalfFloatType, type PerspectiveCamera, type Scene, ShaderChunk, Vector2, type WebGLRenderer, WebGLRenderTarget,
 } from 'three';
@@ -32,10 +33,26 @@ export function installAgxLook(): void {
   );
 }
 
+/** Pass names of a tier's chain, in order. */
+export type PostPassId = 'render' | 'ao' | 'bloom' | 'output' | 'smaa';
+
+export function postPasses(q: QualitySettings): PostPassId[] {
+  const out: PostPassId[] = ['render'];
+  if (q.ao) out.push('ao');
+  if (q.bloom) out.push('bloom');
+  out.push('output');
+  if (q.smaa) out.push('smaa');
+  return out;
+}
+
 export class PostChain {
+  /** The passes this chain runs. */
+  readonly passes: readonly PostPassId[];
+
   private readonly composer: EffectComposer;
   private readonly gtao: GTAOPass | null = null;
   private readonly bloom: UnrealBloomPass | null = null;
+  private wasDisposed = false;
 
   constructor(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, q: QualitySettings) {
     const size = renderer.getDrawingBufferSize(new Vector2());
@@ -45,6 +62,7 @@ export class PostChain {
       type: HalfFloatType, samples: q.samples, depthBuffer: true,
       depthTexture: q.ao ? new DepthTexture(size.x, size.y) : null,
     });
+    this.passes = postPasses(q);
     this.composer = new EffectComposer(renderer, target);
     this.composer.addPass(new RenderPass(scene, camera));
     if (q.ao) {
@@ -62,7 +80,7 @@ export class PostChain {
       this.composer.addPass(this.bloom);
     }
     this.composer.addPass(new OutputPass());
-    this.composer.addPass(new SMAAPass());
+    if (q.smaa) this.composer.addPass(new SMAAPass());
   }
 
   /** Called with the canvas size in CSS pixels and the pixel ratio in use. */
@@ -85,8 +103,31 @@ export class PostChain {
     this.composer.render(dt);
   }
 
+  /** MSAA samples of the scene targets (both ping-pong buffers). */
+  get samples(): number {
+    return Math.min(this.composer.renderTarget1.samples, this.composer.renderTarget2.samples);
+  }
+
+  /** Constructor names of the composer's passes (for tests and debugging). */
+  get passTypes(): string[] {
+    return this.composer.passes.map((p) => p.constructor.name);
+  }
+
+  get disposed(): boolean {
+    return this.wasDisposed;
+  }
+
   dispose(): void {
+    this.wasDisposed = true;
     for (const p of this.composer.passes) p.dispose();
     this.composer.dispose();
   }
+}
+
+/** Replaces a chain by the one for tier `q` (the old one is disposed first; render targets are freed). */
+export function switchPostChain(
+  old: PostChain | null, renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, q: QualitySettings,
+): PostChain {
+  old?.dispose();
+  return new PostChain(renderer, scene, camera, q);
 }

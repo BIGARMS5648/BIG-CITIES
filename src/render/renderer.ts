@@ -17,7 +17,7 @@ import type { World } from '../sim/world';
 import { CAMERA_FOV, CameraRig, viewRay } from './camera';
 import { Lighting } from './lighting';
 import { pickHeightfield } from './picking';
-import { PostChain, installAgxLook } from './post';
+import { type PostChain, installAgxLook, switchPostChain } from './post';
 import { DEFAULT_QUALITY, QUALITY, type QualityId } from './quality';
 import { TERRAIN_KITS, TerrainLayer, createTerrainKit } from './terrain/chunks';
 import { type SharedUniforms, advanceTime, createSharedUniforms, patchOwnership } from './terrain/ownership';
@@ -120,12 +120,9 @@ export class Renderer {
     private readonly world: World,
     opts: { quality?: QualityId } = {},
   ) {
-    // Backbuffer MSAA only for tiers that draw straight to the canvas ('low'); the post tiers render into
-    // the composer's targets and use SMAA, so a multisampled backbuffer would be wasted memory. The
-    // context is created once: switching to/from 'low' at runtime keeps the start-up choice.
-    this.gl = new WebGLRenderer({
-      canvas, antialias: !QUALITY[opts.quality ?? DEFAULT_QUALITY].post, powerPreference: 'high-performance', stencil: false,
-    });
+    // Every tier renders through PostChain (its own multisampled target and/or SMAA), so the canvas is
+    // never multisampled and the tier can change at runtime without a new context.
+    this.gl = new WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     this.gl.outputColorSpace = SRGBColorSpace;
     installAgxLook(); // patches the global ShaderChunk once (idempotent); every CustomToneMapping material in the page gets this look
     this.gl.toneMapping = CustomToneMapping; // AgX + look, see post.ts
@@ -181,14 +178,10 @@ export class Renderer {
     const s = QUALITY[q];
     this.lighting.setShadows(s.shadowMapSize, s.shadowRadius);
     this.gl.shadowMap.enabled = s.shadowMapSize > 0;
-    this.post?.dispose();
-    this.post = null;
     this.size.pr = 0; // force a resize (pixel ratio may change)
     this.resize();
-    if (s.post) {
-      this.post = new PostChain(this.gl, this.scene, this.view, s);
-      this.post.setSize(this.size.w, this.size.h, this.size.pr);
-    }
+    this.post = switchPostChain(this.post, this.gl, this.scene, this.view, s);
+    this.post.setSize(this.size.w, this.size.h, this.size.pr);
     // Shadow on/off changes shader variants.
     this.worldMaterial.needsUpdate = true;
     this.terrain.waterMaterial.needsUpdate = true;

@@ -1,5 +1,7 @@
-// Quality tiers. Defaults to 'high'. 'low' is meant for integrated graphics: no post-processing,
-// a small shadow map and an optional reduced render resolution (Renderer.setResolutionScale).
+// Quality tiers. Defaults to 'high'. 'low' is meant for integrated graphics: a plain multisampled
+// scene pass (no SMAA, AO or bloom), a small shadow map and an optional reduced render resolution
+// (Renderer.setResolutionScale). Every tier renders through the same chain (post.ts), so the tier
+// can change at runtime with the right antialiasing; the canvas itself is never multisampled.
 export type QualityId = 'low' | 'medium' | 'high' | 'ultra';
 
 export const QUALITY_IDS: readonly QualityId[] = ['low', 'medium', 'high', 'ultra'];
@@ -12,21 +14,21 @@ export interface QualitySettings {
   shadowMapSize: number;
   /** PCF filter radius in shadow-map texels (soft edges). */
   shadowRadius: number;
-  /** Post-processing chain (EffectComposer). Without it the canvas' own MSAA antialiases. */
-  post: boolean;
+  /** SMAA edge antialiasing at the end of the chain. */
+  smaa: boolean;
   /** Ground contact shading (GTAOPass). */
   ao: boolean;
   /** Gentle bloom (UnrealBloomPass). */
   bloom: boolean;
-  /** MSAA samples of the composer's scene target (0 = off; SMAA runs either way). */
+  /** MSAA samples of the scene target (0 = off). */
   samples: number;
 }
 
 export const QUALITY: Readonly<Record<QualityId, QualitySettings>> = {
-  low: { maxPixelRatio: 1, shadowMapSize: 1024, shadowRadius: 2, post: false, ao: false, bloom: false, samples: 0 },
-  medium: { maxPixelRatio: 1.5, shadowMapSize: 2048, shadowRadius: 3, post: true, ao: false, bloom: true, samples: 0 },
-  high: { maxPixelRatio: 2, shadowMapSize: 2048, shadowRadius: 3, post: true, ao: true, bloom: true, samples: 0 },
-  ultra: { maxPixelRatio: 2, shadowMapSize: 4096, shadowRadius: 4, post: true, ao: true, bloom: true, samples: 4 },
+  low: { maxPixelRatio: 1, shadowMapSize: 1024, shadowRadius: 2, smaa: false, ao: false, bloom: false, samples: 4 },
+  medium: { maxPixelRatio: 1.5, shadowMapSize: 2048, shadowRadius: 3, smaa: true, ao: false, bloom: true, samples: 0 },
+  high: { maxPixelRatio: 2, shadowMapSize: 2048, shadowRadius: 3, smaa: true, ao: true, bloom: true, samples: 0 },
+  ultra: { maxPixelRatio: 2, shadowMapSize: 4096, shadowRadius: 4, smaa: true, ao: true, bloom: true, samples: 4 },
 };
 
 /** Parses a quality name (e.g. from `?quality=`); unknown or missing values give the default. */

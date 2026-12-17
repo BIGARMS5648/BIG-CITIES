@@ -1,6 +1,7 @@
 // Scene registry for development and screenshot scenes (`?scene=<name>`), and the frame loop that
 // runs them. A scene builds its World and Renderer; runScene attaches camera input, drives the loop
-// and publishes `window.__ready` (after the first complete frame) and `window.__stats`. A scene that
+// and publishes `window.__ready` (after the first complete frame), `window.__stats` and
+// `window.__setQuality` (runtime tier switch, used by `npm run shot -- --then-quality`). A scene that
 // runs a whole game (`ownsLoop`) drives its own loop, camera input and globals instead.
 import { createAssetStore, type AssetStore } from '../assets/store';
 import { gradeAssets } from '../render/gradedAssets';
@@ -53,6 +54,7 @@ declare global {
     __ready?: boolean;
     __stats?: RenderStats;
     __game?: Game;
+    __setQuality?: (q: QualityId) => void;
   }
 }
 
@@ -95,6 +97,7 @@ export async function runScene(name: string, ctx: SceneContext): Promise<Running
     win.__stats = renderer.getStats();
     if (first) {
       first = false;
+      win.__setQuality = (q) => renderer.setQuality(q);
       win.__ready = true;
       ctx.onFirstFrame?.();
     }
