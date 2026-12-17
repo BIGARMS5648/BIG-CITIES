@@ -4,15 +4,11 @@
 // port, opens `?scene=<scene>` in headless Chromium, waits for window.__ready, saves
 // .shots/<scene>[-<pose>].png (or --out) and prints window.__stats. Exits 1 on any console error
 // or page error. The preview server it started is always stopped.
-import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { dominantColor } from './dominant.mjs';
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { root, startPreview } from './lib/preview.mjs';
 
 function parseArgs(argv) {
   const opts = { scene: null, quality: 'high', pose: null, res: null, size: [1600, 900], out: null, dominant: false };
@@ -41,70 +37,14 @@ function parseArgs(argv) {
   return opts;
 }
 
-/** Newest modification time under a path (files only). */
-function newest(p) {
-  if (!fs.existsSync(p)) return 0;
-  const st = fs.statSync(p);
-  if (!st.isDirectory()) return st.mtimeMs;
-  let t = 0;
-  for (const e of fs.readdirSync(p)) t = Math.max(t, newest(path.join(p, e)));
-  return t;
-}
-
-function ensureBuild() {
-  const built = fs.existsSync(path.join(root, 'dist', 'index.html')) ? newest(path.join(root, 'dist')) : 0;
-  // Everything that ends up in dist/: sources, served assets, build config and tooling.
-  const inputs = ['src', 'public', 'index.html', 'vite.config.ts', 'package.json', 'tools'];
-  const sources = Math.max(...inputs.map((p) => newest(path.join(root, p))));
-  if (built && built >= sources) return;
-  console.log('shot: building dist/ ...');
-  const r = spawnSync(process.execPath, [path.join(root, 'node_modules/vite/bin/vite.js'), 'build', '--logLevel', 'warn'], { cwd: root, stdio: 'inherit' });
-  if (r.status !== 0) throw new Error('vite build failed');
-}
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const s = net.createServer();
-    s.once('error', reject);
-    s.listen(0, '127.0.0.1', () => {
-      const { port } = s.address();
-      s.close(() => resolve(port));
-    });
-  });
-}
-
-async function waitForServer(url, child, timeoutMs = 30000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (child.exitCode !== null) throw new Error(`vite preview exited with code ${child.exitCode}`);
-    try {
-      const res = await fetch(url);
-      if (res.ok) return;
-    } catch {
-      /* not up yet */
-    }
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  throw new Error('vite preview did not start in time');
-}
-
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  ensureBuild();
-  const port = await freePort();
-  const server = spawn(
-    process.execPath,
-    [path.join(root, 'node_modules/vite/bin/vite.js'), 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
-    { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] },
-  );
-  let serverErr = '';
-  server.stderr.on('data', (d) => (serverErr += d));
+  const server = await startPreview();
   let browser = null;
   const problems = [];
   const warnings = [];
   try {
-    const base = `http://127.0.0.1:${port}/`;
-    await waitForServer(base, server);
+    const base = server.base;
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: opts.size[0], height: opts.size[1] } });
     page.on('console', (m) => {
@@ -135,12 +75,11 @@ async function main() {
     for (const w of warnings) console.log(`shot: console warning: ${w}`);
   } finally {
     await browser?.close().catch(() => {});
-    if (server.exitCode === null) server.kill('SIGTERM');
-    await new Promise((r) => (server.exitCode !== null ? r() : server.once('exit', r)));
+    await server.stop();
   }
   if (problems.length) {
     for (const p of problems) console.error(`shot: ${p}`);
-    if (serverErr.trim()) console.error(serverErr.trim());
+    if (server.stderr().trim()) console.error(server.stderr().trim());
     process.exitCode = 1;
   }
 }

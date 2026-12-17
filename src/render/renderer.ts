@@ -127,7 +127,7 @@ export class Renderer {
       canvas, antialias: !QUALITY[opts.quality ?? DEFAULT_QUALITY].post, powerPreference: 'high-performance', stencil: false,
     });
     this.gl.outputColorSpace = SRGBColorSpace;
-    installAgxLook();
+    installAgxLook(); // patches the global ShaderChunk once (idempotent); every CustomToneMapping material in the page gets this look
     this.gl.toneMapping = CustomToneMapping; // AgX + look, see post.ts
     this.gl.toneMappingExposure = 1.0;
     this.gl.shadowMap.enabled = true;
