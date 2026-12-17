@@ -8,7 +8,10 @@
 // - the city step (growth step + the households' daily checks and the demand) ≤ 1 ms on average on
 //   both days;
 // - the household and worker columns are not reallocated while the city runs.
-// Numbers: POP_PERF=1 npx vitest run src/sim/city/population.perf.test.ts.
+// Numbers: POP_PERF=1 npx vitest run src/sim/city/population.perf.test.ts. Besides the guarded
+// numbers it reports the traffic (17A fix round 1): spawn calls and the share answered SPAWN_BUSY,
+// the vehicle step time over the peak and around the most vehicles, and the congestion ratios of
+// the car commutes (each trip, and the households' daily means).
 import { describe, expect, test } from 'vitest';
 import { Sim } from '../sim';
 import { Rng } from '../rng';
@@ -18,6 +21,9 @@ import { World } from '../world';
 import { LoadMeter } from '../../testing/perfGuard';
 import { TownEnv, place, street } from './testTown';
 import { timeOfDay } from './trips';
+import { HState } from './populationState';
+import { SPAWN_BUSY } from '../traffic/types';
+import { SATISFACTION } from '../../content/population';
 
 /** Day 2, 05:30: before the first shift leaves (tick 0 is day 1, 08:00). */
 const T0 = TICKS_PER_DAY - (8 * 60 - (5 * 60 + 30)) * 4;
@@ -62,7 +68,20 @@ interface DayNumbers {
   tripMsPeak: number; tripMsDay: number; tripMsMax: number; cityMsAvg: number; cityMsMax: number;
   searches: number; spawned: number; walked: number; failed: number; failedStarts: number; busy: number; congested: number; peakVehicles: number;
   replanned: number;
+  /** Spawn calls; the share answered SPAWN_BUSY. */
+  spawnCalls: number; busyShare: number;
+  /** Vehicle step (Traffic.step) per tick: mean over the peak hours, over the 120 ticks up to the most vehicles, the worst tick. */
+  trafficMsPeak: number; trafficMsAtMost: number; trafficMsMax: number;
+  /** Congestion ratios of the day's car commutes (p10, p50, p90, p99, share over 1.3) and of the households' means after it. */
+  ratioTrips: number[]; ratioHouseholds: number[];
   factor: number;
+}
+
+/** p10, p50, p90, p99 of `a` and the share of it over `over`. */
+function spread(a: number[], over: number): number[] {
+  a.sort((x, y) => x - y);
+  const q = (f: number) => a.length ? a[Math.min(a.length - 1, Math.floor(f * a.length))] : 0;
+  return [q(0.1), q(0.5), q(0.9), q(0.99), a.length ? a.filter((r) => r > over).length / a.length : 0];
 }
 
 /** Runs one game day of `sim`, timing the trip work per tick and the city step. */
@@ -74,6 +93,14 @@ function runDay(sim: Sim): DayNumbers {
   pop.stepTrips = () => { const t = performance.now(); stepTrips(); tripMs = performance.now() - t; };
   sim.city.step = () => { const t = performance.now(); cityStep(); cityMs = performance.now() - t; };
   pop.step = () => { const t = performance.now(); popStep(); cityMs += performance.now() - t; };
+  let trafficMs = 0, spawnCalls = 0, busyAnswers = 0;
+  const traffic = sim.traffic, trafficStep = traffic.step.bind(traffic), spawn = traffic.spawn.bind(traffic), addRatio = p.addRatio.bind(p);
+  traffic.step = () => { const t = performance.now(); trafficStep(); trafficMs = performance.now() - t; };
+  traffic.spawn = (spec) => { const id = spawn(spec); spawnCalls++; if (id === SPAWN_BUSY) busyAnswers++; return id; };
+  const ratioTrips: number[] = [];
+  p.addRatio = (h, r) => { ratioTrips.push(r); addRatio(h, r); };
+  const recent = new Float64Array(120);
+  let trafficPeakSum = 0, trafficMax = 0, trafficAtMost = 0;
   const load = new LoadMeter();
   load.sample();
   const fs = () => Object.values(p.stats.failedStarts).reduce((a, b) => a + b, 0);
@@ -85,23 +112,32 @@ function runDay(sim: Sim): DayNumbers {
     const tod = timeOfDay(sim.clock.tick);
     daySum += tripMs;
     if (tripMs > dayMax) dayMax = tripMs;
-    if (tod >= PEAK[0] && tod < PEAK[1]) { peakSum += tripMs; peakN++; }
+    if (tod >= PEAK[0] && tod < PEAK[1]) { peakSum += tripMs; peakN++; trafficPeakSum += trafficMs; }
     if (cityMs >= 0) { citySum += cityMs; cityN++; if (cityMs > cityMax) cityMax = cityMs; }
-    if (sim.traffic.count > peakVehicles) peakVehicles = sim.traffic.count;
+    recent[i % recent.length] = trafficMs;
+    if (trafficMs > trafficMax) trafficMax = trafficMs;
+    if (sim.traffic.count > peakVehicles) { peakVehicles = sim.traffic.count; trafficAtMost = recent.reduce((a, b) => a + b, 0) / Math.min(i + 1, recent.length); }
     if (i % 240 === 239) load.sample();
   }
   load.sample();
   pop.stepTrips = stepTrips; pop.step = popStep; sim.city.step = cityStep;
+  traffic.step = trafficStep; traffic.spawn = spawn; p.addRatio = addRatio;
+  const means: number[] = [];
+  for (let h = 0; h < p.hwm; h++) if (p.hh.state[h] === HState.Resident && p.hh.ratioMean[h] > 0) means.push(p.hh.ratioMean[h]);
   const s = p.stats;
   return {
     tripMsPeak: peakSum / peakN, tripMsDay: daySum / TICKS_PER_DAY, tripMsMax: dayMax, cityMsAvg: citySum / cityN, cityMsMax: cityMax,
     searches: p.routes.searches - searches0, spawned: s.spawned - s0.spawned, walked: s.walked - s0.walked, failed: s.failed - s0.failed,
     failedStarts: fs() - fs0, replanned: s.replanned - s0.replanned,
-    busy: s.busy - s0.busy, congested: s.congested - s0.congested, peakVehicles, factor: load.factor(),
+    busy: s.busy - s0.busy, congested: s.congested - s0.congested, peakVehicles,
+    spawnCalls, busyShare: spawnCalls ? busyAnswers / spawnCalls : 0,
+    trafficMsPeak: trafficPeakSum / peakN, trafficMsAtMost: trafficAtMost, trafficMsMax: trafficMax,
+    ratioTrips: spread(ratioTrips, SATISFACTION.congestionFree), ratioHouseholds: spread(means, SATISFACTION.congestionFree),
+    factor: load.factor(),
   };
 }
 
-const round = (o: DayNumbers) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, +v.toFixed(3)]));
+const round = (o: DayNumbers) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Array.isArray(v) ? v.map((x) => +x.toFixed(3)) : +v.toFixed(3)]));
 
 describe('population performance', () => {
   test('6,000 buildings, 20,000 households: trip work ≤ 1 ms per tick at the warm morning peak (≤ 3 ms cold), city step ≤ 1 ms', () => {
