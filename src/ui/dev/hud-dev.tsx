@@ -65,5 +65,5 @@ img.src = backdropUrl;
 img.alt = '';
 document.body.prepend(img);
 
-mountUI(document.getElementById('app') as HTMLElement, game, screen.ui);
+mountUI(document.getElementById('app') as HTMLElement, game, { setup: screen.ui });
 Object.assign(window, { __hud: { game, log, ready: true } });

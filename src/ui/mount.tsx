@@ -15,6 +15,7 @@ import { MainMenu } from './screens/MainMenu';
 import { NewGame } from './screens/NewGame';
 import { PauseMenu } from './screens/PauseMenu';
 import { closeModal, createUiState, openModal, say, togglePause, UiContext, useUi, type UiState } from './state';
+import { setThumbAtlas, type ThumbAtlas } from './hud/Thumb';
 import './kit/kit.css';
 import './hud.css';
 import './hud/hud-bars.css';
@@ -95,14 +96,21 @@ function onShortcut(e: KeyboardEvent, game: UiGame, ui: UiState): void {
   }
 }
 
+export interface MountOptions {
+  setup?: (ui: UiState) => void;
+  thumbs?: ThumbAtlas | null;
+}
+
 /**
  * Renders the UI for `game` into `root` and listens for shortcuts. Applies the UI-side settings
  * (language, UI size); everything else in the settings is the game's to apply.
- * `setup` may adjust the fresh UI state first (the dev page opens panels with it).
+ * Options: `setup` may adjust the fresh UI state first (the dev page opens panels with it);
+ * `thumbs` is the build-menu thumbnail atlas, when the asset index declares one (none: icons).
  */
-export function mountUI(root: HTMLElement, game: UiGame, setup?: (ui: UiState) => void): () => void {
+export function mountUI(root: HTMLElement, game: UiGame, opts: MountOptions = {}): () => void {
   const ui = createUiState();
-  setup?.(ui);
+  opts.setup?.(ui);
+  setThumbAtlas(opts.thumbs ?? null);
   const stopSettings = effect(() => {
     const s = game.settings.value;
     if (locale.peek() !== s.locale) setLocale(s.locale);
