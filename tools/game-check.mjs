@@ -18,11 +18,18 @@
 //   m. hiding the tab after ticking: paused, and an autosave slot appears
 //   n. the saved thumbnail is a 320x180 JPEG that is not one flat colour (saved to .shots/game-check-thumb.jpg)
 //   o. the main-thread cost of one save of the default valley game (reported; bounded at quality=low in a small window)
+//   p. the build tools with the real mouse (window.__game.tools, tiles found on the running map): a street
+//      dragged (hint with the cost, white preview drawn, built on release: mirror and hash change, the road
+//      drawn), a refused drag (red, the simulation's refusal key, nothing built), a right click cancelling a
+//      drag, a roundabout placed, junction control cycling, a bulldoze rectangle, Esc twice; screenshots
+//      in .shots/game-check-tools-<moment>.png
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { PNG } from 'pngjs';
+import { countDraws, dragTiles, drawn, findRoundabout, findRuns, frames, piecesAt, resetDrawn, tileOnScreen } from './lib/game-tools.mjs';
 import { root, startPreview } from './lib/preview.mjs';
 
 const results = [];
@@ -303,6 +310,191 @@ async function saveChecks(browser, base) {
   }
 }
 
+/** Mean colour [r, g, b] of a 9×9 pixel patch of the page around each point. */
+async function patchMeans(page, pts) {
+  const out = [];
+  for (const p of pts) {
+    const png = PNG.sync.read(await page.screenshot({ clip: { x: Math.round(p.x) - 4, y: Math.round(p.y) - 4, width: 9, height: 9 } }));
+    const m = [0, 0, 0];
+    for (let i = 0; i < png.data.length; i += 4) for (let c = 0; c < 3; c++) m[c] += png.data[i + c] / (png.data.length / 4);
+    out.push(m);
+  }
+  return out;
+}
+
+/** p: the build tools, driven with the real mouse; every tile is found on the running map. */
+async function toolChecks(browser, base) {
+  const o = await open(browser, `${base}?preset=plains`, { size: [1280, 720] });
+  const { page } = o;
+  const shot = (name) => page.screenshot({ path: path.join(SHOTS, `game-check-tools-${name}.png`) });
+  const hint = () => page.evaluate(() => window.__game.tools.hint.value);
+  const roadCount = () => page.evaluate(() => window.__game.world.roads.size);
+  const select = (id) => page.evaluate((id) => window.__game.tools.select(id), id);
+  /** Waits until the mirror's road count is no longer `n` (a command's delta arrived); false on timeout. */
+  const roadsChange = async (n, ms = 8000) => {
+    for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) if ((await roadCount()) !== n) return true;
+    return false;
+  };
+  /** The frames three draws over the next two frames, per road batch. */
+  const drawsNow = async () => {
+    await frames(page, 2);
+    await resetDrawn(page);
+    await frames(page, 2);
+    return drawn(page);
+  };
+  try {
+    await ready(page);
+    await speed(page, 0);
+    await sleep(1500);
+    await countDraws(page);
+    const ids = await page.evaluate(() => {
+      const t = window.__game.tools;
+      let threw = false;
+      try { t.select('nope'); } catch { threw = true; }
+      return { ids: t.ids(), threw, active: t.active.value };
+    });
+    check('p. tools: the seven build-menu tools; an unknown id is refused', ids.ids.length === 7 && ids.threw && ids.active === null, ids.ids.join(','));
+
+    // A street, dragged.
+    const [run, spare] = await findRuns(page, { len: 8, count: 2, within: 16 });
+    if (!run || !spare) throw new Error('no buildable run of 8 tiles near the screen centre');
+    await select('road.street');
+    const cursor = await page.evaluate(() => getComputedStyle(window.__game.renderer.gl.domElement).cursor);
+    check('p. street tool: the canvas shows the tool cursor', cursor.includes('assets/cursors/'), cursor.slice(0, 80));
+    // Pixels on the middle of the run, before and after: the proof that the road is on screen.
+    const alongX = run.from[1] === run.to[1];
+    const runTile = (i) => (alongX ? [run.from[0] + i, run.from[1]] : [run.from[0], run.from[1] + i]);
+    const mids = [];
+    for (let i = 2; i <= 5; i++) mids.push(await tileOnScreen(page, ...runTile(i)));
+    await page.mouse.move(2, 2); // the cursor's tile marker away from the run
+    await frames(page, 3);
+    const groundPx = await patchMeans(page, mids);
+    const h0 = await hash(page), n0 = await roadCount();
+    await dragTiles(page, run.from, run.to, { release: false });
+    const dragDraws = await drawsNow();
+    const during = await hint();
+    check('p. street drag: the hint shows the length and the cost while dragging', during?.ok === true && during.textKey === 'hint.road' && during.cost === run.cost && during.params?.n === 8, JSON.stringify(during));
+    check('p. street drag: the white preview is drawn', dragDraws['road-ghost-ok'] > 0 && dragDraws['road-ghost-bad'] === 0, JSON.stringify(dragDraws));
+    await shot('drag');
+    await page.mouse.up();
+    const built = await roadsChange(n0);
+    await shot('settling');
+    await sleep(1500);
+    await page.mouse.move(2, 2);
+    const builtDraws = await drawsNow();
+    const roadPx = await patchMeans(page, mids);
+    const n1 = await roadCount(), h1 = await hash(page);
+    check('p. street drag: release builds it (mirror World and simulation hash change)', built && n1 - n0 === 8 && h1 !== h0, `${n0} -> ${n1} pieces`);
+    const moved = groundPx.map((a, i) => Math.hypot(a[0] - roadPx[i][0], a[1] - roadPx[i][1], a[2] - roadPx[i][2]));
+    check('p. street drag: the new road is drawn (its tiles changed colour on screen; road batches drawn)', moved.every((d) => d > 25) && builtDraws.roads > 0, `colour change ${moved.map((d) => d.toFixed(0)).join(',')}; ${JSON.stringify(builtDraws)}`);
+
+    // A refused drag.
+    const [bad] = await findRuns(page, { len: 6, count: 1, filter: 'refused', within: 16, avoid: [run.from, run.to, spare.from, spare.to] });
+    if (!bad) check('p. refused drag: a refused run near the screen centre', false, 'none found');
+    else {
+      const nb = await roadCount();
+      await dragTiles(page, bad.from, bad.to, { release: false });
+      const badDraws = await drawsNow();
+      const hb = await hint();
+      check('p. refused drag: red preview with the simulation\'s refusal key', hb?.ok === false && hb.textKey === bad.reason && badDraws['road-ghost-bad'] > 0 && badDraws['road-ghost-ok'] === 0, `${JSON.stringify(hb)} (plan: ${bad.reason}); ${JSON.stringify(badDraws)}`);
+      await shot('refused');
+      await page.mouse.up();
+      await sleep(800);
+      check('p. refused drag: release builds nothing', (await roadCount()) === nb);
+    }
+
+    // A right click during a drag cancels it.
+    {
+      const n2 = await roadCount(), h2 = await hash(page);
+      await dragTiles(page, spare.from, spare.to, { release: false });
+      await page.mouse.down({ button: 'right' });
+      await page.mouse.up({ button: 'right' });
+      await page.mouse.up();
+      await sleep(800);
+      const hc = await hint();
+      check('p. right click cancels a drag: nothing is built', (await roadCount()) === n2 && (await hash(page)) === h2 && hc?.textKey === 'hint.road.start', JSON.stringify(hc));
+    }
+
+    // A tee onto the street's middle, then junction control cycles none → signal → stop N-S → stop E-W → none.
+    const mid = alongX ? [run.from[0] + 3, run.from[1]] : [run.from[0], run.from[1] + 3];
+    let stub = null;
+    for (const s of [1, -1]) {
+      const from = alongX ? [mid[0], mid[1] + 4 * s] : [mid[0] + 4 * s, mid[1]];
+      const plan = await page.evaluate(([f, t]) => window.__game.host.query({ q: 'roadPlan', type: 'street', from: f[1] * 240 + f[0], to: t[1] * 240 + t[0], mode: 'auto' }), [from, mid]);
+      if (plan.ok && (await tileOnScreen(page, ...from))) { stub = from; break; }
+    }
+    if (!stub) check('p. junction control: a tee onto the new street', false, 'no side street fits');
+    else {
+      const nt = await roadCount();
+      await dragTiles(page, stub, mid);
+      await roadsChange(nt);
+      await sleep(600);
+      await select('road.control');
+      const pm = await tileOnScreen(page, ...mid);
+      await page.mouse.move(pm.x, pm.y);
+      await frames(page, 2);
+      const hj = await hint();
+      const states = [];
+      for (let i = 0; i < 4; i++) {
+        await page.mouse.down();
+        await page.mouse.up();
+        await sleep(500);
+        states.push((await piecesAt(page, ...mid))[0]?.ctrl);
+        if (i === 0) await shot('signal');
+      }
+      check('p. junction control: hover names the next state; clicks cycle it (1, 2, 3, 0)', hj?.textKey === 'hint.control.signal' && states.join(',') === '1,2,3,0', `${JSON.stringify(hj)}; ${states.join(',')}`);
+    }
+
+    // A roundabout.
+    await select('road.roundabout');
+    const rb = await findRoundabout(page, [run.from, run.to, mid, ...(stub ? [stub] : [])]);
+    if (!rb) check('p. roundabout: a free spot near the screen centre', false, 'none found');
+    else {
+      const p = await tileOnScreen(page, rb.x, rb.z);
+      await page.mouse.move(p.x, p.y);
+      const rbDraws = await drawsNow();
+      const hr = await hint();
+      check('p. roundabout: the preview follows the cursor with its cost', hr?.ok === true && hr.textKey === 'hint.place' && hr.cost === rb.cost && rbDraws['road-ghost-ok'] > 0, `${JSON.stringify(hr)}; ${JSON.stringify(rbDraws)}`);
+      await shot('roundabout');
+      const nr = await roadCount();
+      await page.mouse.down();
+      await page.mouse.up();
+      await roadsChange(nr);
+      check('p. roundabout: a click places it (eight ring pieces at least)', (await roadCount()) - nr >= 8, `${nr} -> ${await roadCount()}`);
+    }
+
+    // A bulldoze rectangle over the first three tiles of the street.
+    await select('bulldoze');
+    const end = alongX ? [run.from[0] + 2, run.from[1]] : [run.from[0], run.from[1] + 2];
+    const corner = alongX ? [run.from[0], run.from[1] - 1] : [run.from[0] - 1, run.from[1]];
+    const nd = await roadCount(), hd = await hash(page);
+    await dragTiles(page, corner, end, { release: false });
+    const dDraws = await drawsNow();
+    const hbz = await hint();
+    check('p. bulldoze: the rectangle previews what goes (count in the hint)', hbz?.ok === true && hbz.textKey === 'hint.bulldoze' && hbz.params?.n === 3 && dDraws['road-ghost-remove'] > 0, `${JSON.stringify(hbz)}; ${JSON.stringify(dDraws)}`);
+    await shot('bulldoze');
+    await page.mouse.up();
+    await roadsChange(nd);
+    check('p. bulldoze: release removes it (mirror and hash change)', nd - (await roadCount()) === 3 && (await hash(page)) !== hd, `${nd} -> ${await roadCount()}`);
+
+    // Esc: the first cancels the drag, the second puts the tool away.
+    await select('road.street');
+    const ps = await tileOnScreen(page, ...spare.from);
+    await page.mouse.move(ps.x, ps.y);
+    await page.mouse.down();
+    await page.keyboard.press('Escape');
+    const afterOne = await page.evaluate(() => ({ active: window.__game.tools.active.value, hint: window.__game.tools.hint.value?.textKey }));
+    await page.keyboard.press('Escape');
+    const afterTwo = await page.evaluate(() => window.__game.tools.active.value);
+    await page.mouse.up();
+    check('p. Esc cancels the drag, a second Esc puts the tool away', afterOne.active === 'road.street' && afterOne.hint === 'hint.road.start' && afterTwo === null, `${JSON.stringify(afterOne)}, then ${afterTwo}`);
+  } catch (e) {
+    check('p. tools', false, e.message);
+  }
+  await problemsCheck('p. tools', o);
+  await page.close();
+}
+
 async function main() {
   fs.mkdirSync(SHOTS, { recursive: true });
   const preview = await startPreview();
@@ -465,6 +657,7 @@ async function main() {
       }
       await page.close();
     }
+    await toolChecks(browser, preview.base);
     await saveChecks(browser, preview.base);
   } finally {
     await browser.close().catch(() => {});
