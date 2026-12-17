@@ -22,12 +22,12 @@ describe('GhostLayer', () => {
       const m = b.material as MeshStandardMaterial;
       expect(b.castShadow).toBe(false);
       expect(m.transparent).toBe(true);
-      expect(m.opacity).toBe(GHOST_LOOK.opacity);
+      expect(m.opacity).toBe(GHOST_LOOK.opacity[tint]);
       expect(m.depthWrite).toBe(false);
       expect(m.polygonOffset).toBe(true);
       expect(m.polygonOffsetFactor).toBeLessThan(0);
       expect(m.color.getHex()).toBe(new Color(GHOST_TINT[tint]).getHex());
-      expect(m.emissiveIntensity).toBe(GHOST_LOOK.glow);
+      expect(m.emissiveIntensity).toBe(GHOST_LOOK.glow[tint]);
     }
     g.dispose();
   });

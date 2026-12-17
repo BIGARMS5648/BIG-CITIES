@@ -34,7 +34,7 @@ export class GhostLayer implements RenderLayer {
     for (const tint of TINTS) {
       const color = new Color(GHOST_TINT[tint]);
       const mat = new MeshStandardMaterial({
-        color, emissive: color, emissiveIntensity: GHOST_LOOK.glow, transparent: true, opacity: GHOST_LOOK.opacity,
+        color, emissive: color, emissiveIntensity: GHOST_LOOK.glow[tint], transparent: true, opacity: GHOST_LOOK.opacity[tint],
         depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, roughness: 0.9, metalness: 0,
       });
       const batch = new PlacementBatch(geos, 64, mat);

@@ -185,11 +185,17 @@ export const GROUND_LOOK = {
 
 /**
  * Road previews (GhostLayer, src/render/world/ghosts.ts): sRGB tint per state — a road that can be
- * built (white), one that cannot (red), pieces a bulldoze removes (orange) — how much of the tint
- * glows on its own (keeps previews readable over dark ground and at night) and their opacity.
+ * built (white), one that cannot (red), what a bulldoze removes (amber) — and per state how much of
+ * the tint glows on its own (keeps previews readable over dark ground) and its opacity. Previews blend
+ * with the ground in linear light before tone mapping, so a see-through red over bright grass reads
+ * orange, the same as an orange bulldoze preview (look round of task 12B): the refused red is nearly
+ * opaque and glows little (bright red tone-maps towards orange), the bulldoze tint is amber.
  */
-export const GHOST_TINT = { ok: 0xffffff, bad: 0xff3b2f, remove: 0xff8a1f } as const;
-export const GHOST_LOOK = { glow: 0.45, opacity: 0.55 } as const;
+export const GHOST_TINT = { ok: 0xffffff, bad: 0xe8001c, remove: 0xffc030 } as const;
+export const GHOST_LOOK = {
+  glow: { ok: 0.45, bad: 0.25, remove: 0.3 },
+  opacity: { ok: 0.55, bad: 0.88, remove: 0.6 },
+} as const;
 
 /** Lane centre lines of the `roads-demo` scene's `?lanes=1` view (sRGB). */
 export const LANE_DEBUG_COLOR = 0x19e3ff;

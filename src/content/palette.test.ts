@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { gradeColor, gradeLinearArray, gradeWeight, PALETTE_GRADE, type GradeBand } from './palette';
+import { Color, SRGBColorSpace } from 'three';
+import { GHOST_LOOK, GHOST_TINT, gradeColor, gradeLinearArray, gradeWeight, PALETTE_GRADE, type GradeBand } from './palette';
 
 const band: GradeBand = { hue: [100, 140], fade: 20, shift: -30, sat: 0.8, val: 0.9 };
 
@@ -86,3 +87,18 @@ function hsvToLinear(h: number, s: number, v: number): [number, number, number] 
   const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   return [lin(f(5)), lin(f(3)), lin(f(1))];
 }
+
+describe('road preview tints', () => {
+  const hue = (hex: number) => new Color(hex).getHSL({ h: 0, s: 0, l: 0 }, SRGBColorSpace).h * 360; // the tints are sRGB
+  it('a refused road reads red and a bulldoze amber, far apart in hue; the white preview stays the most see-through', () => {
+    // Translucent previews blend with the ground in linear light before tone mapping, so a see-through
+    // red over bright grass turns orange (look round 2): the refused tint is nearly opaque.
+    const bad = hue(GHOST_TINT.bad);
+    expect(bad > 345 || bad < 5).toBe(true);
+    expect(hue(GHOST_TINT.remove)).toBeGreaterThan(35);
+    expect(hue(GHOST_TINT.remove)).toBeLessThan(55);
+    expect(GHOST_LOOK.opacity.bad).toBeGreaterThanOrEqual(0.85);
+    expect(GHOST_LOOK.opacity.ok).toBeLessThan(GHOST_LOOK.opacity.remove);
+    expect(GHOST_LOOK.opacity.remove).toBeLessThan(GHOST_LOOK.opacity.bad);
+  });
+});
