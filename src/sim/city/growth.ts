@@ -13,23 +13,22 @@ import type { SimEvent } from '../protocol';
 import type { Clock } from '../clock';
 import type { World } from '../world';
 import { Rng } from '../rng';
-import { TICKS_PER_DAY } from '../clock';
 import * as T from '../types';
 import { PARCEL, PARCELS_PER_SIDE, Zone, roadKey, tileIdx, tileX, tileZ, type Building, type LayerName, type RoadPiece, type TileIndex } from '../types';
 import { MAX_LOT_SPAN } from '../../content/buildings';
 import { GROWTH, KIND_OF_ZONE, LEVEL_UP, LOCKED_ZONES, ZONE_KINDS, type ZoneKind } from '../../content/zones';
 import type { CityEnv } from './env';
-import { CityState, advanceConstruction, checkAccess, dailyCheck, defOf, startBuilding, type CityCtx, type CitySave } from './buildings';
+import {
+  BuildingSchedule, CITY_INTERVAL, CityState, STEPS_PER_DAY, advanceConstruction, checkAccess, dailyCheck, defOf, startBuilding,
+  type CityCtx, type CitySave,
+} from './buildings';
 import { hasLot, lotCandidates } from './lots';
 
 const { DX, DZ, MAP_H, MAP_W } = T;
 const N = MAP_W * MAP_H;
 const ZONE_COUNT = Zone.Office + 1;
 
-/** Buildings and demand update every this many ticks. */
-export const CITY_INTERVAL = 20;
-/** Growth steps per game day: each building gets its daily check in one of them (id % this). */
-export const STEPS_PER_DAY = TICKS_PER_DAY / CITY_INTERVAL;
+export { CITY_INTERVAL, STEPS_PER_DAY };
 
 /** Layers whose change can open or close a lot. */
 const LOT_LAYERS: ReadonlySet<LayerName> = new Set(['height', 'water', 'zone', 'reserved', 'buildingAt']);
@@ -196,6 +195,7 @@ const ZONES_OF_KIND: readonly Zone[][] = ZONE_KINDS.map((k) => [1, 2, 3, 4, 5, 6
 export class City implements CityCtx {
   readonly state: CityState;
   readonly frontier: Frontier;
+  private readonly schedule = new BuildingSchedule();
 
   constructor(private readonly host: CityHost, init: CitySave | Rng) {
     this.state = init instanceof Rng ? new CityState(init) : CityState.from(init);
@@ -214,6 +214,7 @@ export class City implements CityCtx {
     this.rec.recount();
     this.frontier.rescan();
     this.state.sync(this.world, this.world.buildings.keys(), this.tick);
+    this.schedule.rebuild(this.world, this.state.lives, this.tick);
   }
 
   /**
@@ -233,6 +234,7 @@ export class City implements CityCtx {
       }
       this.frontier.flush();
       this.state.sync(this.world, c.buildings, this.tick);
+      for (const id of c.buildings) this.schedule.update(this.world, this.state.lives, id, this.tick);
       if (c.roadTiles.length) this.host.onRoadsChanged([...c.roadTiles].sort((a, b) => a - b));
     }
   }
@@ -277,11 +279,15 @@ export class City implements CityCtx {
     const { world, state, tick } = this;
     const phase = Math.floor(tick / CITY_INTERVAL) % STEPS_PER_DAY;
     if (phase === 0) state.levelUps = Math.ceil(LEVEL_UP.maxSharePerDay * world.buildings.size);
-    for (const b of world.buildings.values()) {
-      const life = state.lives.get(b.id);
-      if (!life) continue;
-      if (b.state === 'building') advanceConstruction(this, b, life);
-      else if (b.id % STEPS_PER_DAY === phase) dailyCheck(this, b, life);
+    for (const id of this.schedule.takeDue(tick)) {
+      const b = world.buildings.get(id), life = state.lives.get(id);
+      if (b?.state !== 'building' || !life) continue;
+      advanceConstruction(this, b, life);
+      if (world.buildings.get(id)?.state === 'building') this.schedule.scheduleConstruction(life, tick);
+    }
+    for (const id of [...this.schedule.dailyAt(tick)]) {
+      const b = world.buildings.get(id), life = state.lives.get(id);
+      if (b && life) dailyCheck(this, b, life);
     }
     this.flush();
     for (let k = 0; k < ZONE_KINDS.length; k++) this.startKind(k, ZONE_KINDS[k]);

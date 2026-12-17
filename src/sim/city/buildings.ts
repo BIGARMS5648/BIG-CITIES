@@ -12,6 +12,11 @@ import { ABANDON, GROWTH, KIND_OF_ZONE, LEVEL_UP, ZONE_KINDS, type ZoneKind } fr
 import type { CityEnv } from './env';
 import { accessValid, lotTiles, relinkAccess, type Lot } from './lots';
 
+/** Buildings and demand update every this many ticks (Sim.stepCity). */
+export const CITY_INTERVAL = 20;
+/** Growth steps per game day: each building gets its daily check in one of them (id % this). */
+export const STEPS_PER_DAY = TICKS_PER_DAY / CITY_INTERVAL;
+
 /** Timers of one building (saved). Day counters count consecutive daily checks. */
 export interface BuildingLife {
   id: number;
@@ -97,6 +102,79 @@ export class CityState {
         this.removed.delete(id);
       }
     }
+  }
+}
+
+/** The first growth-step tick after `tick`. */
+const nextStepTick = (tick: number) => (Math.floor(tick / CITY_INTERVAL) + 1) * CITY_INTERVAL;
+/** The first growth-step tick at or after `tick`. */
+const stepTickFrom = (tick: number) => Math.ceil(tick / CITY_INTERVAL) * CITY_INTERVAL;
+
+/** Inserts `id` into the ascending array `a` unless present. */
+function insertSorted(a: number[], id: number): void {
+  let lo = 0, hi = a.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (a[mid] < id) lo = mid + 1; else hi = mid; }
+  if (a[lo] !== id) a.splice(lo, 0, id);
+}
+
+/**
+ * When each building needs attention, so a growth step touches only those (derived from the world
+ * and the timers, never saved: rebuild() after a load gives the same schedule):
+ * - daily buckets: building `id` is checked in the step whose phase is `id % STEPS_PER_DAY`;
+ * - construction events: the next game-hour mark after the start, or the end, whichever is first.
+ * Both are processed in ascending id order.
+ */
+export class BuildingSchedule {
+  private daily: number[][] = Array.from({ length: STEPS_PER_DAY }, () => []);
+  private due = new Map<number, number[]>();
+  private dueAt = new Map<number, number>();
+
+  rebuild(w: World, lives: ReadonlyMap<number, BuildingLife>, tick: number): void {
+    for (const b of this.daily) b.length = 0;
+    this.due.clear();
+    this.dueAt.clear();
+    for (const id of [...w.buildings.keys()].sort((a, b) => a - b)) this.update(w, lives, id, tick);
+  }
+
+  /** Brings one building's entries in line with the world (after it was added, changed or removed). */
+  update(w: World, lives: ReadonlyMap<number, BuildingLife>, id: number, tick: number): void {
+    const b = w.buildings.get(id);
+    const bucket = this.daily[id % STEPS_PER_DAY];
+    if (!b) {
+      const k = bucket.indexOf(id);
+      if (k >= 0) bucket.splice(k, 1);
+      return;
+    }
+    insertSorted(bucket, id);
+    const life = lives.get(id);
+    if (b.state === 'building' && life) this.scheduleConstruction(life, tick);
+  }
+
+  /** Ids due for their daily check in the step at `tick`, ascending. */
+  dailyAt(tick: number): readonly number[] {
+    return this.daily[Math.floor(tick / CITY_INTERVAL) % STEPS_PER_DAY];
+  }
+
+  /** Ids with a construction event at `tick`, ascending (each taken once). */
+  takeDue(tick: number): number[] {
+    const ids = this.due.get(tick);
+    if (!ids) return [];
+    this.due.delete(tick);
+    const out = ids.filter((id) => this.dueAt.get(id) === tick).sort((a, b) => a - b);
+    for (const id of out) this.dueAt.delete(id);
+    return out;
+  }
+
+  /** Schedules the next construction event after `tick`: the next hour mark or the end. */
+  scheduleConstruction(life: BuildingLife, tick: number): void {
+    const step = nextStepTick(tick);
+    const hour = life.start + TICKS_PER_HOUR * Math.ceil((step - life.start) / TICKS_PER_HOUR);
+    const at = Math.max(step, Math.min(stepTickFrom(hour), stepTickFrom(life.end)));
+    const cur = this.dueAt.get(life.id);
+    if (cur !== undefined && cur >= step && cur <= at) return;
+    this.dueAt.set(life.id, at);
+    const list = this.due.get(at);
+    if (list) list.push(life.id); else this.due.set(at, [life.id]);
   }
 }
 
