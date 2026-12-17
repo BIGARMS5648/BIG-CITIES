@@ -43,8 +43,10 @@ export interface LoadFactorOptions {
   runs?: number;
 }
 
-/** clamp(median reference time / REFERENCE_IDLE_MS, 1, MAX_FACTOR), timed now. */
-export function loadFactor(opts: LoadFactorOptions = {}): number {
+const clamp = (f: number) => Math.min(MAX_FACTOR, Math.max(1, f));
+
+/** The median reference time over REFERENCE_IDLE_MS, unclamped, timed now. */
+function loadRatio(opts: LoadFactorOptions): number {
   const now = opts.now ?? (() => performance.now());
   const work = opts.work ?? referenceWorkload;
   const runs = opts.runs ?? 3;
@@ -56,8 +58,31 @@ export function loadFactor(opts: LoadFactorOptions = {}): number {
     ms.push(now() - t);
   }
   ms.sort((a, b) => a - b);
-  const f = ms[ms.length >> 1] / REFERENCE_IDLE_MS;
-  return Math.min(MAX_FACTOR, Math.max(1, f));
+  return ms[ms.length >> 1] / REFERENCE_IDLE_MS;
+}
+
+/** clamp(median reference time / REFERENCE_IDLE_MS, 1, MAX_FACTOR), timed now (for a short measurement). */
+export function loadFactor(opts: LoadFactorOptions = {}): number {
+  return clamp(loadRatio(opts));
+}
+
+/**
+ * The load factor over a longer measurement: `sample()` right before it, between its parts (outside
+ * the timed code) and right after; `factor()` is the clamped mean, so load that comes and goes
+ * while the measurement runs counts as much as it lasted.
+ */
+export class LoadMeter {
+  private ratios: number[] = [];
+  constructor(private readonly opts: LoadFactorOptions = {}) {}
+
+  sample(): void {
+    this.ratios.push(loadRatio(this.opts));
+  }
+
+  factor(): number {
+    if (!this.ratios.length) throw new Error('LoadMeter: no sample');
+    return clamp(this.ratios.reduce((a, b) => a + b, 0) / this.ratios.length);
+  }
 }
 
 /** Whether `measuredMs` is within `limitMs` scaled by the load factor. */

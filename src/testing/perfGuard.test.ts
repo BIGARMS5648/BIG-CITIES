@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { MAX_FACTOR, REFERENCE_IDLE_MS, loadFactor, referenceWorkload, withinLimit } from './perfGuard';
+import { LoadMeter, MAX_FACTOR, REFERENCE_IDLE_MS, loadFactor, referenceWorkload, withinLimit } from './perfGuard';
 
 /** A clock that advances by the given step lengths, one per workload run (two reads per run). */
 function fakeClock(runMs: number[]): { now: () => number; work: () => void } {
@@ -24,6 +24,21 @@ describe('perfGuard', () => {
   test('the warm-up run is not timed', () => {
     const c = fakeClock([1000, REFERENCE_IDLE_MS, REFERENCE_IDLE_MS, REFERENCE_IDLE_MS]);
     expect(loadFactor({ ...c, runs: 3 })).toBe(1);
+  });
+
+  test('a LoadMeter averages its samples, then clamps', () => {
+    const idle = REFERENCE_IDLE_MS;
+    // Each sample: one warm-up run, then one timed run.
+    const meter = new LoadMeter({ ...fakeClock([0, idle, 0, idle * 3, 0, idle * 2]), runs: 1 });
+    expect(() => meter.factor()).toThrow();
+    meter.sample();
+    expect(meter.factor()).toBe(1);
+    meter.sample();
+    meter.sample();
+    expect(meter.factor()).toBeCloseTo(2); // (1 + 3 + 2) / 3
+    const busy = new LoadMeter({ ...fakeClock([0, idle * 9]), runs: 1 });
+    busy.sample();
+    expect(busy.factor()).toBe(MAX_FACTOR);
   });
 
   test('withinLimit scales the limit by the factor', () => {

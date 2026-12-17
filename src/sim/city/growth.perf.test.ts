@@ -1,6 +1,6 @@
 // Performance guards of the city (never loosen them; report the measured numbers).
 // Each limit is scaled by the machine's load factor (src/testing/perfGuard.ts, 1 when idle, at most 4),
-// timed around its measurement. Numbers: CITY_PERF=1 npx vitest run src/sim/city/growth.perf.test.ts.
+// sampled before, between the parts of (outside the timed code) and after its measurement. Numbers: CITY_PERF=1 npx vitest run src/sim/city/growth.perf.test.ts.
 import { describe, expect, test } from 'vitest';
 import { Sim } from '../sim';
 import { Rng } from '../rng';
@@ -8,7 +8,7 @@ import { TICKS_PER_DAY } from '../clock';
 import { MAP_H, MAP_W, PARCEL, PARCEL_COUNT, PARCELS_PER_SIDE, Zone, tileIdx } from '../types';
 import { World } from '../world';
 import { DefaultCityEnv, type ZoneKind } from './env';
-import { loadFactor } from '../../testing/perfGuard';
+import { LoadMeter } from '../../testing/perfGuard';
 
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
 
@@ -57,9 +57,11 @@ describe('city performance', () => {
 
     // Zone every parcel (the timed full-parcel paints; built corridor tiles are left alone), with commerce and industry strips.
     const paintMs: number[] = [];
-    const paintF0 = loadFactor();
+    const paintLoad = new LoadMeter();
+    paintLoad.sample();
     for (let p = 0; p < PARCEL_COUNT; p++) {
       const x0 = (p % PARCELS_PER_SIDE) * PARCEL, z0 = Math.floor(p / PARCELS_PER_SIDE) * PARCEL;
+      if (p % 5 === 4) paintLoad.sample();
       const t = performance.now();
       const r = sim.apply({ t: 'zone.paint', zone: Zone.ResLow, x0, z0, x1: x0 + PARCEL - 1, z1: z0 + PARCEL - 1 });
       paintMs.push(performance.now() - t);
@@ -67,7 +69,8 @@ describe('city performance', () => {
       ok({ t: 'zone.paint', zone: Zone.ComLow, x0, z0, x1: x0 + 11, z1: z0 + PARCEL - 1 });
       ok({ t: 'zone.paint', zone: Zone.Industry, x0: x0 + 36, z0, x1: x0 + PARCEL - 1, z1: z0 + PARCEL - 1 });
     }
-    const paintF = Math.max(paintF0, loadFactor());
+    paintLoad.sample();
+    const paintF = paintLoad.factor();
     ok({ t: 'zone.paint', zone: Zone.None, x0: 7, z0: 115, x1: 29, z1: 118 }); // nothing else around the corridor
     ok({ t: 'zone.paint', zone: Zone.None, x0: 7, z0: 122, x1: 29, z1: 125 });
     ok({ t: 'zone.paint', zone: Zone.None, x0: 7, z0: 119, x1: 7, z1: 121 });
@@ -77,26 +80,36 @@ describe('city performance', () => {
 
     // Grow to 12,000 buildings, then a game day more (constructions finish, daily checks).
     let guard = 0;
-    const growF0 = loadFactor();
+    const growLoad = new LoadMeter();
+    growLoad.sample();
     while (sim.world.buildings.size < 12_000) {
+      if (guard % 100 === 99) growLoad.sample();
       for (let i = 0; i < 20; i++) sim.step();
       if (++guard > 5000) throw new Error(`stuck at ${sim.world.buildings.size} buildings`);
     }
     const growingMs = sim.cityMs.reduce((a, b) => a + b, 0) / sim.cityMs.length;
-    const growF = Math.max(growF0, loadFactor());
+    growLoad.sample();
+    const growF = growLoad.factor();
     sim.cityMs.length = 0;
-    for (let i = 0; i < TICKS_PER_DAY; i++) sim.step();
+    const steadyLoad = new LoadMeter();
+    steadyLoad.sample();
+    for (let i = 0; i < TICKS_PER_DAY; i++) {
+      if (i % 1000 === 999) steadyLoad.sample();
+      sim.step();
+    }
     const steadyMs = sim.cityMs.reduce((a, b) => a + b, 0) / sim.cityMs.length;
-    const steadyF = Math.max(growF, loadFactor());
+    steadyLoad.sample();
+    const steadyF = steadyLoad.factor();
     const total = sim.world.buildings.size;
 
     // The corridor street: 20 tiles, 40 buildings in front of it.
     const corridor = [...sim.world.buildings.values()].filter((b) => (b.z === 119 || b.z === 121) && b.x >= 8 && b.x <= 27);
     expect(corridor).toHaveLength(40);
     const bulldozeMs: number[] = [];
-    const bulldozeF0 = loadFactor();
+    const bulldozeLoad = new LoadMeter();
     for (let i = 0; i < 5; i++) {
       sim.takeEvents();
+      bulldozeLoad.sample();
       const t = performance.now();
       ok({ t: 'bulldoze', x0: 8, z0: 120, x1: 27, z1: 120 });
       bulldozeMs.push(performance.now() - t);
@@ -104,7 +117,8 @@ describe('city performance', () => {
       ok({ t: 'undo' });
     }
 
-    const bulldozeF = Math.max(bulldozeF0, loadFactor());
+    bulldozeLoad.sample();
+    const bulldozeF = bulldozeLoad.factor();
     const limits = { growing: 0.5, steady: 0.5, paint: 20, bulldoze: 5 };
     const report = {
       buildings: total, growthStepsWhileGrowing: guard, growthMsWhileGrowing: +growingMs.toFixed(3), growthMsSteadyDay: +steadyMs.toFixed(3),
