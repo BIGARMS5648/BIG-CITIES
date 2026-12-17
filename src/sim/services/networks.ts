@@ -61,38 +61,36 @@ export function buildNetworks(w: World): RoadNetworks {
 }
 
 /**
- * Piece hops from the nearest of some source pieces, over one RoadNetworks. The buffers are
- * allocated once per graph; each search resets only the pieces the previous one reached.
+ * Piece hops from the nearest of some source pieces, over one RoadNetworks. The scratch buffers are
+ * allocated once per graph, and a search visits only the network of its sources, so its cost scales
+ * with that network, not the map.
  */
 export class HopSearch {
-  private readonly dist: Int32Array;
   private readonly queue: Int32Array;
-  private reached = 0;
+  /** stamp[p] === run: piece p was reached in the current run. */
+  private readonly stamp: Int32Array;
+  private run = 0;
 
   constructor(private readonly g: RoadNetworks) {
-    this.dist = new Int32Array(g.net.length).fill(-1);
     this.queue = new Int32Array(g.net.length);
+    this.stamp = new Int32Array(g.net.length);
   }
 
-  /** Runs the search from `sources` (piece indices); then `hops(piece)` answers until the next run. */
-  run(sources: readonly number[]): void {
-    const { dist, queue } = this;
-    for (let i = 0; i < this.reached; i++) dist[queue[i]] = -1;
+  /**
+   * Writes into `dist` the hops of every piece of the sources' network (one network; it is
+   * connected, so every piece of it is written) from the nearest of `sources` (piece indices).
+   * Entries of other networks are left alone.
+   */
+  hopsInto(sources: readonly number[], dist: Int32Array): void {
+    const { queue, stamp } = this, nb = this.g.nb, run = ++this.run;
     let head = 0, tail = 0;
-    for (const s of sources) if (dist[s] < 0) { dist[s] = 0; queue[tail++] = s; }
-    const nb = this.g.nb;
+    for (const s of sources) if (stamp[s] !== run) { stamp[s] = run; dist[s] = 0; queue[tail++] = s; }
     while (head < tail) {
       const p = queue[head++];
       for (let s = 4 * p; s < 4 * p + 4; s++) {
         const q = nb[s];
-        if (q >= 0 && dist[q] < 0) { dist[q] = dist[p] + 1; queue[tail++] = q; }
+        if (q >= 0 && stamp[q] !== run) { stamp[q] = run; dist[q] = dist[p] + 1; queue[tail++] = q; }
       }
     }
-    this.reached = tail;
-  }
-
-  /** Hops of piece `p` from the nearest source, −1 when unreached. */
-  hops(p: number): number {
-    return this.dist[p];
   }
 }

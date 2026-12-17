@@ -13,12 +13,18 @@
 // recorder) reports every write that can change the result, with the record before and after:
 // - a zone building that has no demand before nor after (absent, under construction, abandoned)
 //   changes nothing; construction progress is not even reported;
-// - a zone building turning active, leaving, or changing level in a network where everyone is
-//   served updates that network's numbers in O(1) when the spare output allows; in a network with
-//   no output of the kind (everyone cut) likewise; a facility added to or removed from a network
-//   where everyone is served likewise; anything else marks only that network and kind dirty;
+// - a recompute of a network with output keeps its users in serving order (hops, id) with the cut
+//   point; while known, a zone building turning active, leaving or changing level is placed in or
+//   taken out of that order (a binary search and an array splice): one before the cut point is
+//   served and pushes the farthest served out until the rest fits, one after it is cut, and output
+//   freed by a leaving served one lets the next cut ones in, in order. A factor change moves the cut
+//   point the same way;
+// - in a network with no output of the kind, a building joining or leaving is only counted as cut;
+// - a facility added to or removed from a network where everyone is served (and stays served)
+//   updates the spare output; anything else marks only that network and kind dirty;
 // - a road write marks the graph stale: the next read relabels the networks once, and a network
-//   whose pieces, buildings and facilities are all unchanged keeps its numbers; the others are dirty;
+//   whose pieces, buildings and facilities are all unchanged and whose output and demand of the kind
+//   are the same (a factor change while stale differs) keeps its numbers; the others are dirty;
 // - a terrain height write or `invalidate()` recomputes everything at the next read.
 // A dirty network is recomputed on the first read that needs it. Amounts are kept in integer
 // milli-units (UNIT), so the incremental numbers equal a from-scratch computation exactly.
@@ -77,17 +83,44 @@ const DEF_DEMAND: ReadonlyMap<string, readonly number[]> = new Map([...BUILDING_
 /** Utility demand of a zone building def when active (0 for anything else). */
 export const utilityDemand = (defId: string, kind: UtilityKind): number => (DEF_DEMAND.get(defId)?.[KIND_INDEX[kind]] ?? 0) / UNIT;
 
-/** An active zone building: its network (−1: none), access piece, demand per kind and served bits. */
-interface User { net: number; access: number; d: readonly number[]; bits: number }
+/**
+ * An active zone building: its network (−1: none), access piece, demand per kind, served bits, and
+ * per kind its hops from the nearest facility (valid while its network has a serving order).
+ */
+interface User { id: number; net: number; access: number; d: readonly number[]; bits: number; rank: number[] }
 /** A facility: its network (−1: none), access piece, kind index and output in 1/UNIT. */
 interface Source { net: number; access: number; kind: number; def: FacilityDef; level: number; out: number }
 
 /** Per network numbers of one kind. */
-interface KindState { made: number[]; need: number[]; spare: number[]; served: number[]; cut: number[]; /** First building cut in serving order, 0 for none. */ minCut: number[]; dirty: Uint8Array }
-const kindState = (n: number): KindState => ({
+interface KindState {
+  made: number[]; need: number[]; spare: number[]; served: number[]; cut: number[];
+  /** First building cut in serving order, 0 for none. */
+  minCut: number[];
+  dirty: Uint8Array;
+  /**
+   * The users of a network in serving order (hops, id), the first `served[n]` of them served; kept
+   * up to date by every change while known (a recompute of a network with output makes it), else null.
+   */
+  order: (User[] | null)[];
+  /** Hops of each road piece from the nearest facility of the kind in its network (for networks with an order). */
+  dist: Int32Array;
+}
+const kindState = (n: number, pieces: number): KindState => ({
   made: new Array<number>(n).fill(0), need: new Array<number>(n).fill(0), spare: new Array<number>(n).fill(0),
   served: new Array<number>(n).fill(0), cut: new Array<number>(n).fill(0), minCut: new Array<number>(n).fill(0), dirty: new Uint8Array(n).fill(1),
+  order: new Array<User[] | null>(n).fill(null), dist: new Int32Array(pieces),
 });
+/** Serving order of kind `k`: nearer first, then lower id. */
+const before = (k: number, a: User, b: User) => a.rank[k] - b.rank[k] || a.id - b.id;
+/** First index of `ord` (in serving order of kind `k`) whose user is not before `u`. */
+function lowerBound(k: number, ord: readonly User[], u: User): number {
+  let lo = 0, hi = ord.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (before(k, ord[mid], u) < 0) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
 
 export class Utilities {
   /** Network-and-kind recomputations (tests and guards count them). */
@@ -113,7 +146,7 @@ export class Utilities {
   private noNet = new Set<number>();
   private sources = new Map<number, Source>();
   private members: Set<number>[] = [];
-  private ks: KindState[] = [kindState(0), kindState(0)];
+  private ks: KindState[] = [kindState(0, 0), kindState(0, 0)];
   private readonly demandTotal = [0, 0];
   private readonly facilityCount = [0, 0];
   private readonly upkeep = [0, 0];
@@ -144,15 +177,22 @@ export class Utilities {
     const k = KIND_INDEX[kind];
     if (this.factor[k] === f) return;
     this.factor[k] = f;
-    if (this.stale) return; // the relabelling computes outputs with the new factor
+    if (this.stale) return; // the relabelling computes outputs with the new factor (and keeps no network whose output changed)
     const s = this.ks[k];
+    const delta = new Map<number, number>();
     for (const src of this.sources.values()) {
       if (src.kind !== k) continue;
       const out = this.outputOf(src.def, src.level);
-      if (src.net >= 0) s.made[src.net] += out - src.out;
+      if (src.net >= 0 && out !== src.out) delta.set(src.net, (delta.get(src.net) ?? 0) + out - src.out);
       src.out = out;
     }
-    s.dirty.fill(1);
+    for (const [n, dm] of delta) {
+      s.made[n] += dm;
+      if (s.dirty[n]) continue;
+      if (s.order[n] && s.made[n] > 0) { s.spare[n] += dm; this.refit(k, n); } // same order, a new cut point
+      else if (!s.order[n] && s.cut[n] === 0 && s.spare[n] + dm >= 0) s.spare[n] += dm; // everyone still served
+      else s.dirty[n] = 1;
+    }
   }
 
   powered(buildingId: number): boolean {
@@ -259,7 +299,7 @@ export class Utilities {
 
   private addUser(b: Building, d: readonly number[], incremental: boolean, bits = 0): void {
     const net = this.g ? netOf(this.g, b.access) : -1;
-    const u: User = { net, access: b.access, d, bits };
+    const u: User = { id: b.id, net, access: b.access, d, bits, rank: [0, 0] };
     this.users.set(b.id, u);
     for (let k = 0; k < KINDS; k++) this.demandTotal[k] += d[k];
     if (net < 0) { this.noNet.add(b.id); return; }
@@ -267,9 +307,11 @@ export class Utilities {
     for (let k = 0; k < KINDS; k++) {
       const s = this.ks[k];
       s.need[net] += d[k];
-      if (!incremental) continue;
-      if (s.dirty[net]) continue;
-      if (s.cut[net] === 0 && s.spare[net] >= d[k]) { // everyone served, and it fits
+      if (!incremental || s.dirty[net]) continue;
+      if (s.order[net]) { // its place in the serving order decides
+        u.rank[k] = s.dist[this.g!.index.get(u.access)!];
+        this.insert(k, net, u);
+      } else if (s.cut[net] === 0 && s.spare[net] >= d[k]) { // everyone served, and it fits
         s.spare[net] -= d[k];
         s.served[net]++;
         u.bits |= 1 << k;
@@ -293,10 +335,57 @@ export class Utilities {
       const s = this.ks[k];
       s.need[u.net] -= u.d[k];
       if (s.dirty[u.net]) continue;
-      if (s.cut[u.net] === 0) { s.spare[u.net] += u.d[k]; s.served[u.net]--; } // everyone was served
+      if (s.order[u.net]) this.remove(k, u.net, u);
+      else if (s.cut[u.net] === 0) { s.spare[u.net] += u.d[k]; s.served[u.net]--; } // everyone was served
       else if (s.made[u.net] === 0 && u.d[k] > 0 && s.minCut[u.net] !== id) s.cut[u.net]--; // no output: everyone cut
       else s.dirty[u.net] = 1;
     }
+  }
+
+  /** Puts `u` (rank set) into the serving order of network `n`: served if it comes before the cut point and fits, pushing the farthest out. */
+  private insert(k: number, n: number, u: User): void {
+    const s = this.ks[k], ord = s.order[n]!, bit = 1 << k;
+    const p = lowerBound(k, ord, u);
+    ord.splice(p, 0, u);
+    let c = s.served[n];
+    if (p <= c) {
+      c++;
+      s.spare[n] -= u.d[k];
+      u.bits |= bit;
+      while (s.spare[n] < 0) { // the farthest served no longer fit
+        const v = ord[--c];
+        s.spare[n] += v.d[k];
+        v.bits &= ~bit;
+      }
+    }
+    s.served[n] = c;
+    this.cutPoint(k, n);
+  }
+
+  /** Takes `u` out of the serving order of network `n`; what it frees lets the next cut ones in, in order. */
+  private remove(k: number, n: number, u: User): void {
+    const s = this.ks[k], ord = s.order[n]!;
+    const p = lowerBound(k, ord, u);
+    ord.splice(p, 1);
+    if (p < s.served[n]) { s.served[n]--; s.spare[n] += u.d[k]; }
+    if (p <= s.served[n]) this.refit(k, n);
+    else this.cutPoint(k, n);
+  }
+
+  /** Moves the cut point of a network with an order until the served prefix is the longest that fits `spare`. */
+  private refit(k: number, n: number): void {
+    const s = this.ks[k], ord = s.order[n]!, bit = 1 << k;
+    let c = s.served[n];
+    while (s.spare[n] < 0) { const v = ord[--c]; s.spare[n] += v.d[k]; v.bits &= ~bit; }
+    while (c < ord.length && ord[c].d[k] <= s.spare[n]) { const v = ord[c++]; s.spare[n] -= v.d[k]; v.bits |= bit; }
+    s.served[n] = c;
+    this.cutPoint(k, n);
+  }
+
+  private cutPoint(k: number, n: number): void {
+    const s = this.ks[k], ord = s.order[n]!, c = s.served[n];
+    s.cut[n] = ord.length - c;
+    s.minCut[n] = c < ord.length ? ord[c].id : 0;
   }
 
   private addSource(b: Building, def: FacilityDef, incremental: boolean): void {
@@ -307,11 +396,11 @@ export class Utilities {
     this.facilityCount[k]++;
     this.upkeep[k] += def.upkeepWeekly;
     if (src.net < 0) return;
-    const s = this.ks[k];
-    s.made[src.net] += src.out;
-    if (!incremental) return;
-    if (!s.dirty[src.net] && s.cut[src.net] === 0) s.spare[src.net] += src.out;
-    else s.dirty[src.net] = 1;
+    const s = this.ks[k], n = src.net;
+    s.made[n] += src.out;
+    if (!incremental || s.dirty[n]) return;
+    // Everyone served stays served with more output; the distances change, so the order is dropped.
+    if (s.cut[n] === 0) { s.spare[n] += src.out; s.order[n] = null; } else s.dirty[n] = 1;
   }
 
   private dropSource(id: number): void {
@@ -321,16 +410,17 @@ export class Utilities {
     this.facilityCount[src.kind]--;
     this.upkeep[src.kind] -= src.def.upkeepWeekly;
     if (src.net < 0) return;
-    const s = this.ks[src.kind];
-    s.made[src.net] -= src.out;
-    if (!s.dirty[src.net] && s.cut[src.net] === 0 && s.spare[src.net] >= src.out) s.spare[src.net] -= src.out;
-    else s.dirty[src.net] = 1;
+    const s = this.ks[src.kind], n = src.net;
+    s.made[n] -= src.out;
+    if (s.dirty[n]) return;
+    if (s.cut[n] === 0 && s.spare[n] >= src.out) { s.spare[n] -= src.out; s.order[n] = null; } else s.dirty[n] = 1;
   }
 
   /**
    * After road writes (or a full reset): relabels the networks and rebuilds the per-network sums.
    * A network made of exactly the pieces of one old network, none of them written, with no changed
-   * building or facility, keeps that network's served numbers; every other network is dirty.
+   * building or facility and the same output and demand of the kind, keeps that network's served
+   * numbers for the kind (not its order: the piece indices changed); every other network is dirty.
    */
   private relabel(): void {
     if (!this.stale) return;
@@ -356,7 +446,7 @@ export class Utilities {
     this.noNet = new Set();
     this.sources = new Map();
     this.members = Array.from({ length: g.count }, () => new Set<number>());
-    this.ks = UTILITY_KINDS.map(() => kindState(g.count));
+    this.ks = UTILITY_KINDS.map(() => kindState(g.count, g.net.length));
     this.demandTotal.fill(0); this.facilityCount.fill(0); this.upkeep.fill(0);
     for (const b of w.buildings.values()) {
       const fac = FACILITY_BY_ID.get(b.def);
@@ -369,7 +459,7 @@ export class Utilities {
       if (O < 0) continue;
       for (let k = 0; k < KINDS; k++) {
         const a = oldKs[k], s = this.ks[k];
-        if (a.dirty[O]) continue;
+        if (a.dirty[O] || a.made[O] !== s.made[N] || a.need[O] !== s.need[N]) continue;
         s.spare[N] = a.spare[O]; s.served[N] = a.served[O]; s.cut[N] = a.cut[O]; s.minCut[N] = a.minCut[O];
         s.dirty[N] = 0;
       }
@@ -385,35 +475,26 @@ export class Utilities {
     this.full = false;
   }
 
-  /** Serves network `n` for kind `k` from scratch (the rule in the header). */
+  /** Serves network `n` for kind `k` from scratch (the rule in the header) and keeps its serving order. */
   private recompute(k: number, n: number): void {
     this.recomputes++;
-    const s = this.ks[k], bit = 1 << k;
-    const ids = [...this.members[n]];
-    for (const id of ids) this.users.get(id)!.bits &= ~bit;
-    if (s.made[n] >= s.need[n]) {
-      for (const id of ids) this.users.get(id)!.bits |= bit;
-      s.spare[n] = s.made[n] - s.need[n]; s.served[n] = ids.length; s.cut[n] = 0; s.minCut[n] = 0; s.dirty[n] = 0;
-      return;
-    }
-    const g = this.g!;
-    let rank: (id: number) => number = () => 0;
-    if (s.made[n] > 0) {
+    const s = this.ks[k], bit = 1 << k, g = this.g!;
+    const list: User[] = [];
+    for (const id of this.members[n]) { const u = this.users.get(id)!; u.bits &= ~bit; list.push(u); }
+    if (s.made[n] > 0) { // nearest first: hops from the access pieces of the kind's facilities in the network
       const from: number[] = [];
       for (const src of this.sources.values()) if (src.kind === k && src.net === n) from.push(g.index.get(src.access)!);
-      const search = this.search!;
-      search.run(from);
-      rank = (id) => search.hops(g.index.get(this.users.get(id)!.access)!);
+      this.search!.hopsInto(from, s.dist);
+      for (const u of list) u.rank[k] = s.dist[g.index.get(u.access)!];
+      list.sort((a, b) => before(k, a, b));
+      s.order[n] = list;
+    } else { // no output: id order
+      list.sort((a, b) => a.id - b.id);
+      s.order[n] = null;
     }
-    const order = ids.map((id) => [rank(id), id]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     let left = s.made[n], i = 0;
-    for (; i < order.length; i++) {
-      const u = this.users.get(order[i][1])!;
-      if (u.d[k] > left) break;
-      left -= u.d[k];
-      u.bits |= bit;
-    }
-    s.spare[n] = left; s.served[n] = i; s.cut[n] = order.length - i; s.minCut[n] = order[i][1]; s.dirty[n] = 0;
+    for (; i < list.length && list[i].d[k] <= left; i++) { left -= list[i].d[k]; list[i].bits |= bit; }
+    s.spare[n] = left; s.served[n] = i; s.cut[n] = list.length - i; s.minCut[n] = i < list.length ? list[i].id : 0; s.dirty[n] = 0;
   }
 }
 

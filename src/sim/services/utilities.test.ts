@@ -51,8 +51,15 @@ const answers = (sim: Sim, u: Utilities): unknown[] => [
   ...[...sim.world.buildings.keys()].sort((a, b) => a - b).map((id) => [id, u.powered(id), u.watered(id)]),
   ...UTILITY_KINDS.map((k) => [k, u.totals(k)]),
 ];
-/** The cached answers equal a from-scratch computation on the same world. */
-const expectFresh = (sim: Sim) => expect(answers(sim, sim.utilities)).toEqual(answers(sim, new Utilities(sim.world)));
+/** A fresh Utilities on the world, with the given factors. */
+const freshOf = (sim: Sim, factor: Partial<Record<UtilityKind, number>> = {}) => {
+  const u = new Utilities(sim.world);
+  for (const k of UTILITY_KINDS) u.setFactor(k, factor[k] ?? 1);
+  return u;
+};
+/** The cached answers equal a from-scratch computation on the same world (with the given factors). */
+const expectFresh = (sim: Sim, factor: Partial<Record<UtilityKind, number>> = {}) =>
+  expect(answers(sim, sim.utilities)).toEqual(answers(sim, freshOf(sim, factor)));
 
 describe('supply over road networks', () => {
   test('only road-connected buildings get power', () => {
@@ -262,7 +269,7 @@ describe('the cache', () => {
     expectFresh(sim);
   });
 
-  test('a building that does not fit, or one leaving a short network, recomputes only its network and kind', () => {
+  test('a building that does not fit is cut in serving order, and one leaving lets the next in, without a recompute', () => {
     const m = testWorld(blank(13, 4));
     const sim = simOn(m);
     street(sim, m, [0, 1], [5, 1]);
@@ -276,18 +283,18 @@ describe('the cache', () => {
     const n = sim.utilities.recomputes;
     const big = house(sim, m, 'res.high.2x2.3', 3, 2, Dir.N, [3, 1]); // 46 > the 39 spare of the west network
     expect(sim.utilities.totals('power')).toMatchObject({ served: 2, cut: 1 });
-    expect(sim.utilities.recomputes).toBe(n + 1); // west power only
+    expect(sim.utilities.recomputes).toBe(n); // placed in west power's serving order: after the cut point
     expect(sim.utilities.totals('water')).toMatchObject({ served: 1, cut: 2 });
-    expect(sim.utilities.recomputes).toBe(n + 1); // west water has no output: everyone is cut, no sorting needed
+    expect(sim.utilities.recomputes).toBe(n); // west water has no output: everyone is cut, no sorting needed
     expectFresh(sim);
-    sim.rec.delBuilding(big.id); // leaving a short network: that network again (west water: still no output)
+    sim.rec.delBuilding(big.id); // leaving: taken out of the order (west water: still no output)
     for (const k of UTILITY_KINDS) sim.utilities.totals(k);
-    expect(sim.utilities.recomputes).toBe(n + 2);
+    expect(sim.utilities.recomputes).toBe(n);
     expectFresh(sim);
     const first = [...sim.world.buildings.values()].find((b) => b.x === m.x0 + 2)!; // the first cut of west water
     sim.rec.delBuilding(first.id);
     for (const k of UTILITY_KINDS) sim.utilities.totals(k);
-    expect(sim.utilities.recomputes).toBe(n + 3); // west water again, for its next first cut (west power: everyone served)
+    expect(sim.utilities.recomputes).toBe(n + 1); // west water, for its next first cut (no order without output)
     expectFresh(sim);
   });
 
@@ -375,6 +382,41 @@ describe('the cache', () => {
     expect(events).toEqual([expect.objectContaining({ key: 'notify.water.short', params: { n: 2 }, x: a.x, z: a.z })]);
     expect(b.id).toBeGreaterThan(a.id);
     expectFresh(sim);
+  });
+
+  test('a factor change after a road write, before any read, is not lost on networks the road did not touch', () => {
+    const m = testWorld(blank(16, 5));
+    const sim = simOn(m);
+    street(sim, m, [0, 1], [5, 1]);
+    facility(sim, m, 'power.wind', 0, 0); // 40
+    const homes = [1, 2, 3, 4].map((x) => house(sim, m, 'res.high.1x1.3', x, 2, Dir.N, [x, 1])); // 36
+    expect(sim.utilities.totals('power')).toMatchObject({ served: 4, cut: 0 });
+    street(sim, m, [10, 3], [12, 3]); // another network: the graph is stale
+    sim.utilities.setFactor('power', 0.5); // 20, with no read in between
+    expect(supplied(sim, 'power')).toEqual(homes.slice(0, 2).map((b) => b.id));
+    expect(sim.utilities.totals('power')).toEqual({ made: 20, demand: 36, served: 2, cut: 2, facilities: 1, upkeepWeekly: 30 });
+    expectFresh(sim, { power: 0.5 });
+  });
+
+  test('a facility added to or removed from a served network changes the distances the serving order uses', () => {
+    for (const change of ['add', 'remove'] as const) {
+      const m = testWorld(blank(13, 4));
+      const sim = simOn(m);
+      street(sim, m, [0, 1], [12, 1]);
+      const west = facility(sim, m, 'power.wind', 0, 0); // feeds (0,1)
+      if (change === 'remove') facility(sim, m, 'power.wind', 12, 0); // feeds (12,1)
+      const def = change === 'add' ? 'res.high.1x1.2' : 'res.low.1x1.3'; // 6 or 3 each: 30 or 15
+      const homes = [1, 2, 3, 10, 11].map((x) => house(sim, m, def, x, 2, Dir.N, [x, 1]));
+      expect(sim.utilities.totals('power')).toMatchObject({ cut: 0 }); // the serving order is known now
+      if (change === 'add') facility(sim, m, 'power.wind', 12, 0);
+      else ok(sim, { t: 'bulldoze', x0: west.x, z0: west.z, x1: west.x, z1: west.z });
+      expect(sim.utilities.totals('power')).toMatchObject({ cut: 0 });
+      const f = change === 'add' ? 0.3 : 0.25; // 24 for 30, or 10 for 15: short now
+      sim.utilities.setFactor('power', f);
+      const [x1, x2, x3, x10, x11] = homes.map((b) => b.id);
+      expect(supplied(sim, 'power')).toEqual(change === 'add' ? [x1, x2, x10, x11] : [x3, x10, x11]);
+      expectFresh(sim, { power: f });
+    }
   });
 
   test('a deleted piece on its own (no neighbour rewritten) still splits the network', () => {
@@ -544,12 +586,6 @@ describe('saves', () => {
 });
 
 describe('random edits', () => {
-  /** A fresh Utilities on the world, with the same factors. */
-  const freshOf = (sim: Sim, factor: Record<UtilityKind, number>) => {
-    const u = new Utilities(sim.world);
-    for (const k of UTILITY_KINDS) u.setFactor(k, factor[k]);
-    return u;
-  };
 
   test('place / bulldoze / roads / undo / redo / ticks / factors / abandon / re-occupy / level / remove never throw, keep buildingAt consistent and every answer fresh', () => {
     const W = 14, H = 10;
@@ -634,6 +670,71 @@ describe('random edits', () => {
     expect(reads).toBeGreaterThan(1_000);
     expect(sim.city.state.lives.size).toBeGreaterThan(0);
     if (process.env.UTIL_PERF) process.stdout.write(`random edits ${JSON.stringify({ days: sim.clock.day, reads, ops: Object.fromEntries(ops), recomputes: sim.utilities.recomputes, rebuilds: sim.utilities.rebuilds })}\n`);
+  }, 300_000);
+});
+
+describe('random batches of writes with partial reads', () => {
+  test('roads, factors, facilities and building changes in one batch before any read; mostly short supply; fresh every few steps', () => {
+    const W = 16, H = 10, SEEDS = 8, STEPS = 300;
+    let compared = 0, short = 0;
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const m = testWorld(blank(W, H));
+      const sim = simOn(m, 10_000_000, true);
+      const rng = new Rng(1000 + seed);
+      const pick = (n: number) => rng.int(n);
+      const factor: Record<UtilityKind, number> = { power: 1, water: 1 };
+      street(sim, m, [0, 2], [W - 1, 2]);
+      street(sim, m, [0, 7], [W - 1, 7]);
+      street(sim, m, [8, 2], [8, 7]);
+      facility(sim, m, 'power.wind', 0, 1);
+      facility(sim, m, 'water.tower', 0, 6);
+      ok(sim, { t: 'zone.paint', zone: Zone.ResLow, x0: m.x0, z0: m.z0, x1: m.x0 + W - 1, z1: m.z0 + H - 1 });
+      for (let i = 0; i < 2 * TICKS_PER_DAY; i++) sim.step(); // a small town first
+      const defs = ['power.wind', 'power.solar', 'water.tower'];
+      const xz = () => [m.x0 + pick(W), m.z0 + pick(H)];
+      const op = () => {
+        const r = pick(100);
+        if (r < 14) { const [x, z] = xz(); sim.apply({ t: 'place', def: defs[pick(defs.length)], x, z, rot: pick(4) as Dir }); }
+        else if (r < 28) {
+          const [x, z] = xz();
+          sim.apply(pick(2) ? { t: 'road.build', type: 'street', from: tileIdx(x, z), to: tileIdx(m.x0 + pick(W), z), mode: 'auto' }
+            : { t: 'road.build', type: 'street', from: tileIdx(x, z), to: tileIdx(x, m.z0 + pick(H)), mode: 'auto' });
+        } else if (r < 36) { const [x, z] = xz(); sim.apply({ t: 'bulldoze', x0: x, z0: z, x1: x + pick(2), z1: z + pick(2) }); }
+        else if (r < 42) sim.apply({ t: 'undo' });
+        else if (r < 46) sim.apply({ t: 'redo' });
+        else if (r < 70) {
+          const zone = zoneBuildings(sim);
+          if (!zone.length) return;
+          const b = zone[pick(zone.length)];
+          const k = pick(4);
+          if (k === 0) sim.rec.setBuilding({ ...b, state: b.state === 'active' ? 'abandoned' : 'active', progress: 1 });
+          else if (k === 1) {
+            const def = BUILDING_BY_ID.get(b.def.replace(/\d$/, String(1 + pick(3))))!;
+            sim.rec.setBuilding({ ...b, def: def.id, level: def.level });
+          } else if (k === 2) sim.rec.setBuilding({ ...b, access: currentAccess(sim.world, b) });
+          else { for (const i of lotTiles(b)) sim.rec.setLayer('buildingAt', i, 0); sim.rec.delBuilding(b.id); }
+          sim.city.flush();
+        } else if (r < 88) {
+          const kind = UTILITY_KINDS[pick(2)];
+          factor[kind] = [0.05, 0.1, 0.2, 0.35, 0.5, 1][pick(6)]; // mostly too little
+          sim.utilities.setFactor(kind, factor[kind]);
+        } else { const n = 1 + pick(3 * TICKS_PER_HOUR); for (let i = 0; i < n; i++) sim.step(); }
+      };
+      for (let step = 0; step < STEPS; step++) {
+        for (let n = 1 + pick(4); n > 0; n--) op();
+        const read = pick(10);
+        if (read >= 4 && read < 8) { // a few answers only
+          const ids = [...sim.world.buildings.keys()];
+          for (let n = 1 + pick(3); n > 0 && ids.length; n--) sim.utilities[pick(2) ? 'powered' : 'watered'](ids[pick(ids.length)]);
+        } else if (read === 8) sim.utilities.totals(UTILITY_KINDS[pick(2)]);
+        if (step % 5 === 4 || step === STEPS - 1) {
+          compared++;
+          if (sim.utilities.totals('power').cut || sim.utilities.totals('water').cut) short++;
+          expect(answers(sim, sim.utilities), `seed ${seed} step ${step}`).toEqual(answers(sim, freshOf(sim, factor)));
+        }
+      }
+    }
+    expect(short / compared).toBeGreaterThan(0.5);
   }, 300_000);
 });
 
