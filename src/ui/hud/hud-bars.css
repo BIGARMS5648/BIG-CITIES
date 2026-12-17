@@ -308,8 +308,8 @@
 }
 .hud-item__lock {
   position: absolute !important;
-  top: calc(8 * var(--u));
-  right: calc(10 * var(--u));
+  top: calc(6 * var(--u));
+  right: calc(4 * var(--u));
   width: calc(16 * var(--u));
   height: calc(16 * var(--u));
   color: var(--bc-ink-soft);

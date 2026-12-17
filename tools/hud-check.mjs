@@ -1,13 +1,19 @@
 // Real-browser layout and behaviour check of the HUD and every menu screen on the dev page (hud.html).
 //   npm run hud:check            all screens x {ko,en} x {1280x720, 1920x1080} x UI size {0.85, 1, 1.3 on 1920 only}
 //   npm run hud:check -- hud menu   only the named screens
-// For each case: no console error or warning, nothing outside the viewport, no overlapping HUD widgets,
-// no clipped text outside a declared scroll area, every control reachable by Tab and named.
-// Once per language and size: the keyboard shortcuts change the fake game's state.
+//   npm run hud:check -- --css f.css   inject a stylesheet into every page (to prove a layout bug is caught)
+// For each case (in-page checks in hud-check-page.mjs): no console error or warning, no failed or 4xx/5xx
+// request; every element inside its panel/dialog/control and the viewport (or its scroll area); no
+// overlapping content, controls or HUD widgets; no clipped text; every scroll area declared, never
+// sideways, and faded where it cuts content; every control named, reachable by Tab, Tab in reading order
+// and kept inside an open dialog.
+// Once per language and size: the keyboard shortcuts change the fake game's state, and the pause menu's
+// quit question goes back to the menu on Cancel and on Esc.
 // Screenshots go to .shots/hud/<screen>-<lang>-<w>-<scale>.png. Exits non-zero on any violation.
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
+import { focusInfo, layoutProblems, tabTargets } from './hud-check-page.mjs';
 
 const SCREENS = [
   'menu', 'newgame', 'load', 'loading', 'hud', 'tool', 'broke', 'stress', 'inspect', 'inspect-vehicle',
@@ -22,7 +28,10 @@ const LANGS = ['ko', 'en'];
 const OUT = '.shots/hud';
 const PARALLEL = 4;
 
-const only = process.argv.slice(2);
+const args = process.argv.slice(2);
+const cssAt = args.indexOf('--css');
+const injectCss = cssAt >= 0 ? readFileSync(args.splice(cssAt, 2)[1], 'utf8') : null;
+const only = args;
 const screens = only.length ? SCREENS.filter((s) => only.includes(s)) : SCREENS;
 mkdirSync(OUT, { recursive: true });
 
@@ -37,115 +46,44 @@ for (const screen of screens) for (const lang of LANGS) for (const { w, h, scale
 const failures = [];
 const fail = (c, msg) => failures.push(`${c.screen} ${c.lang} ${c.w} x${c.scale}: ${msg}`);
 
-/** Runs in the page: layout violations as strings. */
-function layoutProblems() {
-  const out = [];
-  const vw = innerWidth;
-  const vh = innerHeight;
-  const roots = [...document.querySelectorAll('.hud-app, .bc-modal')];
-  const visible = (el) => {
-    const r = el.getBoundingClientRect();
-    if (r.width < 1 || r.height < 1) return false;
-    const s = getComputedStyle(el);
-    return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.01;
-  };
-  const inScroll = (el) => !!el.parentElement?.closest('[data-scroll]');
-  const label = (el) => {
-    const w = el.closest('[data-widget]')?.getAttribute('data-widget');
-    const txt = (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30);
-    return `${w ? `[${w}] ` : ''}<${el.tagName.toLowerCase()}${el.className && typeof el.className === 'string' ? ` .${el.className.split(' ')[0]}` : ''}> "${txt}"`;
-  };
-  const all = roots.flatMap((r) => [...r.querySelectorAll('*')]).filter((el) => !(el instanceof SVGElement && el.tagName !== 'svg'));
-
-  // Nothing outside the viewport.
-  for (const el of all) {
-    if (inScroll(el) || !visible(el)) continue;
-    const r = el.getBoundingClientRect();
-    if (r.left < -1 || r.top < -1 || r.right > vw + 1 || r.bottom > vh + 1) {
-      out.push(`outside viewport: ${label(el)} at ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`);
-    }
-  }
-
-  // No overlapping HUD widgets (modals sit above the HUD on purpose and are not widgets).
-  const widgets = [...document.querySelectorAll('.hud-app [data-widget]')].filter(visible);
-  for (let i = 0; i < widgets.length; i++) {
-    for (let j = i + 1; j < widgets.length; j++) {
-      const a = widgets[i];
-      const b = widgets[j];
-      if (a.contains(b) || b.contains(a)) continue;
-      const p = a.getBoundingClientRect();
-      const q = b.getBoundingClientRect();
-      const ix = Math.min(p.right, q.right) - Math.max(p.left, q.left);
-      const iy = Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top);
-      if (ix > 1 && iy > 1) out.push(`overlap: [${a.dataset.widget}] and [${b.dataset.widget}] by ${Math.round(ix)}x${Math.round(iy)}`);
-    }
-  }
-
-  // No clipped text unless inside a declared scroll area or a declared ellipsis with a title.
-  for (const el of all) {
-    if (!visible(el) || el.closest('[data-scroll]') === el) continue;
-    if (inScroll(el)) continue;
-    const s = getComputedStyle(el);
-    const clips = s.overflowX !== 'visible' || s.overflowY !== 'visible';
-    if (!clips) continue;
-    const overX = el.scrollWidth > el.clientWidth + 1;
-    const overY = el.scrollHeight > el.clientHeight + 1;
-    if (!overX && !overY) continue;
-    if (el.dataset.clip === 'ellipsis' && el.title) continue;
-    if (!(el.textContent ?? '').trim()) continue;
-    out.push(`clipped: ${label(el)} ${el.scrollWidth}x${el.scrollHeight} in ${el.clientWidth}x${el.clientHeight}`);
-  }
-  // Text that spills out of a clipping ancestor's box (e.g. a label wider than its button).
-  for (const el of all) {
-    if (inScroll(el) || !visible(el) || el.children.length || !(el.textContent ?? '').trim()) continue;
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const t = range.getBoundingClientRect();
-    const box = el.closest('button, [role=tab], .bc-panel, .hud-item');
-    if (!box || box === el) continue;
-    const b = box.getBoundingClientRect();
-    if (t.left < b.left - 1 || t.right > b.right + 1 || t.top < b.top - 1 || t.bottom > b.bottom + 1) {
-      if (el.closest('[data-clip=ellipsis][title]')) continue;
-      out.push(`text spills: ${label(el)} (${Math.round(t.width)}x${Math.round(t.height)}) out of ${label(box)}`);
-    }
-  }
-  return out;
-}
-
-/** Runs in the page: the controls Tab must reach (inside the top modal when one is open) with their names. */
-function tabTargets() {
-  const dialogs = [...document.querySelectorAll('.bc-modal [role=dialog]')];
-  const scope = dialogs.at(-1) ?? document.querySelector('.hud-app');
-  const sel = 'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
-  const els = [...scope.querySelectorAll(sel)].filter((el) => {
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden' && el.tabIndex >= 0;
-  });
-  const named = (el) => {
-    if ((el.getAttribute('aria-label') ?? '').trim()) return true;
-    const by = el.getAttribute('aria-labelledby');
-    if (by && by.split(' ').some((id) => document.getElementById(id)?.textContent?.trim())) return true;
-    if (el.labels?.length && [...el.labels].some((l) => l.textContent.trim())) return true;
-    if ((el.textContent ?? '').trim() || (el.title ?? '').trim()) return true;
-    return false;
-  };
-  els.forEach((el, i) => el.setAttribute('data-tab-probe', String(i)));
-  return { count: els.length, unnamed: els.filter((el) => !named(el)).map((el) => el.outerHTML.slice(0, 90)) };
-}
-
 async function tabReach(page, c) {
-  const { count, unnamed } = await page.evaluate(tabTargets);
+  const { count, unnamed, dialog } = await page.evaluate(tabTargets);
   for (const u of unnamed) fail(c, `control without an accessible name: ${u}`);
   const seen = new Set();
-  await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  // Start on the first control in document order, then Tab through; the order is checked until it wraps.
+  await page.evaluate(() => document.querySelector('[data-tab-probe="0"]')?.focus());
+  let prev = count ? await page.evaluate(focusInfo) : null;
+  if (prev?.id !== null && prev?.id !== undefined) seen.add(prev.id);
+  let ordered = true; // the order is checked until focus comes back round to a control it has seen
   for (let i = 0; i < count + 12 && seen.size < count; i++) {
     await page.keyboard.press('Tab');
-    const id = await page.evaluate(() => document.activeElement?.closest('[data-tab-probe]')?.getAttribute('data-tab-probe') ?? null);
-    if (id !== null) seen.add(id);
+    const f = await page.evaluate(focusInfo);
+    if (dialog && !f.inDialog) fail(c, `Tab left the open dialog: ${f.what}`);
+    if (f.id !== null && seen.has(f.id)) ordered = false;
+    if (ordered && prev && f.box && f.box === prev.box && prev.top - f.cy > Math.max(prev.height, 8)) {
+      fail(c, `Tab goes back up: ${f.what} after ${prev.what}`);
+    }
+    if (f.id !== null) seen.add(f.id);
+    prev = f;
   }
   if (seen.size < count) {
     const missed = await page.evaluate((ids) => [...document.querySelectorAll('[data-tab-probe]')].filter((el) => !ids.includes(el.getAttribute('data-tab-probe'))).map((el) => el.outerHTML.slice(0, 90)), [...seen]);
     for (const m of missed.slice(0, 5)) fail(c, `not reachable by Tab: ${m}`);
+  }
+}
+
+/** The pause menu's quit question: Cancel and Esc both go back to the menu with focus on Quit. */
+async function quitQuestion(page, c) {
+  const state = () => page.evaluate(() => ({ open: !!document.querySelector('.bc-modal'), menu: !!document.querySelector('.bc-modal [data-quit]'), onQuit: document.activeElement?.hasAttribute('data-quit') ?? false }));
+  for (const how of ['Cancel', 'Escape']) {
+    await page.click('.bc-modal [data-quit]');
+    await page.waitForTimeout(100);
+    if ((await state()).menu) fail(c, 'the Quit button did not ask first');
+    if (how === 'Cancel') await page.click('.bc-modal .hud-modal__actions button >> nth=0');
+    else await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+    const s = await state();
+    if (!s.open || !s.menu || !s.onQuit) fail(c, `${how} on the quit question did not return to the pause menu with focus on Quit (${JSON.stringify(s)})`);
   }
 }
 
@@ -196,12 +134,17 @@ async function runCase(page, c) {
   const problems = [];
   const onConsole = (m) => { if (m.type() === 'error' || m.type() === 'warning') problems.push(`console ${m.type()}: ${m.text()}`); };
   const onError = (e) => problems.push(`page error: ${e.message}`);
+  const onResponse = (r) => { if (r.status() >= 400) problems.push(`request ${r.status()}: ${r.url()}`); };
+  const onFailed = (r) => problems.push(`request failed: ${r.url()} (${r.failure()?.errorText})`);
   page.on('console', onConsole);
   page.on('pageerror', onError);
+  page.on('response', onResponse);
+  page.on('requestfailed', onFailed);
   await page.setViewportSize({ width: c.w, height: c.h });
   await page.goto(`${base}/hud.html?screen=${c.screen}&lang=${c.lang}&scale=${c.scale}&still=1`);
   await page.waitForFunction(() => window.__hud?.ready);
   await page.evaluate(() => document.fonts.ready);
+  if (injectCss) await page.addStyleTag({ content: injectCss });
   await page.waitForTimeout(700);
   await page.screenshot({ path: `${OUT}/${c.screen}-${c.lang}-${c.w}-${c.scale}.png` });
   for (const p of await page.evaluate(layoutProblems)) fail(c, p);
@@ -211,9 +154,17 @@ async function runCase(page, c) {
     await page.waitForFunction(() => window.__hud?.ready);
     await shortcuts(page, c);
   }
+  if (c.screen === 'pause' && c.scale === 1) {
+    await page.goto(`${base}/hud.html?screen=pause&lang=${c.lang}&scale=1&still=1`);
+    await page.waitForFunction(() => window.__hud?.ready);
+    await page.waitForTimeout(200);
+    await quitQuestion(page, c);
+  }
   for (const p of problems) fail(c, p);
   page.off('console', onConsole);
   page.off('pageerror', onError);
+  page.off('response', onResponse);
+  page.off('requestfailed', onFailed);
 }
 
 try {
