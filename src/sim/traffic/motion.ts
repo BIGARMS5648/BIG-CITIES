@@ -147,7 +147,7 @@ export function plan(tr: TrafficCore, i: number): void {
 
 /** What commit() reports: arrived at the middle of its last tile; the step to the next tile is no
  * longer legal (remove it); on its new tile, but the move through it is not legal (route again from here). */
-export const GONE_ARRIVED = 1, GONE_FAILED = 2, ROUTE_NOW = 3;
+export const GONE_ARRIVED = 1, GONE_CUT = 2, ROUTE_NOW = 3;
 
 /** Pass 3 for vehicle i. Returns 0 or one of the codes above. */
 export function commit(tr: TrafficCore, i: number): number {
@@ -215,7 +215,7 @@ function enterNext(tr: TrafficCore, i: number, over: number): number {
   const oldOff = rc.endOffset(oldSlot, h, st.lane[i]);
   const k = st.pos[i] + 1;
   const ns = tr.pathSlot(i, k);
-  if (ns < 0 || g.next[oldSlot * 4 + h] !== ns) return GONE_FAILED;
+  if (ns < 0 || g.next[oldSlot * 4 + h] !== ns) return GONE_CUT;
   const hc = tr.holdCode(i, k);
   const lane = hc >= 0 ? codeLane(hc) : st.nextLane[i] !== NO_LANE ? st.nextLane[i] : rc.inheritLane(ns, h, oldOff);
   noteTraversal(tr, oldSlot, st.hin[i], h, st.enterTick[i]);

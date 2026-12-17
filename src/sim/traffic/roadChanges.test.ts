@@ -10,7 +10,7 @@ import { Ctrl, Dir, roadKey, tileIdx } from '../types';
 import { ROUNDABOUT_DEF } from '../../content/roads';
 import type { World } from '../world';
 import { Harness, assertNoOverlap, assertSane } from './testSupport';
-import { blockGrid, buildScenario, edit, emptyWorld, k0 } from './testScenarios';
+import { blockGrid, buildScenario, crossing, edit, emptyWorld, k0 } from './testScenarios';
 import type { Traffic } from './vehicles';
 
 const check = (t: Traffic) => { assertNoOverlap(t); assertSane(t); };
@@ -81,6 +81,35 @@ describe('road changes under traffic', { timeout: 60_000 }, () => {
     expect(t.count).toBe(0);
     expect(h.stats.failed).toBeGreaterThan(0); // eastbound trips have no way left
     expect(h.stats.arrived).toBeGreaterThanOrEqual(40); // westbound ones all get through
+  });
+
+  test('a vehicle whose onward step through a junction an edit made illegal is removed by the edit, not failed', () => {
+    // A car heading north across a crossing; with its front already in the junction (it keeps its
+    // reservation), the street beyond is re-typed one-way southbound. It cannot re-route from inside
+    // the junction it holds for the old move.
+    const w = emptyWorld();
+    const ends = crossing(w, 6);
+    const h = new Harness(w, new RoadGraph(w));
+    h.add(ends[2], ends[0], 'car', 0); // south → north
+    const t = h.traffic, st = t.st, j = h.g.slot(k0(120, 120));
+    let edited = false;
+    for (let n = 0; n < 400 && !edited; n++) {
+      h.tick();
+      for (let i = 0; i < st.hwm; i++) {
+        if (!st.alive[i] || st.pos[i] + 1 >= st.pathLen[i] || h.g.slot(st.paths[i][st.pos[i] + 1]) !== j) continue;
+        if (st.s[i] + st.vlen[i] * 0.5 <= st.end[i]) continue;
+        const plan = planRoad(w, { type: 'oneway', from: tileIdx(120, 116), to: tileIdx(120, 119), mode: 'auto' }); // southbound
+        expect(plan.ok).toBe(true);
+        edit(t, h.g, (rec) => commitRoad(w, rec, plan));
+        edited = true;
+      }
+    }
+    expect(edited).toBe(true);
+    const failedBefore = t.takeFailures().length;
+    h.runAll(2000);
+    expect(t.count).toBe(0);
+    expect(failedBefore + h.stats.failed).toBe(0);
+    expect(t.removedByEdit).toBe(1);
   });
 
   test('deleting every road removes every vehicle', () => {

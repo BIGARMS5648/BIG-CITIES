@@ -28,7 +28,7 @@ import { loadTraffic, hashTraffic, saveTraffic, type TrafficState } from './pers
 const { F_FLAGS, F_HEADING, F_ID, F_MODEL, F_PITCH, F_X, FLAG_BRAKING, FLAG_TUNNEL, FRAME_STRIDE } = P;
 const { PATH_BUDGET, REROUTE_BUDGET, REROUTE_WAIT_TICKS, SIGNAL_CYCLE, STUCK_TICKS, VEHICLES } = CV;
 const { lanePointInto } = L;
-const { GONE_ARRIVED, GONE_FAILED, ROUTE_NOW, commit, lookAhead, plan } = M;
+const { GONE_ARRIVED, GONE_CUT, ROUTE_NOW, commit, lookAhead, plan } = M;
 const { RC_RING, RC_TUNNEL, SPEED } = R;
 const QH = Q_H;
 const { F_BRAKING, F_REROUTE, F_WAIT_ROUTED, HOLDS, NO_LANE } = S;
@@ -147,8 +147,10 @@ export class Traffic extends TrafficCore {
       if (!st.alive[i]) continue;
       const r = commit(this, i);
       if (r === GONE_ARRIVED) this.finish(i, true, false);
-      else if (r === GONE_FAILED) this.finish(i, false, false);
-      else if (r === ROUTE_NOW && !this.reroute(i, true)) this.finish(i, false, false);
+      // Its next tile is gone, or a road edit made its onward step illegal and it cannot re-route
+      // from inside the junction: the edit removed it (a removal, not a failed trip).
+      else if (r === GONE_CUT) this.removeLive(i);
+      else if (r === ROUTE_NOW && !this.reroute(i, true)) this.removeLive(i);
     }
     for (let i = 0; i < st.hwm; i++) {
       if (!st.alive[i]) continue;
@@ -227,6 +229,15 @@ export class Traffic extends TrafficCore {
       st.nextLane[i] = NO_LANE;
     }
     return true;
+  }
+
+  /** Removes vehicle i during a tick because a road edit took its way (takeRemovals, removedByEdit). */
+  private removeLive(i: number): void {
+    const st = this.st, trip = st.trips[i]!;
+    this.detach(i);
+    this.removals.push(trip);
+    this.removedByEdit++;
+    st.free(i);
   }
 
   /** Removes vehicle i: arrived, or failed (with a trip.failed event when `notify`). */
