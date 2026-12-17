@@ -39,12 +39,16 @@ export interface ShiftDef {
   hours: number;
 }
 
-/** Shifts (design sheet §C). The index is saved per worker. */
+/**
+ * Shifts (design sheet §C). The index is saved per worker. Departure windows are 3 game hours from
+ * the sheet's starts (17A fix round 1: the sheet's 75–90 game minutes are 15–18 real seconds, too
+ * short for a big city's roads to take its commute); the work hours are the sheet's.
+ */
 export const SHIFTS: readonly ShiftDef[] = [
-  { kind: 'off', share: 1, leave: [7 * 60 + 30, 9 * 60], hours: 9 },
-  { kind: 'com', share: 1, leave: [8 * 60 + 30, 10 * 60], hours: 9 },
-  { kind: 'ind', share: 0.6, leave: [6 * 60, 7 * 60 + 15], hours: 8 },
-  { kind: 'ind', share: 0.4, leave: [14 * 60, 15 * 60], hours: 8 },
+  { kind: 'off', share: 1, leave: [7 * 60 + 30, 10 * 60 + 30], hours: 9 },
+  { kind: 'com', share: 1, leave: [8 * 60 + 30, 11 * 60 + 30], hours: 9 },
+  { kind: 'ind', share: 0.6, leave: [6 * 60, 9 * 60], hours: 8 },
+  { kind: 'ind', share: 0.4, leave: [14 * 60, 17 * 60], hours: 8 },
 ];
 
 export const COMMUTE = {

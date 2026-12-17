@@ -128,6 +128,26 @@ describe('modes, shifts and shopping', () => {
     expect(late).toBe(0); // nobody's commute takes 8 hours here
   });
 
+  test('every shift leaves over at least 3 game hours from its old start, and personal departure times spread over the whole span (17A fix round 1)', () => {
+    expect(SHIFTS.map((s) => s.leave[0])).toEqual([7 * 60 + 30, 8 * 60 + 30, 6 * 60, 14 * 60]);
+    expect(SHIFTS.map((s) => s.hours)).toEqual([9, 9, 8, 8]);
+    for (const s of SHIFTS) expect(s.leave[1] - s.leave[0]).toBeGreaterThanOrEqual(180);
+    // The personal times of the plan town's workers: a bell over the span, both ends reached.
+    const { sim } = town({ ...PLAN_TOWN, homes: 100, seed: 3 });
+    const p = sim.population;
+    const byShift = SHIFTS.map(() => [] as number[]);
+    for (let o = 0; o < p.hwm * 4; o++) if (o % 4 < SLOT_SHOP && p.own.job[o] !== 0) byShift[p.own.shift[o]].push(p.own.leave[o] / 4);
+    for (const [k, list] of byShift.entries()) {
+      if (list.length < 20) continue;
+      const [a, z] = SHIFTS[k].leave, third = (z - a) / 3;
+      const middle = list.filter((m) => m >= a + third && m <= z - third).length;
+      expect(Math.min(...list), `shift ${k}`).toBeLessThan(a + third);
+      expect(Math.max(...list), `shift ${k}`).toBeGreaterThan(z - third);
+      expect(middle / list.length, `shift ${k}`).toBeGreaterThan(0.5); // a bell: most in the middle third
+    }
+    expect(byShift.filter((l) => l.length >= 20).length).toBeGreaterThanOrEqual(2);
+  });
+
   test('shopping: about 0.6 trips per household per day between 10:00 and 21:00, 1 to 2 hours at the shop', () => {
     const { sim } = town(PLAN_TOWN);
     const p = sim.population;
@@ -226,7 +246,7 @@ describe('starts that fail and trips cut by edits', () => {
   test('a road edit that cuts commutes: the trips start again from home, nobody is left stuck', () => {
     const t = town(PLAN_TOWN), { sim } = t;
     const p = sim.population;
-    runTo(sim, 2, 6 * 60 + 40);
+    runTo(sim, 2, 7 * 60 + 30); // the middle of the industry day shift's departures
     // The connecting street with the most commuters on it now.
     const st = sim.traffic.st;
     let best = -1, most = 0;
@@ -280,7 +300,7 @@ describe('the commute penalty measures congestion (17A fix round 1, amends §C)'
     const each: number[] = [];
     const add = p.addRatio.bind(p);
     p.addRatio = (h, r) => { each.push(r); add(h, r); };
-    runTo(sim, 3, 8 * 60);
+    runTo(sim, 3, 9 * 60); // past every household's daily check on day 3
     expect(each.length).toBeGreaterThanOrEqual(16); // 4 households × 2 legs × 2 days
     for (const r of each) expect(r).toBeGreaterThan(0.8);
     for (const r of each) expect(r).toBeLessThan(SATISFACTION.congestionFree);
