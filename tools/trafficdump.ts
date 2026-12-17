@@ -115,7 +115,7 @@ function svgOf(sc: Scenario): string {
       + `<rect x="${(-Wd / 2 + 1).toFixed(1)}" y="${(-L / 2).toFixed(1)}" width="${(Wd - 2).toFixed(1)}" height="2" fill="#fff"/></g>`);
   }
   const s = sc.h.stats;
-  parts.push(`<text x="6" y="${H + 17}" font-family="monospace" font-size="13" fill="#fff">${sc.name} tick ${t.tick} · vehicles ${t.count} · arrived ${s.arrived} · failed ${s.failed} · flow ${t.flow().toFixed(2)}</text>`);
+  parts.push(`<text x="6" y="${H + 17}" font-family="monospace" font-size="${Math.min(13, W / 45).toFixed(1)}" fill="#fff">${sc.name} tick ${t.tick} · vehicles ${t.count} · arrived ${s.arrived} · failed ${s.failed} · flow ${t.flow().toFixed(2)}</text>`);
   parts.push('</svg>');
   return parts.join('\n');
 }
