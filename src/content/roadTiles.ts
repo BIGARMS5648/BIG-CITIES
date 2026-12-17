@@ -109,7 +109,7 @@ export const ROAD_FURNITURE = {
   signal: { model: `${CK}traffic-light`, faces: Dir.W },
   stop: { model: `${CK}road-sign-stop`, faces: Dir.W },
   light: { model: `${CK}light-curved`, faces: Dir.N },
-  arrow: { model: 'factory-kit/indicator-special-arrow', faces: Dir.W },
+  arrow: { model: 'factory-kit/arrow-basic', faces: Dir.W },
   /** One segment of a bridge pier, ROAD_LOOK.pillarStep tall. */
   pillar: { model: `${CK}bridge-pillar-wide`, faces: Dir.N },
   /** One q step (Q_H) of embankment under a ramp that starts above the ground (elevated approaches). */
@@ -139,9 +139,11 @@ export const ROAD_LOOK = {
   lightInset: 0.45,
   /** One-way arrows on every n-th straight tile and on the tile after every junction. */
   arrowEvery: 2,
-  /** Scale of the 1×1 arrow decal. */
-  arrowScale: 0.42,
-  /** Height of the arrow decal above the carriageway. */
+  /** Scale of the arrow chevron (0.57 long, 0.85 wide as authored): about one lane wide. */
+  arrowScale: 0.32,
+  /** The chevron is squashed to this fraction of its height: a painted marking, not a block. */
+  arrowFlat: 0.03,
+  /** Height of the arrow marking above the carriageway. */
   arrowLift: 0.002,
   /** Signals and stop signs: distance of the post from the junction tile's centre along each axis (the kerb corner). */
   postInset: 0.44,

@@ -1,6 +1,6 @@
 // `roads-demo`: a hand-made world with every kind of road, built with the real road rules (planRoad +
 // commitRoad, planRoundabout + commitRoundabout, the way the sim's commands do) and drawn by RoadLayer.
-// Poses (`?pose=`): default, close (a signalised junction), ramp, bridge, tunnel, roundabout, far.
+// Poses (`?pose=`): default, close (a signalised junction), ramp, bridge, tunnel, roundabout, elevated, oneway, far.
 // Options: `?ghost=1` previews a valid and an invalid planned road and a bulldoze selection;
 // `?lanes=1` draws the simulation's lane centre lines (lanePoint) as thin lines; `?build=<ms>` builds
 // one street as a delta after start-up and freezes its build animation at that time.
@@ -108,12 +108,14 @@ const pose = (x: number, z: number, distance: number, yawDeg: number, pitchDeg: 
 });
 
 export const ROADS_DEMO_POSES: Record<string, CameraPose> = {
-  default: pose(123, 124, 78, 20, 48),
+  default: pose(127, 125, 88, 15, 55),
   close: pose(112.5, 110.5, 6, -30, 30),
   ramp: pose(131, 106, 16, -40, 32),
   bridge: pose(105.5, 131, 16, 25, 30),
   tunnel: pose(132, 135.5, 16, -60, 28),
   roundabout: pose(146.5, 146.5, 13, 20, 42),
+  elevated: pose(122.5, 138.5, 9, 35, 26),
+  oneway: pose(118.5, 106, 7, 160, 38),
   far: pose(123, 124, 170, 20, 55),
 };
 
@@ -176,6 +178,9 @@ registerScene('roads-demo', async (ctx, assets) => {
   }
 
   const home = ROADS_DEMO_POSES.default;
-  applyPose(renderer, world, ROADS_DEMO_POSES[ctx.params.get('pose') ?? 'default'] ?? home);
+  // `?cam=x,z,distance,yaw,pitch` (degrees) frames any spot for inspection.
+  const cam = ctx.params.get('cam')?.split(',').map(Number);
+  const free = cam?.length === 5 && cam.every(Number.isFinite) ? pose(cam[0], cam[1], cam[2], cam[3], cam[4]) : undefined;
+  applyPose(renderer, world, free ?? ROADS_DEMO_POSES[ctx.params.get('pose') ?? 'default'] ?? home);
   return { renderer, home };
 });

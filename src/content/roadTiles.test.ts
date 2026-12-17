@@ -236,11 +236,11 @@ describe('ROAD_TILES turns (derived from the baked models)', () => {
     const ax = arm.reduce((s, p) => s + p[0], 0) / arm.length, az = arm.reduce((s, p) => s + p[2], 0) / arm.length;
     const armSide = Math.abs(ax) > Math.abs(az) ? (ax > 0 ? 1 : 3) : az > 0 ? 2 : 0;
     expect(armSide).toBe(ROAD_FURNITURE.light.faces);
-    // The one-way arrow decal: inside its square frame, the tip is the one vertex on the arrow's axis.
-    const inner = geo(ROAD_FURNITURE.arrow.model).pos.filter((p) => Math.abs(p[0]) < 0.35 && Math.abs(p[2]) < 0.35);
-    const onAxis = inner.filter((p) => Math.min(Math.abs(p[0]), Math.abs(p[2])) < 1e-4);
-    expect(onAxis).toHaveLength(1);
-    const tip = onAxis[0];
+    // The one-way arrow: its tip is the on-axis vertex farthest from the origin.
+    const onAxis = geo(ROAD_FURNITURE.arrow.model).pos.filter((p) => Math.min(Math.abs(p[0]), Math.abs(p[2])) < 1e-4);
+    const reach = (p: number[]) => Math.max(Math.abs(p[0]), Math.abs(p[2]));
+    const tip = onAxis.reduce((a, b) => (reach(b) > reach(a) ? b : a));
+    expect(reach(tip)).toBeGreaterThan(0.1);
     const tipSide = Math.abs(tip[0]) > Math.abs(tip[2]) ? (tip[0] > 0 ? 1 : 3) : tip[2] > 0 ? 2 : 0;
     expect(tipSide).toBe(ROAD_FURNITURE.arrow.faces);
   });

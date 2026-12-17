@@ -98,6 +98,19 @@ describe('roadPlacements: tiles', () => {
     expect(dl.y).toBeCloseTo(roadSurfaceY(0) - t.surface! * t.sy!, 9);
   });
 
+  test('the first tile on the high side of a ramp stands on an abutment filling the cliff under it', () => {
+    const m = testWorld('0000111');
+    build(m, [0, 0], [6, 0]); // gentle pair on x = 2, 3; the cliff between x = 3 and x = 4
+    const top = of(placements(m, 4, 0, 2), ROAD_FURNITURE.fill.model);
+    expect(top.map((f) => f.x)).toEqual([m.x0 + 4.5, m.x0 + 4.5]);
+    expect(top.map((f) => +f.y.toFixed(6))).toEqual([0, Q_H].map((y) => +(y + ROAD_LOOK.lift).toFixed(6)));
+    expect(of(placements(m, 5, 0, 2), ROAD_FURNITURE.fill.model)).toEqual([]);
+    expect(of(placements(m, 1, 0, 0), ROAD_FURNITURE.fill.model)).toEqual([]);
+    const s = testWorld('00011');
+    build(s, [0, 0], [4, 0]); // one steep ramp on x = 2
+    expect(of(placements(s, 3, 0, 2), ROAD_FURNITURE.fill.model)).toHaveLength(2);
+  });
+
   test('a tunnel: nothing inside the hill, a portal facing out of each end', () => {
     const m = testWorld('0022200');
     build(m, [0, 0], [6, 0]);
@@ -233,6 +246,8 @@ describe('roadPlacements: furniture', () => {
     const lanes = byTile.get(m.x0 + 4)!.map((a) => +(a.z - (m.z0 + 1.5)).toFixed(3)).sort((a, b) => a - b);
     expect(lanes).toEqual(ROADS.oneway.laneOffsets.map((o) => +(-o).toFixed(3)).sort((a, b) => a - b));
     expect(arrows.every((a) => Math.abs(a.y - (roadSurfaceY(0) + ROAD_LOOK.arrowLift)) < 1e-9)).toBe(true);
+    // Flattened to a painted marking: a few millimetres tall.
+    expect(arrows.every((a) => a.sy !== undefined && a.sy === ROAD_LOOK.arrowFlat && a.sy < 0.1)).toBe(true);
   });
 });
 
