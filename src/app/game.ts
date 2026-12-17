@@ -15,11 +15,20 @@ import type { SaveData } from '../sim/save/format';
 import type { MapPresetId } from '../sim/mapgen/generate';
 import type { SimStart, SpeedIndex } from '../sim/protocol';
 import type { World } from '../sim/world';
+import type { ToolManager } from '../tools/toolManager';
 import { attachCameraControls } from './cameraControls';
+import { attachGameWorld, WORLD_KITS } from './gameWorld';
 import { startFrameLoop } from './loop';
 import { applyPose, startPose } from './startPose';
 
 export type GameStart = { seed: number; preset: MapPresetId; sandbox: boolean } | { load: SaveData };
+
+/** Whether a start is a sandbox game: a new game's option, or the flag in a loaded game's state. */
+export function isSandboxStart(start: GameStart): boolean {
+  if (!('load' in start)) return start.sandbox;
+  const state = start.load.state as { sandbox?: unknown } | null;
+  return state?.sandbox === true;
+}
 
 export interface Game {
   readonly host: SimHost;
@@ -34,6 +43,8 @@ export interface Game {
    * player ends following.
    */
   readonly vehicles: VehicleLayer | null;
+  /** The build tools (road types, roundabout, junction control, bulldoze) on the mirror World. */
+  readonly tools: ToolManager;
   /** What the host really runs in (after a fallback from the worker, this is 'inline'). */
   readonly mode: HostMode;
   /** Forwards to the renderer (every tier can be switched at runtime). */
@@ -79,6 +90,8 @@ export interface GameDeps {
   attachControls: typeof attachCameraControls;
   /** Makes the vehicle layer (and adds it to the renderer); without it the game draws no vehicles and does not load the car kit. */
   createVehicles?(renderer: Renderer, host: SimHost): VehicleLayer;
+  /** The road and preview layers, the tools and their canvas input (cleanups go onto the given list). */
+  attachWorld: typeof attachGameWorld;
   /** Puts the camera over the start parcel and returns that pose (the Home key goes back to it). */
   placeCamera(renderer: Renderer, world: World): CameraPose;
   openSlots(): Promise<SlotStore>;
@@ -99,6 +112,7 @@ const defaultDeps: GameDeps = {
     renderer.addLayer(layer);
     return layer;
   },
+  attachWorld: attachGameWorld,
   openSlots: () => openSlotStore(),
   captureThumb,
   placeCamera(renderer, world) {
@@ -212,7 +226,7 @@ export async function createGame(opts: GameOptions, deps: GameDeps = defaultDeps
   });
 
   // The simulation, the model kits and the slot store start together; a failure ends the start.
-  const [sim, kits, slotsResult] = await Promise.allSettled([hostStart, assets.load([...RENDERER_KITS, ...(deps.createVehicles ? VEHICLE_KITS : [])]), deps.openSlots()]);
+  const [sim, kits, slotsResult] = await Promise.allSettled([hostStart, assets.load([...new Set([...RENDERER_KITS, ...WORLD_KITS, ...(deps.createVehicles ? VEHICLE_KITS : [])])]), deps.openSlots()]);
   if (sim.status === 'rejected') throw sim.reason;
   const rawHost = sim.value.host;
   const { world } = sim.value;
@@ -263,6 +277,7 @@ export async function createGame(opts: GameOptions, deps: GameDeps = defaultDeps
       home,
       onUserInput: () => vehicles?.follow(null),
     }));
+    const gw = deps.attachWorld({ canvas, renderer: r, world, host, audio: a, sandbox: isSandboxStart(opts.start) }, cleanups);
 
     const unlock = () => {
       win.removeEventListener('pointerdown', unlock);
@@ -349,6 +364,7 @@ export async function createGame(opts: GameOptions, deps: GameDeps = defaultDeps
         lastNow = now;
         const alpha = host.frameAlpha();
         for (const cb of [...frameCbs]) cb(dt, alpha);
+        gw.update(); // the tile under a resting pointer may change as the camera moves; the preview is drawn
         r.update(dt, alpha);
         r.render();
         a.update(dt);
@@ -385,6 +401,7 @@ export async function createGame(opts: GameOptions, deps: GameDeps = defaultDeps
       audio: a,
       assets,
       vehicles,
+      tools: gw.tools,
       slots,
       mode: rawHost instanceof InlineHost ? 'inline' : 'worker',
       setQuality: (q) => r.setQuality(q),

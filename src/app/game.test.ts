@@ -5,7 +5,9 @@ import type { Renderer } from '../render/renderer';
 import type { AudioEngine } from '../audio/engine';
 import type { StatsSnapshot } from '../sim/protocol';
 import type { World } from '../sim/world';
-import { createGame, trackSpeed, watchTabVisibility, type GameDeps } from './game';
+import { createGame, isSandboxStart, trackSpeed, watchTabVisibility, type GameDeps } from './game';
+import { WORLD_KITS, type GameWorld } from './gameWorld';
+import { RENDERER_KITS } from '../render/renderer';
 
 type Listener = (e?: unknown) => void;
 
@@ -85,33 +87,40 @@ function setup(over: Partial<GameDeps> = {}) {
     list: vi.fn(async () => []), read: vi.fn(), remove: vi.fn(), recoveryCandidates: vi.fn(async () => []),
   };
   const detachControls = vi.fn();
+  const detachWorld = vi.fn(() => { log.push('world.cleanup'); });
+  const tools = { tag: 'tools' };
+  const attachWorld = vi.fn((_o: unknown, cleanups: Array<() => void>): GameWorld => {
+    cleanups.push(detachWorld);
+    return { tools, update: () => log.push('world.update') } as unknown as GameWorld;
+  });
   const createAudio = vi.fn((_url: string) => audio as unknown as AudioEngine);
   const deps: GameDeps = {
     createSimHost: vi.fn(async () => ({ host: host as unknown as SimHost, world: { tag: 'world' } as unknown as World })),
     createRenderer: vi.fn(() => renderer as unknown as Renderer),
     createAudio,
     attachControls: vi.fn(() => detachControls),
+    attachWorld,
     placeCamera: vi.fn(() => ({ target: new Vector3(), distance: 1, yaw: 0, pitch: 1 })),
     openSlots: vi.fn(async () => slots as never),
     captureThumb: vi.fn(() => 'data:image/jpeg;thumb'),
     win: win as unknown as Window,
     ...over,
   };
-  const assets = { load: vi.fn(async () => {}) };
+  const assets = { load: vi.fn(async (_kits: string[]) => {}) };
   const make = () => createGame(
     { canvas, ui: {} as HTMLElement, assets: assets as never, start: { seed: 1, preset: 'valley', sandbox: false }, quality: 'low' },
     deps,
   );
-  return { slots, state, win, doc, host, hostListeners, renderer, audio, detachControls, createAudio, deps, assets, log, make, contextCbs };
+  return { slots, state, win, doc, host, hostListeners, renderer, audio, detachControls, attachWorld, detachWorld, tools, createAudio, deps, assets, log, make, contextCbs };
 }
 
 describe('createGame', () => {
-  it('runs each frame in order: pump, alpha, onFrame callbacks, update, render, audio', async () => {
+  it('runs each frame in order: pump, alpha, onFrame callbacks, tools, update, render, audio', async () => {
     const s = setup();
     const game = await s.make();
     game.onFrame((dt, alpha) => s.log.push(`cb:${dt.toFixed(3)}:${alpha}`));
     s.win.run(1000);
-    expect(s.log).toEqual(['pump:17', 'alpha', 'cb:0.017:0.25', 'r.update', 'r.render', 'audio.update', 'audio.listener']);
+    expect(s.log).toEqual(['pump:17', 'alpha', 'cb:0.017:0.25', 'world.update', 'r.update', 'r.render', 'audio.update', 'audio.listener']);
     expect(s.renderer.update).toHaveBeenCalledWith(expect.closeTo(1 / 60, 6), 0.25);
     s.win.run(1016);
     expect(s.host.pump).toHaveBeenLastCalledWith(expect.closeTo(16, 6));
@@ -129,10 +138,11 @@ describe('createGame', () => {
     expect(yaw).toBe(0.5);
   });
 
-  it('loads the renderer kits and passes the quality, mode and start on', async () => {
+  it('loads the renderer kits and the road kits, and passes the quality, mode and start on', async () => {
     const s = setup();
     await s.make();
     expect(s.assets.load).toHaveBeenCalledOnce();
+    expect(new Set(s.assets.load.mock.calls[0][0] as string[])).toEqual(new Set([...RENDERER_KITS, ...WORLD_KITS]));
     expect(s.deps.createSimHost).toHaveBeenCalledWith({ seed: 1, preset: 'valley', sandbox: false }, undefined);
     expect(s.deps.createRenderer).toHaveBeenCalledWith(expect.anything(), s.assets, { tag: 'world' }, 'low');
   });
@@ -167,6 +177,25 @@ describe('createGame', () => {
     expect(game.assets).toBe(s.assets);
     expect(game.world).toEqual({ tag: 'world' });
     expect(game.mode).toBe('worker');
+    expect(game.tools).toBe(s.tools);
+  });
+
+  it('attaches the world (layers, tools, input) with the start\'s sandbox flag, on the mirror, renderer, host and audio', async () => {
+    const s = setup();
+    const game = await s.make();
+    expect(s.attachWorld).toHaveBeenCalledOnce();
+    expect(s.attachWorld.mock.calls[0][0]).toMatchObject({ renderer: s.renderer, world: { tag: 'world' }, audio: s.audio, sandbox: false });
+    game.dispose();
+    expect(s.detachWorld).toHaveBeenCalledOnce();
+  });
+
+  it('isSandboxStart: a new game\'s option, or the loaded state\'s flag', () => {
+    expect(isSandboxStart({ seed: 1, preset: 'valley', sandbox: true })).toBe(true);
+    expect(isSandboxStart({ seed: 1, preset: 'valley', sandbox: false })).toBe(false);
+    const load = (state: unknown) => ({ load: { version: 1, meta: {} as never, state } });
+    expect(isSandboxStart(load({ sandbox: true }))).toBe(true);
+    expect(isSandboxStart(load({ sandbox: false }))).toBe(false);
+    expect(isSandboxStart(load(null))).toBe(false);
   });
 
   it('the hidden-tab pause knows a pause sent through game.host just before hiding', async () => {
@@ -254,6 +283,7 @@ describe('createGame', () => {
     game.dispose();
     expect(s.win.pendingCount()).toBe(0);
     expect(s.detachControls).toHaveBeenCalledOnce();
+    expect(s.detachWorld).toHaveBeenCalledOnce();
     expect(s.host.dispose).toHaveBeenCalledOnce();
     expect(s.renderer.dispose).toHaveBeenCalledOnce();
     expect(s.audio.dispose).toHaveBeenCalledOnce();
@@ -440,13 +470,14 @@ describe('createGame: start-up failures', () => {
     expect(s.renderer.dispose).toHaveBeenCalledOnce();
     expect(s.audio.dispose).toHaveBeenCalledOnce();
     expect(s.detachControls).toHaveBeenCalledOnce();
+    expect(s.detachWorld).toHaveBeenCalledOnce();
     expect(s.win.count('pointerdown')).toBe(0);
     expect(s.win.count('keydown')).toBe(0);
     expect(s.win.pendingCount()).toBe(0);
     expect(s.win.__game).toBeUndefined();
   });
 
-  it.each(['placeCamera', 'attachControls'] as const)('%s throwing does not leak the host, renderer or audio', async (which) => {
+  it.each(['placeCamera', 'attachControls', 'attachWorld'] as const)('%s throwing does not leak the host, renderer or audio', async (which) => {
     const s = setup({ [which]: () => { throw new Error('boom'); } } as never);
     await expect(s.make()).rejects.toThrow('boom');
     expect(s.host.dispose).toHaveBeenCalledOnce();
