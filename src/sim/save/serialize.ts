@@ -6,6 +6,7 @@ import { Rng } from '../rng';
 import { START_SPEED, Sim } from '../sim';
 import { MAP_H, MAP_W } from '../types';
 import { World, type WorldSnapshot } from '../world';
+import type { CitySave } from '../city/buildings';
 import { SAVE_VERSION, type SaveData, type SaveMeta } from './format';
 import { SaveError } from './migrate';
 import { validateSimState } from './validate';
@@ -23,6 +24,8 @@ export interface SimStateV1 {
   speed: SpeedIndex;
   sandbox: boolean;
   money: number;
+  /** Zone building timers, growth cursors and the city's rng stream. */
+  city: CitySave;
 }
 
 /** A deep copy of the simulation state. */
@@ -34,6 +37,7 @@ export function serializeSim(sim: Sim): unknown {
     speed: sim.speed,
     sandbox: sim.sandbox,
     money: sim.money,
+    city: sim.city.state.save(),
   };
   return state;
 }
@@ -45,6 +49,9 @@ export function serializeSim(sim: Sim): unknown {
  */
 export const OPTIONAL_DEFAULTS: { [K in keyof SimStateV1]?: () => SimStateV1[K] } = {
   speed: () => START_SPEED,
+  // Development saves from before zones: an empty city. Fills `lives` for no buildings only, so a
+  // save that has buildings but no city section stays corrupt.
+  city: () => ({ nextId: 1, rng: new Rng(0).fork('city').state(), cursors: [0, 0, 0, 0], levelUps: 0, lives: [] }),
 };
 
 /** The same for fields of the world snapshot inside the state. */
@@ -75,7 +82,7 @@ export function deserializeSim(state: unknown): Sim {
     const world = World.fromSnapshot(s.world);
     return new Sim(
       { seed: world.seed, preset: world.preset, sandbox: s.sandbox },
-      { world, tick: s.tick, rng: Rng.from(s.rng), speed: s.speed, money: s.money },
+      { world, tick: s.tick, rng: Rng.from(s.rng), speed: s.speed, money: s.money, city: s.city },
     );
   } catch (e) {
     if (e instanceof SaveError) throw e;

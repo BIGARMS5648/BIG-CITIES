@@ -11,7 +11,7 @@ import { validateSimState } from './validate';
 const steps = (s: Sim, n: number) => { for (let i = 0; i < n; i++) s.step(); };
 const road = (idx: number, q = 2): RoadPiece => ({ idx, q, type: 'street', conn: 0b1010, ramp: 0, rampDir: Dir.N, exits: 0b1010, ctrl: Ctrl.None });
 const house = (id: number): Building =>
-  ({ id, def: 'house', x: 100, z: 100, w: 2, d: 2, rot: Dir.E, level: 2, state: 'active', progress: 1, access: roadKey(5, 2) });
+  ({ id, def: 'ind.2x2.2', x: 100, z: 100, w: 2, d: 2, rot: Dir.E, level: 2, state: 'active', progress: 1, access: roadKey(5, 2) });
 
 /** A sim with roads and a building put in directly (no command writes them yet). */
 function populated(seed = 3, preset: (typeof PRESET_IDS)[number] = 'valley'): Sim {
@@ -20,6 +20,8 @@ function populated(seed = 3, preset: (typeof PRESET_IDS)[number] = 'valley'): Si
   s.world.roads.set(roadKey(5, 2), road(5));
   s.world.buildings.set(7, house(7));
   s.world.buildingAt[100 * 240 + 100] = 7;
+  s.city.rebuild(); // timers for the building put in directly
+  s.city.state.nextId = 8;
   s.money = 12_345.5;
   return s;
 }
@@ -107,6 +109,13 @@ describe('deserializeSim rejects damaged state with SaveError corrupt', () => {
     ['building NaN progress', (s) => { s.world.buildings[0].progress = NaN; }, /progress/],
     ['duplicate building id', (s) => { s.world.buildings.push({ ...s.world.buildings[0] }); }, /duplicate/],
     ['buildingAt refers to a missing building', (s) => { s.world.buildingAt[3] = 42; }, /missing building/],
+    ['unknown building def', (s) => { s.world.buildings[0].def = 'house'; }, /def/],
+    ['city missing timers of a building', (s) => { s.city.lives = []; }, /lives/],
+    ['city timers of a missing building', (s) => { s.city.lives[0].id = 8; }, /lives/],
+    ['city timer NaN', (s) => { s.city.lives[0].end = NaN; }, /end/],
+    ['city nextId not above every building id', (s) => { s.city.nextId = 7; }, /nextId/],
+    ['city cursor out of range', (s) => { s.city.cursors[1] = -1; }, /cursors/],
+    ['city rng all zero', (s) => { s.city.rng = [0, 0, 0, 0]; }, /rng/],
     ['roads not an array', (s) => { s.world.roads = {}; }, /roads/],
     ['entry dir out of range', (s) => { s.world.entry.dir = 9; }, /dir/],
     ['state is null', () => null, /not an object/],
@@ -142,6 +151,17 @@ describe('optional sections', () => {
     const back = deserializeSim(s);
     expect(back.world.reserved.every((v) => v === 0)).toBe(true);
     expect(back.hash()).toBe(src.hash());
+  });
+  test('a save without the city section (development save, no buildings) loads with an empty city', () => {
+    const src = new Sim({ seed: 3, preset: 'valley', sandbox: true });
+    const s = stateOf(src); delete s.city;
+    const back = deserializeSim(s);
+    expect(back.city.state.lives.size).toBe(0);
+    expect(back.city.state.nextId).toBe(1);
+  });
+  test('a save with buildings but without the city section is corrupt', () => {
+    const s = stateOf(populated()); delete s.city;
+    failsWith(() => deserializeSim(s), 'corrupt', /nextId/);
   });
   test('a present but malformed optional field is corrupt, not defaulted', () => {
     const s = stateOf(populated()); s.speed = 'fast';

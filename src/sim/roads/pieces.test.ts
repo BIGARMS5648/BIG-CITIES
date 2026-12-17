@@ -96,7 +96,7 @@ describe('bulldoze planning: nothing the rectangle did not touch, nothing left d
     const sim = simOn(m);
     sim.apply({ t: 'road.build', type: 'street', from: m.idx(0, 0), to: m.idx(6, 0), mode: 'auto' });
     const h = sim.hash();
-    expect(sim.query({ q: 'bulldozePlan', ...rect(m, 1, 1) })).toEqual({ remove: [], kept: [{ key: key(m, 1, 0, 2), reason: 'err.bulldoze.anchored' }], cost: 0 });
+    expect(sim.query({ q: 'bulldozePlan', ...rect(m, 1, 1) })).toEqual({ remove: [], kept: [{ key: key(m, 1, 0, 2), reason: 'err.bulldoze.anchored' }], buildings: [], cost: 0 });
     expect(sim.apply({ t: 'bulldoze', ...rect(m, 1, 1) })).toEqual({ ok: false, reason: 'err.bulldoze.anchored' });
     expect(sim.hash()).toBe(h);
   });

@@ -8,6 +8,9 @@ import {
 } from '../types';
 import { PRESET_IDS } from '../mapgen/presets';
 import { RESERVED_ROUNDABOUT } from '../roads/network';
+import type { BuildingLife, CitySave } from '../city/buildings';
+import { BUILDING_BY_ID } from '../../content/buildings';
+import { ZONE_KINDS } from '../../content/zones';
 import { SaveError } from './migrate';
 
 const TILES = MAP_W * MAP_H;
@@ -121,8 +124,52 @@ const STATE_FIELDS: Record<string, Pred> = {
   money: finite,
 };
 
+const tickLike: Pred = (v) => typeof v === 'number' && Number.isSafeInteger(v);
+const dayCount = intIn(0, 0xffff);
+const LIFE_FIELDS: Record<keyof BuildingLife, Pred> = {
+  id: intIn(1, 0x7fffffff),
+  start: tickLike,
+  end: tickLike,
+  levelSince: tickLike,
+  noUtil: dayCount,
+  lowSat: dayCount,
+  lowJobs: dayCount,
+  noGoods: dayCount,
+  abandoned: dayCount,
+};
+const CITY_FIELDS: Record<keyof CitySave, Pred> = {
+  nextId: intIn(1, 0x7fffffff),
+  rng: STATE_FIELDS.rng,
+  cursors: (v) => Array.isArray(v) && v.length === ZONE_KINDS.length && v.every(intIn(0, TILES - 1)),
+  levelUps: intIn(0, 0x7fffffff),
+  lives: Array.isArray,
+};
+
+/**
+ * Checks the `city` part of the state against the (already checked) world: one timer record per
+ * world building, known building defs (zone buildings only so far), ids below nextId.
+ */
+function validateCity(c: unknown, world: { buildings: Building[] }): void {
+  checkRecord('city', c, CITY_FIELDS);
+  const city = c as CitySave;
+  const ids = new Set(world.buildings.map((b) => b.id));
+  for (const b of world.buildings) {
+    if (!BUILDING_BY_ID.has(b.def)) corrupt(`world.buildings entry.def ${b.def}`);
+    if (b.id >= city.nextId) corrupt('city.nextId');
+  }
+  const seen = new Set<number>();
+  for (const l of city.lives) {
+    checkRecord('city.lives entry', l, LIFE_FIELDS);
+    const id = (l as BuildingLife).id;
+    if (seen.has(id) || !ids.has(id)) corrupt('city.lives entry.id');
+    seen.add(id);
+  }
+  if (seen.size !== ids.size) corrupt('city.lives missing');
+}
+
 export function validateSimState(state: unknown): void {
   if (!isObj(state)) corrupt('not an object');
   for (const [k, ok] of Object.entries(STATE_FIELDS)) if (!ok(state[k])) corrupt(k);
   validateWorldSnapshot(state.world);
+  validateCity(state.city, state.world as { buildings: Building[] });
 }

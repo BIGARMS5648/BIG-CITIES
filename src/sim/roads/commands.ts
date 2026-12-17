@@ -6,15 +6,19 @@ import type { Sim } from '../sim';
 import { Ctrl, MAP_H, MAP_W, tileIdx, type TileIndex } from '../types';
 import { ROUNDABOUT_DEF } from '../../content/roads';
 import { captureUndo } from '../progress/undo';
+import { removeBuilding } from '../city/buildings';
 import { roundaboutCentreOf } from './network';
 import { commitRoundabout, planBulldoze, planRoundabout, removeRoads, ringQ, sideCount, type BulldozePlan } from './pieces';
 import { commitRoad, planRoad, type RoadBuildSpec, type RoadPlan } from './placement';
 
 type Cmd<K extends string> = Extract<Command, { t: K }>;
 
-/** Records an undoable change, charges `cost` (not in sandbox) and reports it. */
+/**
+ * Records an undoable change, charges `cost` (not in sandbox) and reports it. The city reacts to
+ * the change inside the capture (buildings losing road access), so undo restores those too.
+ */
 function commitCharged(sim: Sim, cost: number, at: TileIndex, change: () => void): void {
-  const entry = captureUndo(sim.rec, cost, at, change);
+  const entry = captureUndo(sim.rec, cost, at, () => { change(); sim.city.flush(); });
   sim.history.push(entry);
   if (!sim.sandbox && cost !== 0) {
     sim.money -= cost;
@@ -47,17 +51,24 @@ const isRect = (r: Rect) => [r.x0, r.z0, r.x1, r.z1].every((v) => typeof v === '
 
 /** The `bulldozePlan` query: what a bulldoze rectangle removes and what it protects (and why). */
 export function bulldozePlanQuery(sim: Sim, r: Rect): BulldozePlan {
-  return isRect(r) ? planBulldoze(sim.world, r.x0, r.z0, r.x1, r.z1) : { remove: [], kept: [], cost: 0 };
+  return isRect(r) ? planBulldoze(sim.world, r.x0, r.z0, r.x1, r.z1) : { remove: [], kept: [], buildings: [], cost: 0 };
 }
 
 export function bulldozeCommand(sim: Sim, cmd: Cmd<'bulldoze'>, commit: boolean): CommandResult {
   if (!isRect(cmd)) return { ok: false, reason: 'err.badCommand' };
   const plan = planBulldoze(sim.world, cmd.x0, cmd.z0, cmd.x1, cmd.z1);
-  if (!plan.remove.length) {
+  if (!plan.remove.length && !plan.buildings.length) {
     const anchored = plan.kept.some((k) => k.reason === 'err.bulldoze.anchored');
     return { ok: false, reason: anchored ? 'err.bulldoze.anchored' : 'err.bulldoze.empty' };
   }
-  if (commit) commitCharged(sim, 0, sim.world.roads.get(plan.remove[0])!.idx, () => removeRoads(sim.world, sim.rec, plan.remove));
+  if (commit) {
+    const w = sim.world;
+    const at = plan.remove.length ? w.roads.get(plan.remove[0])!.idx : tileIdx(w.buildings.get(plan.buildings[0])!.x, w.buildings.get(plan.buildings[0])!.z);
+    commitCharged(sim, 0, at, () => {
+      for (const id of plan.buildings) removeBuilding(sim, id);
+      if (plan.remove.length) removeRoads(w, sim.rec, plan.remove);
+    });
+  }
   return { ok: true, cost: 0 };
 }
 

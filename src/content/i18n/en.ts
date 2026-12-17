@@ -137,4 +137,6 @@ export const en: Record<StringKey, string> = {
   'err.undo.stale': 'The city has changed since; this can\'t be undone',
   'err.noMoney': 'Not enough money',
   'err.badCommand': 'That request isn\'t valid',
+  'err.zone.nothing': 'Nothing to zone here. Zones go on empty land you own, within 4 tiles of a road',
+  'notify.city.noRoadAccess': '{n} buildings lost their road and were abandoned',
 };

@@ -157,6 +157,8 @@ export interface BulldozePlan {
   remove: number[];
   /** Pieces in the rectangle that stay: `err.bulldoze.anchored` or `err.road.unowned`. */
   kept: { key: number; reason: string }[];
+  /** Zone buildings whose lot intersects the rectangle (removed whole), ascending ids. */
+  buildings: number[];
   /** Bulldozing refunds nothing and costs nothing. */
   cost: number;
 }
@@ -168,7 +170,8 @@ export interface BulldozePlan {
  *   when the rectangle holds one of its tiles; a tunnel only when both portals are inside;
  * - a ground piece (or a whole roundabout) goes, unless it anchors a structure that does not go:
  *   then it is kept (anchored);
- * - anything with a piece on an unowned parcel is kept (unowned). Pure.
+ * - anything with a piece on an unowned parcel is kept (unowned);
+ * - every zone building with a lot tile in the rectangle goes whole (zones stay). Pure.
  */
 export function planBulldoze(w: World, x0: number, z0: number, x1: number, z1: number): BulldozePlan {
   const lx = Math.max(0, Math.min(x0, x1)), hx = Math.min(MAP_W - 1, Math.max(x0, x1));
@@ -177,6 +180,8 @@ export function planBulldoze(w: World, x0: number, z0: number, x1: number, z1: n
   const owned = (keys: number[]) => keys.every((k) => w.isOwned(w.roads.get(k)!.idx));
   const remove = new Set<number>(), seen = new Set<number>(), grounds: number[][] = [];
   const kept: { key: number; reason: string }[] = [];
+  const buildings = new Set<number>();
+  for (let z = lz; z <= hz; z++) for (let x = lx; x <= hx; x++) if (w.buildingAt[tileIdx(x, z)]) buildings.add(w.buildingAt[tileIdx(x, z)]);
   // Structures first: whether a ground piece may go depends on them.
   for (let z = lz; z <= hz; z++) {
     for (let x = lx; x <= hx; x++) {
@@ -199,7 +204,7 @@ export function planBulldoze(w: World, x0: number, z0: number, x1: number, z1: n
     if (free) for (const k of group) remove.add(k);
     else kept.push({ key, reason: 'err.bulldoze.anchored' });
   }
-  return { remove: [...remove], kept, cost: 0 };
+  return { remove: [...remove], kept, buildings: [...buildings].sort((a, b) => a - b), cost: 0 };
 }
 
 /** Removes what planBulldoze finds; returns the removed keys. */

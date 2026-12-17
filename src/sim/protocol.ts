@@ -5,6 +5,7 @@ import type { BulldozePlan } from './roads/pieces';
 import type { RoadBuildSpec, RoadPlan } from './roads/placement';
 import type { SaveData } from './save/format';
 import type { Ctrl, Dir, RoadTypeId, TileIndex, Zone } from './types';
+import type { ZonePlan } from './city/zones';
 
 /** Simulation ticks per real second at 1x. */
 export const TICK_HZ = 20;
@@ -28,9 +29,13 @@ export type Command =
 
 export type CommandType = Command['t'];
 
-/** `reason` is an i18n key (e.g. 'err.notImplemented'). */
-export interface CommandResult { ok: boolean; reason?: string; cost?: number }
+/** `reason` is an i18n key (e.g. 'err.notImplemented'). `count`: tiles changed (zone.paint). */
+export interface CommandResult { ok: boolean; reason?: string; cost?: number; count?: number }
 
+/**
+ * Building events: `building.added` = construction started, `building.done` = construction finished,
+ * `building.level` = levelled up, `building.abandoned`, `building.removed` (x, z: footprint corner).
+ */
 export type SimEvent =
   | { t: 'building.added' | 'building.done' | 'building.level' | 'building.abandoned' | 'building.removed'; id: number; x: number; z: number }
   | { t: 'road.changed'; count: number; x: number; z: number } | { t: 'money'; delta: number; x?: number; z?: number }
@@ -69,6 +74,8 @@ export interface QueryMap {
   roadPlan: { in: Omit<RoadBuildSpec, 't'>; out: RoadPlan };
   /** What a `bulldoze` rectangle would remove and which pieces it protects (and why), for the road tool. */
   bulldozePlan: { in: { x0: number; z0: number; x1: number; z1: number }; out: BulldozePlan };
+  /** What a `zone.paint` would change (same planning function as the command), for the zone tool. */
+  zonePlan: { in: { zone: Zone; x0: number; z0: number; x1: number; z1: number }; out: ZonePlan };
 }
 export type QueryName = keyof QueryMap;
 export type Query = { [K in QueryName]: { q: K } & QueryMap[K]['in'] }[QueryName];
