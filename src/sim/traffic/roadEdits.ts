@@ -1,7 +1,9 @@
 // Fitting vehicles to the roads after an edit: lanes on re-typed pieces, reservations on changed
 // pieces, and the overlap check for vehicles moved across the road. Called by Traffic.onRoadsChanged.
 import { HARD_GAP } from '../../content/vehicles';
-import { TYPE_SHIFT, type TrafficCore } from './core';
+import { JH, TYPE_SHIFT, type TrafficCore } from './core';
+import { codeHout } from './conflicts';
+import { holdsConflict } from './intersections';
 import { queueOf } from './queues';
 import { HOLDS, NO_LANE } from './state';
 
@@ -36,8 +38,20 @@ export function crowded(tr: TrafficCore, i: number): boolean {
   return false;
 }
 
+/**
+ * Whether the move through slot s that leaves with heading hout changed shape in the road change
+ * being applied: the slot changed hands, the move now ends in another lane (exitIx), or the ring
+ * around it changed. (A junction's conflict table also changes when only other moves changed;
+ * that alone keeps a vehicle: recheckHolders sees to the holders being still apart.)
+ */
+function moveChanged(tr: TrafficCore, s: number, hout: number): boolean {
+  if (s >= tr.oldKeys.length || tr.oldKeys[s] !== tr.graph.keys[s]) return true;
+  return tr.oldExitIx[s * 4 + hout] !== tr.rc.exitIx[s * 4 + hout] || tr.oldRingOut[s] !== tr.rc.ringOut[s];
+}
+
 /** Whether slot s's conflict table changed in the road change being applied. */
-const ctabChanged = (tr: TrafficCore, s: number): boolean => s < tr.oldCtab.length && tr.oldCtab[s] !== tr.rc.ctab[s];
+const ctabChanged = (tr: TrafficCore, s: number): boolean =>
+  s >= tr.oldKeys.length || tr.oldKeys[s] !== tr.graph.keys[s] || tr.oldCtab[s] !== tr.rc.ctab[s];
 
 /**
  * After its piece (or the next) changed: lane within the piece's lanes now, move length, next
@@ -46,9 +60,9 @@ const ctabChanged = (tr: TrafficCore, s: number): boolean => s < tr.oldCtab.leng
  */
 export function fitLanes(tr: TrafficCore, i: number, merged: number[]): boolean {
   const st = tr.st, rc = tr.rc, s = st.slot[i], pos = st.pos[i], n = st.pathLen[i];
-  // A junction whose moves changed shape (an exit now ends in another lane): the reservation no
-  // longer describes the path drawn through it.
-  if (rc.isJunction(s) && ctabChanged(tr, s)) return false;
+  // In a junction whose move for this vehicle changed shape (it now ends in another lane): the
+  // reservation no longer describes the path drawn through it.
+  if (rc.isJunction(s) && moveChanged(tr, s, st.hout[i])) return false;
   if (rc.type[s] !== tr.oldType[i]) {
     // Re-typed under the vehicle: in a junction its reservation no longer fits; elsewhere it keeps
     // its place across the road (the closest lane now).
@@ -89,9 +103,10 @@ export function dropChangedHolds(tr: TrafficCore, i: number, changed: ReadonlySe
     const p = st.holdPos[b + h];
     if (p <= pos) continue;
     if (frontIn && p === pos + 1) {
-      // Its front is in that junction already: it goes on, unless the junction was re-typed.
-      const js = tr.graph.slot(path[p]);
-      if (js < 0 || st.holdMove[b + h] >> TYPE_SHIFT !== tr.rc.type[js] || ctabChanged(tr, js)) return false;
+      // Its front is in that junction already: it goes on, unless the junction was re-typed or
+      // its move there changed shape.
+      const js = tr.graph.slot(path[p]), m = st.holdMove[b + h];
+      if (js < 0 || m >> TYPE_SHIFT !== tr.rc.type[js] || moveChanged(tr, js, codeHout(m))) return false;
       continue;
     }
     if (changed.has(path[p]) || (p + 1 < n && changed.has(path[p + 1]))) touched = true;
@@ -100,4 +115,54 @@ export function dropChangedHolds(tr: TrafficCore, i: number, changed: ReadonlySe
   for (let h = 0; h < HOLDS; h++) if (st.holdPos[b + h] > (frontIn ? pos + 1 : pos)) st.holdPos[b + h] = -1;
   st.exitPos[i] = -1; // promised room is re-derived by rebuildIndex
   return true;
+}
+
+/**
+ * After rebuildIndex in a road change: in each junction whose conflict table changed, two holders
+ * whose moves conflict under the new table but did not under the old one cannot both stay (holds
+ * are granted only to moves apart from every other holder). Of such a pair, a vehicle whose front
+ * is not in the junction yet gives up its holds from there on and asks again; else the one with
+ * the higher index goes (`drop`). With unchanged moves the tables agree on them, so this finds
+ * nothing in practice; it keeps the rule true whatever the tables. True when anything changed
+ * (indexes need rebuilding).
+ */
+export function recheckHolders(tr: TrafficCore, drop: (i: number) => void): boolean {
+  const st = tr.st, rc = tr.rc, n = Math.min(rc.cap, tr.oldCtab.length);
+  let any = false;
+  for (let s = 0; s < n; s++) {
+    if (!rc.isJunction(s) || !ctabChanged(tr, s) || tr.jhN[s] < 2) continue;
+    const t = rc.ctab[s], t0 = tr.oldCtab[s], key = tr.graph.keys[s], base = s * JH;
+    for (let a = 0; a < tr.jhN[s]; a++) {
+      for (let c = a + 1; c < tr.jhN[s]; c++) {
+        const va = tr.jhV[base + a], vc = tr.jhV[base + c];
+        if (!st.alive[va] || !st.alive[vc] || va === vc) continue;
+        const ma = tr.jhM[base + a], mc = tr.jhM[base + c];
+        if (!holdsConflict(t, ma, mc) || holdsConflict(t0, ma, mc)) continue;
+        const pa = outside(tr, va, key), pc = outside(tr, vc, key);
+        if (pc >= 0) release(tr, vc, pc);
+        else if (pa >= 0) release(tr, va, pa);
+        else drop(va > vc ? va : vc);
+        any = true;
+      }
+    }
+  }
+  return any;
+}
+
+/** Path index of the junction `key` ahead of vehicle i while its front is not in it yet, else −1. */
+function outside(tr: TrafficCore, i: number, key: number): number {
+  const st = tr.st, pos = st.pos[i];
+  if (st.key[i] === key) return -1;
+  for (let k = pos + 1; k < st.pathLen[i]; k++) {
+    if (st.paths[i][k] !== key) continue;
+    return k === pos + 1 && st.s[i] + st.vlen[i] * 0.5 > st.end[i] ? -1 : k;
+  }
+  return -1;
+}
+
+/** Vehicle i gives up its holds from path index p on and its promised exit (it asks again). */
+function release(tr: TrafficCore, i: number, p: number): void {
+  const st = tr.st;
+  for (let h = i * HOLDS; h < i * HOLDS + HOLDS; h++) if (st.holdPos[h] >= p) st.holdPos[h] = -1;
+  st.exitPos[i] = -1;
 }

@@ -59,8 +59,14 @@ export class TrafficCore {
   /** Per vehicle during a road change: lane offset and piece type before it (−1 none). */
   oldOff = new Float64Array(0);
   oldType = new Int16Array(0);
-  /** Each slot's conflict table before a road change (a junction whose moves changed shape). */
+  /**
+   * Per slot, before a road change: its roadKey, conflict table, exit lanes (RoadCache.exitIx) and
+   * ring exit, to tell which junction moves changed shape (roadEdits.ts moveChanged).
+   */
+  oldKeys = new Int32Array(0);
   oldCtab = new Uint16Array(0);
+  oldExitIx = new Int8Array(0);
+  oldRingOut = new Int8Array(0);
   readonly cong = new Congestion();
   /** Scratch for closing a congestion window (capacity × 4). */
   waited = new Uint8Array(0);

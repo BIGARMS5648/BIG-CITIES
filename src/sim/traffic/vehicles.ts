@@ -16,7 +16,7 @@ import { resolveJunctions, signalPhase } from './intersections';
 import * as M from './motion';
 import { rebuildIndex } from './rebuild';
 import { layoutValid } from './graphLayout';
-import { crowded, dropChangedHolds, fitLanes, drawnOffset } from './roadEdits';
+import { crowded, dropChangedHolds, fitLanes, drawnOffset, recheckHolders } from './roadEdits';
 import * as R from './roadCache';
 import { ringPointInto } from './ringLanes';
 import { place } from './spawn';
@@ -348,7 +348,10 @@ export class Traffic extends TrafficCore {
       this.oldOff[i] = ok ? drawnOffset(this, i) : 0;
       this.oldType[i] = ok ? this.rc.type[s] : -1;
     }
+    this.oldKeys = this.graph.keys.slice(0, this.rc.cap);
     this.oldCtab = this.rc.ctab.slice();
+    this.oldExitIx = this.rc.exitIx.slice();
+    this.oldRingOut = this.rc.ringOut.slice();
     this.syncRoads(keys);
     const st = this.st, g = this.graph, changed = new Set(keys), merged: number[] = [];
     for (let i = 0; i < st.hwm; i++) {
@@ -365,8 +368,9 @@ export class Traffic extends TrafficCore {
       for (let k = pos + 1; k < n; k++) if (changed.has(path[k])) { st.flags[i] |= F_REROUTE; break; }
     }
     rebuildIndex(this);
+    // Holders of a junction whose conflict table changed, with their moves unchanged: still apart.
+    let dropped = recheckHolders(this, (i) => this.drop(i));
     // A vehicle moved across the road on a re-typed piece may now sit on top of another one.
-    let dropped = false;
     for (const i of merged) if (crowded(this, i)) { this.drop(i); dropped = true; }
     // A vehicle turned round on a piece that just became a dead end needs that piece to itself.
     for (let i = 0; i < st.hwm; i++) {

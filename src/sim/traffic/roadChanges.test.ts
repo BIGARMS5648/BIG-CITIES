@@ -161,6 +161,46 @@ describe('road changes under traffic', { timeout: 60_000 }, () => {
     expect(t.removedByEdit).toBe(1);
   });
 
+  test('a new arm on a busy junction keeps the vehicles in it whose own moves did not change', () => {
+    // A street T at (120, 120) (west, east, south arms); a dirt arm is added to the north. Moves
+    // out through the new arm end in its lane (0.14, not the street's 0.155), so the junction gets
+    // another conflict table, but no move of the vehicles inside goes north: they all stay.
+    const w = emptyWorld();
+    layRoad(w, 'street', 104, 120, 136, 120);
+    layRoad(w, 'street', 120, 120, 120, 136);
+    const h = new Harness(w, new RoadGraph(w));
+    h.check = check;
+    const W = k0(104, 120), E = k0(136, 120), S = k0(120, 136);
+    for (let k = 0; k < 20; k++) for (const [a, b] of [[W, E], [E, W], [W, S], [S, E], [E, S], [S, W]]) h.add(a, b, 'car', k % 7);
+    const t = h.traffic, st = t.st, j = h.g.slot(k0(120, 120));
+    // Vehicles inside the junction or with their front in it.
+    const inJunction = () => {
+      const ids: number[] = [];
+      for (let i = 0; i < st.hwm; i++) {
+        if (!st.alive[i]) continue;
+        const next = st.pos[i] + 1 < st.pathLen[i] ? h.g.slot(st.paths[i][st.pos[i] + 1]) : -1;
+        if (st.slot[i] === j || (next === j && st.s[i] + st.vlen[i] * 0.5 > st.end[i])) ids.push(st.id(i));
+      }
+      return ids;
+    };
+    let before: number[] = [];
+    for (let n = 0; n < 2000 && before.length < 2; n++) { h.tick(); before = inJunction(); }
+    expect(before.length).toBeGreaterThanOrEqual(2);
+    const table = t.rc.ctab[j];
+    const plan = planRoad(w, { type: 'dirt', from: tileIdx(120, 120), to: tileIdx(120, 110), mode: 'auto' });
+    expect(plan.ok).toBe(true);
+    edit(t, h.g, (rec) => commitRoad(w, rec, plan));
+    expect(t.rc.ctab[j]).not.toBe(table); // the junction's conflict table did change
+    expect(t.removedByEdit).toBe(0);
+    const after = new Set(inJunction());
+    for (const id of before) expect(after.has(id), `vehicle ${id}`).toBe(true);
+    check(t);
+    h.runAll(6000);
+    expect(t.count).toBe(0);
+    expect(h.stats.failed).toBe(0);
+    expect(t.removedByEdit).toBe(0);
+  });
+
   test('deleting every road removes every vehicle', () => {
     const sc = buildScenario('grid-rush');
     sc.h.check = check;
