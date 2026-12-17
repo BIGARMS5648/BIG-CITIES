@@ -15,6 +15,21 @@ function tSim(): Sim {
   return new Sim({ seed: 0, preset: 'plains', sandbox: true }, { world: w, tick: 0, rng: new Rng(1), speed: 1, money: 0 });
 }
 
+/**
+ * A T junction at (110, 100) whose east arm is a one-way flowing west (towards the junction), so a
+ * vehicle from the west cannot go straight on there (the reviewer's probe); a loop brings the stem
+ * and the one-way together.
+ */
+function oneWaySim(): Sim {
+  const w = emptyWorld();
+  layRoad(w, 'street', 100, 100, 110, 100);
+  layRoad(w, 'street', 110, 100, 110, 110);
+  layRoad(w, 'oneway', 120, 100, 110, 100);
+  layRoad(w, 'street', 120, 100, 120, 110);
+  layRoad(w, 'street', 110, 110, 120, 110);
+  return new Sim({ seed: 0, preset: 'plains', sandbox: true }, { world: w, tick: 0, rng: new Rng(1), speed: 1, money: 0 });
+}
+
 function drive(s: Sim, trip: TripSpec): { arrived: TripSpec[]; failed: TripSpec[] } {
   expect(s.traffic.spawn(trip)).toBeGreaterThanOrEqual(0);
   const arrived: TripSpec[] = [], failed: TripSpec[] = [];
@@ -29,6 +44,19 @@ function drive(s: Sim, trip: TripSpec): { arrived: TripSpec[]; failed: TripSpec[
 describe('trips ending on a junction tile', () => {
   test('from the stem of a T (no way straight on)', () => {
     const r = drive(tSim(), { from: k0(110, 110), to: k0(110, 100), kind: 'car', model: 0, purpose: 'home', origin: 0, dest: 0 });
+    expect(r.failed).toEqual([]);
+    expect(r.arrived).toHaveLength(1);
+  });
+
+  test.each([
+    ['from the west: straight on would run against the one-way', 100, 100],
+    ['from the stem', 110, 110],
+    ['along the one-way', 120, 100],
+  ] as const)('a junction beside a one-way, %s', (_name, x, z) => {
+    const s = oneWaySim();
+    const j = s.roads.slot(k0(110, 100));
+    expect(s.roads.canMove(j, 1, 1)).toBe(false); // east out of the junction is against the flow
+    const r = drive(s, { from: k0(x, z), to: k0(110, 100), kind: 'car', model: 0, purpose: 'home', origin: 0, dest: 0 });
     expect(r.failed).toEqual([]);
     expect(r.arrived).toHaveLength(1);
   });

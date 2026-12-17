@@ -172,8 +172,9 @@ export class TrafficCore {
 
   /**
    * Heading of the move out of element k of `path`: towards the next element; on the last tile
-   * the way the piece leads on (round the bend of a two-way corner, else straight; where straight on
-   * is impossible, e.g. a T junction reached from its stem, a legal turn: right, else left).
+   * the way the piece leads on (round the bend of a two-way corner, else straight; on a junction
+   * where going straight on is not a legal move, e.g. a T reached from its stem or straight on
+   * against a one-way, a legal turn: right, else left).
    */
   outDirOn(path: ArrayLike<number>, n: number, k: number): number {
     if (k + 1 < n) return stepDir(path[k], path[k + 1]);
@@ -181,7 +182,7 @@ export class TrafficCore {
     if (s < 0) return hin;
     const conn = this.rc.conn[s], rest = conn & ~(1 << ((hin + 2) & 3));
     if (rest !== 0 && (rest & (rest - 1)) === 0 && conn !== 5 && conn !== 10) return 31 - Math.clz32(rest);
-    if ((conn & (1 << hin)) !== 0 || !this.rc.isJunction(s)) return hin;
+    if (!this.rc.isJunction(s) || this.graph.canMove(s, hin, hin)) return hin;
     for (const d of [(hin + 1) & 3, (hin + 3) & 3]) if ((conn & (1 << d)) !== 0 && this.graph.canMove(s, hin, d)) return d;
     return hin;
   }
