@@ -180,6 +180,7 @@ export async function silentControls(done) {
     tested.add(key);
     fresh.push(key);
     const heard = sounds.length;
+    sessionStorage.setItem('hud-sweep', JSON.stringify({ key, heard: Number(sessionStorage.getItem('hud-sounds') ?? 0) }));
     el.click();
     await new Promise((r) => setTimeout(r, 40));
     if (sounds.length === heard) silent.push(key);

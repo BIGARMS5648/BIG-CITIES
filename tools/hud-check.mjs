@@ -261,7 +261,17 @@ async function runCase(page, c) {
       await page.goto(`${base}/hud.html?screen=${c.screen}&lang=ko&scale=1&still=1`);
       await page.waitForFunction(() => window.__hud?.ready);
       await page.waitForTimeout(200);
-      const { silent, fresh } = await page.evaluate(silentControls, done);
+      let result;
+      try {
+        result = await page.evaluate(silentControls, done);
+      } catch (e) {
+        if (!/context was destroyed|navigation/i.test(e.message)) throw e;
+        // The click reloaded the page: judge it by the sound count kept in sessionStorage.
+        await page.waitForFunction(() => window.__hud?.ready);
+        const { key, heard, now } = await page.evaluate(() => ({ ...JSON.parse(sessionStorage.getItem('hud-sweep') ?? '{}'), now: Number(sessionStorage.getItem('hud-sounds') ?? 0) }));
+        result = { silent: now > heard ? [] : [key], fresh: [key] };
+      }
+      const { silent, fresh } = result;
       for (const s of silent) fail(c, `control makes no sound when clicked: ${s}`);
       if (!fresh.length) break;
       done.push(...fresh);

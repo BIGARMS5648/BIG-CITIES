@@ -71,7 +71,11 @@ document.body.prepend(img);
 
 /** Every UI sound the kit asked for, for hud:check (the dev page has no audio engine). */
 const sounds: string[] = [];
-setUiSoundHook((id) => void sounds.push(id));
+setUiSoundHook((id) => {
+  sounds.push(id);
+  // Also counted in sessionStorage, so a click that reloads the page (the fatal screen) is still heard.
+  sessionStorage.setItem('hud-sounds', String(Number(sessionStorage.getItem('hud-sounds') ?? 0) + 1));
+});
 
 const unmount = mountUI(document.getElementById('app') as HTMLElement, game, { setup: screen.ui });
 
