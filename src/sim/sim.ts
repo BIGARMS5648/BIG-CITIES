@@ -9,14 +9,17 @@
 // events through `sim.emit`.
 // - the city (zones, buildings, growth: src/sim/city) reads the rest of the simulation through
 //   `sim.env` (CityEnv, the SimEnv of src/sim/simEnv.ts); later systems replace its members. Power
-//   and water come from `sim.utilities` (src/sim/services). After any road change the Sim's
-//   onRoadsChanged hook runs (access check, then the vehicles).
+//   and water come from `sim.utilities` (src/sim/services); demand, satisfaction and staffing from
+//   `sim.population` (households, jobs, trips: src/sim/city/households.ts, trips.ts). After any road
+//   change the Sim's onRoadsChanged hook runs (access check, the vehicles, the route memo); after any
+//   building change onBuildingsChanged (the population follows capacities).
 import { Clock } from './clock';
 import type { WorldDelta } from './delta';
 import { CITY_INTERVAL, City } from './city/growth';
 import type { CitySave } from './city/buildings';
 import type { CityEnv } from './city/env';
 import { SimEnv } from './simEnv';
+import { DEFAULT_FIELDS, Population, defaultTaxRate, type HomeFields, type PopulationSave } from './city/households';
 import { Utilities, type UtilityMemory } from './services/utilities';
 import { zonePaintCommand, zonePlanQuery } from './city/zones';
 import { hashWorld } from './hash';
@@ -39,7 +42,7 @@ import { SAVE_VERSION, type SaveData } from './save/format';
 import { migrate } from './save/migrate';
 import { deserializeSim, serializeSim } from './save/serialize';
 import { World } from './world';
-import type { TileIndex } from './types';
+import type { TileIndex, Zone } from './types';
 import { ZONE_KINDS } from '../content/zones';
 
 export const STARTING_MONEY = 70_000;
@@ -48,7 +51,10 @@ export { CITY_INTERVAL };
 export const START_SPEED: SpeedIndex = 1;
 
 /** State a restored Sim starts from (see save/serialize.ts). */
-export interface SimRestore { world: World; tick: number; rng: Rng; speed: SpeedIndex; money: number; city?: CitySave; utilities?: UtilityMemory; traffic?: TrafficState | null }
+export interface SimRestore {
+  world: World; tick: number; rng: Rng; speed: SpeedIndex; money: number; city?: CitySave; utilities?: UtilityMemory; traffic?: TrafficState | null;
+  population?: PopulationSave;
+}
 
 type CommandHandler<K extends CommandType> = (sim: Sim, cmd: Extract<Command, { t: K }>, commit: boolean) => CommandResult;
 
@@ -127,6 +133,12 @@ export class Sim {
   readonly roads: RoadGraph;
   /** Every vehicle on the roads. */
   readonly traffic: Traffic;
+  /** Households, jobs, trips and demand (src/sim/city/households.ts). */
+  readonly population: Population;
+  /** Tax rate of a zone, read by satisfaction and demand (Task 19 replaces it; not saved). */
+  taxRate: (zone: Zone) => number = defaultTaxRate;
+  /** Air pollution, noise and land value at a home, read by satisfaction (Task 19 replaces it; not saved). */
+  homeFields: HomeFields = DEFAULT_FIELDS;
   speed: SpeedIndex;
   money: number;
   /** Undo/redo of world edits; not saved. */
@@ -160,6 +172,7 @@ export class Sim {
     this.traffic.emit = (e) => this.emit(e);
     if (restore?.traffic) this.traffic.loadState(restore.traffic);
     this.city = new City(this, restore?.city ?? this.rng.fork('city'));
+    this.population = new Population(this, restore?.population ?? this.rng.fork('population'));
   }
 
   /** Restores a save of any supported version; throws SaveError ('corrupt' | 'too-new') on bad input. */
@@ -195,7 +208,13 @@ export class Sim {
    */
   onRoadsChanged(tiles: readonly TileIndex[]): void {
     this.city.checkAccess(tiles);
-    syncRoads(this.rec, this.roads, this.traffic);
+    const keys = syncRoads(this.rec, this.roads, this.traffic);
+    if (keys) this.population.roadsChanged(keys);
+  }
+
+  /** The hook after buildings were added, changed or removed (from the city's flush). */
+  onBuildingsChanged(ids: readonly number[]): void {
+    this.population.buildingsChanged(ids);
   }
 
   /** One tick. Subsystems run in this fixed order. */
@@ -215,14 +234,14 @@ export class Sim {
   protected stepVehicles(): void {
     this.traffic.step();
   }
-  /** Every tick: create trips (one vehicle each). */
-  protected stepTrips(): void {}
-  /** Every CITY_INTERVAL ticks: buildings and demand. */
+  /** Every tick: trips (arrivals, failures, trips cut by edits, departures) and moving in. */
+  protected stepTrips(): void {
+    this.population.stepTrips();
+  }
+  /** Every CITY_INTERVAL ticks: buildings, then the households' daily checks and the demand. */
   protected stepCity(): void {
     this.city.step();
-    // Trips the road edits removed: nothing takes them yet (the trip layer will), so they are
-    // dropped here and only counted (traffic.removedByEdit); the saved list stays short.
-    this.traffic.takeRemovals();
+    this.population.step();
   }
   /** Every game hour: budget. */
   protected stepEconomy(): void {}
@@ -244,7 +263,8 @@ export class Sim {
     return {
       tick: c.tick, day: c.day, minuteOfDay: c.minuteOfDay, speed: this.speed,
       money: this.money, weeklyIncome: 0, weeklyExpense: 0,
-      population: 0, households: 0, jobs: 0, happiness: 0, demand: this.demand(),
+      population: this.population.population, households: this.population.households, jobs: this.population.jobs,
+      happiness: this.population.happiness(), demand: this.demand(),
       power: this.supply('power'), waterSupply: this.supply('water'), trafficFlow: this.traffic.flow(), vehicles: this.traffic.count, milestone: 0,
     };
   }
@@ -283,14 +303,14 @@ export class Sim {
   save(opts: { name?: string; savedAt?: number } = {}): SaveData {
     return {
       version: SAVE_VERSION,
-      meta: { name: opts.name ?? '', population: 0, day: this.clock.day, savedAt: opts.savedAt ?? 0, preset: this.world.preset },
+      meta: { name: opts.name ?? '', population: this.population.population, day: this.clock.day, savedAt: opts.savedAt ?? 0, preset: this.world.preset },
       state: serializeSim(this),
     };
   }
 
-  /** `<hashWorld(world)>.<hash of clock, rng, money, speed, sandbox, city state>.<traffic hash>`. */
+  /** `<hashWorld(world)>.<hash of clock, rng, money, speed, sandbox, city state>.<traffic hash>.<population hash>`. */
   hash(): string {
     const rest = hashNumbers([this.clock.tick, ...this.rng.state(), this.money, this.speed, this.sandbox ? 1 : 0, ...this.city.state.hashValues()]);
-    return `${hashWorld(this.world)}.${rest}.${this.traffic.hash()}`;
+    return `${hashWorld(this.world)}.${rest}.${this.traffic.hash()}.${this.population.hash()}`;
   }
 }

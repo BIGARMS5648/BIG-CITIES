@@ -21,6 +21,7 @@ function populated(seed = 3, preset: (typeof PRESET_IDS)[number] = 'valley'): Si
   s.world.buildings.set(7, house(7));
   s.world.buildingAt[100 * 240 + 100] = 7;
   s.city.rebuild(); // timers for the building put in directly
+  s.population.rebuild(); // and its jobs
   s.city.state.nextId = 8;
   s.money = 12_345.5;
   return s;

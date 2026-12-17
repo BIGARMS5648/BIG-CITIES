@@ -465,6 +465,7 @@ export const ko = {
   'notify.facility.noRoad': '시설 {n}곳이 길과 끊겨 작동을 멈췄습니다',
   'notify.power.short': '전기가 모자라 건물 {n}채에 전기가 끊겼습니다',
   'notify.water.short': '물이 모자라 건물 {n}채에 물이 끊겼습니다',
+  'notify.noOutsideRoute': '도시로 들어오는 고속도로에서 빈집까지 이어진 길이 없어 아무도 이사 오지 못합니다',
 } as const;
 
 export type StringKey = keyof typeof ko;

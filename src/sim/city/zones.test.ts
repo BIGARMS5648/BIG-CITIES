@@ -6,6 +6,7 @@ import { testWorld, type TestMap } from '../roads/testWorld';
 import { ko } from '../../content/i18n/ko';
 import { en } from '../../content/i18n/en';
 import { ZONE_ERROR_KEYS } from './zones';
+import { DefaultCityEnv } from './env';
 
 /** A sandbox Sim on a hand-drawn world, with a street along drawing row `row` from column 0 to `len - 1`. */
 function streetSim(ascii: string, row: number, len: number): { sim: Sim; m: TestMap } {
@@ -118,6 +119,7 @@ describe('zone.paint', () => {
 
   test('undoing a paint once buildings stand on every tile of it is refused as stale (partial undo: growth.test.ts)', () => {
     const { sim, m } = streetSim(blank(6, 3), 1, 6);
+    sim.env = new DefaultCityEnv(); // placeholder demand: homes grow with nobody to move in (households.test.ts has the real one)
     sim.history.clear();
     paint(sim, m, Zone.ResLow, 0, 0, 5, 2);
     for (let i = 0; i < 100; i++) sim.step();

@@ -467,4 +467,5 @@ export const en: Record<StringKey, string> = {
   'notify.facility.noRoad': '{n} facilities lost their road and stopped working',
   'notify.power.short': 'Not enough power: {n} buildings have no electricity',
   'notify.water.short': 'Not enough water: {n} buildings have no water',
+  'notify.noOutsideRoute': 'Nobody can move in: no road links the free homes to the highway into the city',
 };

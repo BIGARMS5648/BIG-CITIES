@@ -5,7 +5,7 @@ import { describe, expect, test } from 'vitest';
 import { Sim } from '../sim';
 import { Rng } from '../rng';
 import { TICKS_PER_DAY } from '../clock';
-import { MAP_H, MAP_W, PARCEL, PARCEL_COUNT, PARCELS_PER_SIDE, Zone, tileIdx } from '../types';
+import { Dir, MAP_H, MAP_W, PARCEL, PARCEL_COUNT, PARCELS_PER_SIDE, Zone, tileIdx } from '../types';
 import { World } from '../world';
 import { DefaultCityEnv, type ZoneKind } from './env';
 import { LoadMeter } from '../../testing/perfGuard';
@@ -29,6 +29,10 @@ describe('city performance', () => {
   test('12,000 buildings: growth step < 0.5 ms on average, parcel paint < 20 ms, 20-tile bulldoze cutting off 40 buildings < 5 ms', () => {
     const w = World.empty();
     w.owned.fill(1, 0, PARCEL_COUNT);
+    // No outside connection: World.empty's entry tile is the corner, which gets a street below, and
+    // households would pour in there. This guard is the growth of the city alone (placeholder demand);
+    // the city step with households and their traffic is guarded in population.perf.test.ts.
+    w.entry = { idx: tileIdx(1, 1), dir: Dir.S, length: 0 };
     const sim = new TimedSim({ seed: 1, preset: 'plains', sandbox: true }, { world: w, tick: 0, rng: new Rng(3), speed: 1, money: 0 });
     sim.env = new (class extends DefaultCityEnv { override demand(k: ZoneKind) { return k === 'off' ? 0 : 1; } })();
     const ok = (c: Parameters<Sim['apply']>[0]) => expect(sim.apply(c), JSON.stringify(c)).toMatchObject({ ok: true });
@@ -134,6 +138,7 @@ describe('city performance', () => {
     // Test output stays quiet; CITY_PERF=1 npx vitest run src/sim/city/growth.perf.test.ts prints the numbers.
     if (process.env.CITY_PERF) process.stdout.write(`city performance ${JSON.stringify(report)}\n`);
     expect(total).toBeGreaterThanOrEqual(12_000);
+    expect(sim.population.households).toBe(0);
     expect(growingMs).toBeLessThanOrEqual(limits.growing * growF);
     expect(steadyMs).toBeLessThanOrEqual(limits.steady * steadyF);
     expect(median(paintMs)).toBeLessThanOrEqual(limits.paint * paintF);

@@ -9,6 +9,7 @@ import { World, type WorldSnapshot } from '../world';
 import type { CitySave } from '../city/buildings';
 import type { UtilityMemory } from '../services/utilities';
 import type { TrafficState } from '../traffic/persist';
+import { emptyPopulationSave, type PopulationSave } from '../city/households';
 import { SAVE_VERSION, type SaveData, type SaveMeta } from './format';
 import { SaveError } from './migrate';
 import { validateSimState } from './validate';
@@ -32,6 +33,8 @@ export interface SimStateV1 {
   utilities: UtilityMemory;
   /** Vehicles; null in saves made before there were any. */
   traffic: TrafficState | null;
+  /** Households, workers, their trips, the move-in pacing and the smoothed demand (city/households.ts). */
+  population: PopulationSave;
 }
 
 /** A deep copy of the simulation state. */
@@ -46,6 +49,7 @@ export function serializeSim(sim: Sim): unknown {
     city: sim.city.state.save(),
     utilities: sim.utilities.memory(),
     traffic: sim.traffic.saveState(),
+    population: sim.population.save(),
   };
   return state;
 }
@@ -63,6 +67,8 @@ export const OPTIONAL_DEFAULTS: { [K in keyof SimStateV1]?: () => SimStateV1[K] 
   // Saves from before utilities: nothing cut, nothing notified (a new game's memory).
   utilities: () => ({ lastCut: [0, 0], lastNotifyDay: [-1, -1] }),
   traffic: () => null,
+  // Saves from before households: nobody lives in the city yet (a new game's population).
+  population: () => emptyPopulationSave(new Rng(0).fork('population')),
 };
 
 /** The same for fields of the world snapshot inside the state. */
@@ -93,7 +99,10 @@ export function deserializeSim(state: unknown): Sim {
     const world = World.fromSnapshot(s.world);
     return new Sim(
       { seed: world.seed, preset: world.preset, sandbox: s.sandbox },
-      { world, tick: s.tick, rng: Rng.from(s.rng), speed: s.speed, money: s.money, city: s.city, utilities: s.utilities, traffic: s.traffic },
+      {
+        world, tick: s.tick, rng: Rng.from(s.rng), speed: s.speed, money: s.money, city: s.city, utilities: s.utilities, traffic: s.traffic,
+        population: s.population,
+      },
     );
   } catch (e) {
     if (e instanceof SaveError) throw e;

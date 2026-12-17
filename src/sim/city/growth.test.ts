@@ -102,12 +102,16 @@ describe('city determinism and saves', () => {
   });
 
   test.each([3000, 300])('%i ticks of growth, save → load → 3,000 more ticks on both: equal hashes', (before) => {
+    // The placeholder demand (env.ts) on both (the environment is not saved): the valley town has no
+    // road from the outside, so with the real demand nobody would move in and the town would stay small.
     const a = Sim.load(valleySave);
+    a.env = new DefaultCityEnv();
     for (const c of townCommands(a)) a.apply(c);
     for (let i = 0; i < before; i++) a.step();
     // 300 ticks: saved in the middle of construction; 3000 ticks: a finished town.
     expect([...a.world.buildings.values()].some((b) => b.state === 'building')).toBe(before < 1440);
     const b = Sim.load(structuredClone(a.save()));
+    b.env = new DefaultCityEnv();
     expect(b.hash()).toBe(a.hash());
     for (let i = 0; i < 3000; i++) { a.step(); b.step(); }
     expect(b.hash()).toBe(a.hash());

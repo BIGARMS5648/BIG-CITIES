@@ -7,7 +7,8 @@
 //   rescan() rebuilds it from scratch (on load) and gives the identical set.
 // - City: runs a growth step every CITY_INTERVAL ticks (construction, the daily checks spread over
 //   the day, new buildings per zone kind) and `flush()`es edits: frontier update, timer sync and
-//   the road-access hook (CityHost.onRoadsChanged) after any road change.
+//   the building hook (CityHost.onBuildingsChanged: the population follows capacities) after any
+//   building change, and the road-access hook (CityHost.onRoadsChanged) after any road change.
 import { DeltaRecorder, type FittedStep, type WorldDelta } from '../delta';
 import type { SimEvent } from '../protocol';
 import type { Clock } from '../clock';
@@ -252,6 +253,8 @@ export interface CityHost {
   emit(e: SimEvent): void;
   /** The hook after any road change (tiles ascending); the Sim runs the access check here. */
   onRoadsChanged(tiles: readonly TileIndex[]): void;
+  /** The hook after buildings were added, changed or removed (ids, any order); must not write to the world. */
+  onBuildingsChanged(ids: readonly number[]): void;
 }
 
 /** Zones of each kind in ZONE_KINDS order. */
@@ -284,7 +287,8 @@ export class City implements CityCtx {
 
   /**
    * Processes the writes since the last flush: re-evaluates the frontier around changed tiles,
-   * syncs timers with added/removed buildings and calls the road hook for changed road tiles.
+   * syncs timers with added/removed buildings, then calls the building hook for changed buildings
+   * and the road hook for changed road tiles.
    * Commands call it after their edit (inside the undo capture, so consequences undo with it).
    */
   flush(): void {
@@ -297,6 +301,7 @@ export class City implements CityCtx {
       this.frontier.flush();
       this.state.sync(this.world, c.buildings, this.tick);
       for (const id of c.buildings) this.schedule.update(this.world, this.state.lives, id, this.tick);
+      if (c.buildings.length) this.host.onBuildingsChanged(c.buildings);
       if (c.roadTiles.length) this.host.onRoadsChanged([...c.roadTiles].sort((a, b) => a - b));
     }
   }
