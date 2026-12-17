@@ -1,0 +1,352 @@
+/* HUD side columns (demand, feed) and the bottom tool row + build bar. Tokens live in ../hud.css. */
+
+/* ---------- side columns ---------- */
+
+.hud-left,
+.hud-right {
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.hud-left {
+  grid-column: 1;
+  align-items: flex-start;
+}
+.hud-right {
+  grid-column: 3;
+  align-items: flex-end;
+}
+.hud-centre {
+  grid-row: 2;
+  grid-column: 2;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+/* Demand */
+.hud-demand {
+  width: calc(272 * var(--u));
+}
+.hud-demand .bc-panel__body {
+  padding: calc(12 * var(--u)) calc(16 * var(--u)) calc(12 * var(--u) + var(--bc-lip));
+}
+.hud-demand__rows {
+  display: grid;
+  gap: calc(8 * var(--u));
+  margin-top: calc(8 * var(--u));
+}
+.hud-demand__row {
+  display: grid;
+  grid-template-columns: calc(18 * var(--u)) calc(64 * var(--u)) 1fr;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  font: 600 calc(15 * var(--u)) / 1.2 var(--bc-font);
+}
+.hud-demand__row .bc-icon {
+  width: calc(18 * var(--u));
+  height: calc(18 * var(--u));
+  color: var(--bc-ink-soft);
+}
+.hud-demand__label {
+  white-space: nowrap;
+}
+.hud-demand__bars {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: calc(2 * var(--u));
+}
+.hud-demand__bars .bc-bar {
+  min-width: 0;
+}
+/* The left half grows leftwards from the centre. */
+.hud-demand__neg {
+  transform: scaleX(-1);
+}
+
+/* Feed */
+.hud-feed {
+  width: calc(336 * var(--u));
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.hud-feed > .bc-panel__body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: calc(12 * var(--u)) calc(8 * var(--u)) calc(12 * var(--u) + var(--bc-lip)) calc(16 * var(--u));
+}
+.hud-feed__empty {
+  margin-top: calc(8 * var(--u));
+  color: var(--bc-ink-soft);
+  font-size: calc(15 * var(--u));
+}
+.hud-feed__list {
+  display: grid;
+  gap: calc(4 * var(--u));
+  min-height: 0;
+  margin-top: calc(8 * var(--u));
+  padding-right: calc(8 * var(--u));
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.hud-feed__item {
+  display: grid;
+  grid-template-columns: calc(28 * var(--u)) 1fr auto;
+  align-items: start;
+  gap: calc(8 * var(--u));
+  padding: calc(6 * var(--u)) 0;
+}
+.hud-feed__item + .hud-feed__item {
+  border-top: 1px solid rgb(38 43 58 / 0.08);
+}
+.hud-feed__text {
+  display: grid;
+  gap: calc(2 * var(--u));
+  min-width: 0;
+}
+.hud-feed__msg {
+  font: 600 calc(15 * var(--u)) / 1.35 var(--bc-font);
+}
+.hud-feed__meta {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  color: var(--hud-caption);
+  font-size: calc(13 * var(--u));
+  font-variant-numeric: tabular-nums;
+}
+.hud-feed__count {
+  color: var(--bc-ink);
+  font-weight: 700;
+}
+.hud-feed__jump {
+  display: grid;
+  place-items: center;
+  width: calc(32 * var(--u));
+  height: calc(32 * var(--u));
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--bc-ink-soft);
+  cursor: pointer;
+  outline: none;
+  transition: color var(--bc-fast) var(--bc-ease), transform var(--bc-fast) var(--bc-ease);
+}
+.hud-feed__jump:hover {
+  color: var(--bc-focus);
+  transform: scale(1.1);
+}
+.hud-feed__jump:focus-visible,
+.hud-link:focus-visible,
+.hud-keybtn:focus-visible,
+.hud-credit__link:focus-visible {
+  box-shadow: 0 0 0 calc(2 * var(--u)) #fff, 0 0 0 calc(4.5 * var(--u)) var(--bc-focus);
+  outline: none;
+}
+
+/* level badge: the UI pack's round gloss piece */
+.hud-badge {
+  display: grid;
+  place-items: center;
+  width: calc(28 * var(--u));
+  height: calc(28 * var(--u));
+  background: url('/assets/ui/blue/button-round-depth-gloss.png') center / 100% 100% no-repeat;
+}
+.hud-badge .bc-icon {
+  width: calc(14 * var(--u));
+  height: calc(14 * var(--u));
+  margin-top: calc(-2 * var(--u));
+}
+.hud-badge--good {
+  background-image: url('/assets/ui/green/button-round-depth-gloss.png');
+}
+.hud-badge--warn {
+  background-image: url('/assets/ui/yellow/button-round-depth-gloss.png');
+}
+.hud-badge--bad {
+  background-image: url('/assets/ui/red/button-round-depth-gloss.png');
+  color: #fff;
+}
+
+/* ---------- bottom: tool row + build bar ---------- */
+
+.hud-bottom {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  justify-self: center;
+  display: flex;
+  flex-direction: column;
+  gap: var(--hud-gap);
+  max-width: 100%;
+}
+.hud-tools {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--hud-gap);
+}
+.hud-tools__group {
+  display: flex;
+  gap: calc(4 * var(--u));
+  pointer-events: none;
+}
+.hud-tools__hint {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+.hud-hint .bc-panel__body {
+  padding: calc(6 * var(--u)) calc(12 * var(--u)) calc(6 * var(--u) + var(--bc-lip));
+}
+.hud-hint__row {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  min-height: calc(28 * var(--u));
+  font-size: calc(15 * var(--u));
+  white-space: nowrap;
+}
+.hud-hint__cost {
+  color: var(--hud-gain);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.hud-hint.is-bad .hud-hint__text,
+.hud-hint.is-bad .hud-hint__cost {
+  color: var(--hud-loss);
+  font-weight: 700;
+}
+.hud-hint__cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  color: var(--hud-caption);
+  font-size: calc(13 * var(--u));
+}
+
+.hud-build {
+  pointer-events: none;
+}
+.hud-build .bc-tab .bc-icon {
+  width: calc(18 * var(--u));
+  height: calc(18 * var(--u));
+}
+.hud-build .bc-tabs__panel {
+  padding: calc(12 * var(--u)) calc(12 * var(--u)) calc(12 * var(--u) + var(--bc-lip));
+}
+.hud-build__strip {
+  display: flex;
+  gap: calc(8 * var(--u));
+}
+
+/* Item card: the UI pack's square tile, raised; the active tool is the blue tile, pressed. */
+.hud-item {
+  --tile: url('/assets/ui/grey/button-square-depth-flat.png');
+  position: relative;
+  display: grid;
+  grid-template-rows: calc(56 * var(--u)) auto auto;
+  justify-items: center;
+  align-content: start;
+  gap: calc(4 * var(--u));
+  width: calc(104 * var(--u));
+  padding: calc(8 * var(--u)) calc(4 * var(--u)) calc(12 * var(--u) + var(--bc-lip));
+  border: 0;
+  background: none;
+  color: var(--bc-ink);
+  font-family: var(--bc-font);
+  cursor: pointer;
+  outline: none;
+  transition: transform var(--bc-fast) var(--bc-ease);
+}
+.hud-item__art {
+  position: absolute;
+  inset: 0;
+  border-style: solid;
+  border-color: transparent;
+  border-width: calc(8 * var(--u)) calc(8 * var(--u)) calc(12 * var(--u));
+  border-image: var(--tile) 16 16 24 fill / calc(8 * var(--u)) calc(8 * var(--u)) calc(12 * var(--u));
+  pointer-events: none;
+}
+.hud-item > :not(.hud-item__art) {
+  position: relative;
+}
+.hud-item:hover:not(.is-locked) {
+  transform: translateY(calc(-2 * var(--u)));
+}
+.hud-item:hover:not(.is-locked) .hud-item__art {
+  filter: brightness(1.05);
+}
+.hud-item.is-active {
+  --tile: url('/assets/ui/blue/button-square-depth-flat.png');
+  color: #fff;
+}
+.hud-item.is-active .hud-item__cost {
+  color: #fff;
+}
+.hud-item:focus-visible {
+  box-shadow: 0 0 0 calc(2 * var(--u)) #fff, 0 0 0 calc(4.5 * var(--u)) var(--bc-focus);
+  border-radius: calc(10 * var(--u));
+}
+.hud-item.is-locked {
+  cursor: not-allowed;
+}
+.hud-item.is-locked .hud-item__thumb,
+.hud-item.is-locked .hud-item__name {
+  opacity: 0.5;
+}
+.hud-item__lock {
+  position: absolute !important;
+  top: calc(8 * var(--u));
+  right: calc(10 * var(--u));
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+  color: var(--bc-ink-soft);
+}
+.hud-item__name {
+  display: flex;
+  align-items: center;
+  min-height: calc(32 * var(--u));
+  font: 700 calc(13 * var(--u)) / 1.2 var(--bc-font);
+  text-align: center;
+}
+.hud-item__cost {
+  color: var(--hud-gain);
+  font: 700 calc(12 * var(--u)) / 1 var(--bc-font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hud-item.is-locked .hud-item__cost {
+  color: var(--bc-ink-soft);
+}
+
+/* Thumbnail: atlas picture, or the fallback icon on a flat tile */
+.hud-thumb {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: calc(var(--s) * var(--u));
+  height: calc(var(--s) * var(--u));
+}
+.hud-thumb--image {
+  background: var(--bg) calc(var(--bx) * var(--u)) calc(var(--by) * var(--u)) / calc(var(--bw) * var(--u)) calc(var(--bh) * var(--u)) no-repeat;
+}
+.hud-thumb--icon {
+  border-style: solid;
+  border-color: transparent;
+  border-width: calc(8 * var(--u));
+  border-image: url('/assets/ui/grey/button-square-flat.png') 16 fill / calc(8 * var(--u));
+  filter: brightness(0.96);
+}
+.hud-thumb__icon {
+  width: calc(var(--s) * 0.5 * var(--u));
+  height: calc(var(--s) * 0.5 * var(--u));
+  color: var(--bc-ink-soft);
+}
+.hud-item.is-active .hud-thumb__icon {
+  color: var(--bc-focus);
+}

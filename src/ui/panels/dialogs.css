@@ -1,0 +1,222 @@
+/* Modal dialogs: pause, save/load, settings, credits. Tokens live in ../hud.css. */
+
+/* ---------- dialogs ---------- */
+
+.hud-modal {
+  width: min(calc(560 * var(--u)), 100%);
+}
+.hud-modal--settings,
+.hud-modal--saves,
+.hud-modal--credits {
+  width: min(calc(720 * var(--u)), 100%);
+}
+.hud-modal--pause {
+  width: min(calc(400 * var(--u)), 100%);
+}
+.hud-modal__tabs {
+  margin-bottom: calc(12 * var(--u));
+}
+.hud-modal__scroll {
+  max-height: min(calc(480 * var(--u)), calc(100vh - 280 * var(--u)));
+  min-height: calc(120 * var(--u));
+  margin-right: calc(-8 * var(--u));
+  padding-right: calc(8 * var(--u));
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.hud-settings {
+  min-height: min(calc(352 * var(--u)), calc(100vh - 280 * var(--u)));
+}
+.hud-modal__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: calc(8 * var(--u));
+  margin-top: calc(16 * var(--u));
+}
+.hud-modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: calc(12 * var(--u));
+  margin-top: calc(20 * var(--u));
+}
+.hud-pause {
+  display: grid;
+  gap: calc(8 * var(--u));
+}
+.hud-pause .bc-btn {
+  justify-content: flex-start;
+}
+.hud-empty {
+  padding: calc(24 * var(--u)) 0;
+  text-align: center;
+}
+
+/* Saves */
+.hud-savenew {
+  display: flex;
+  align-items: flex-end;
+  gap: calc(8 * var(--u));
+  margin-bottom: calc(16 * var(--u));
+}
+.hud-savenew__field {
+  flex: 1;
+}
+.hud-saves {
+  display: grid;
+  gap: calc(4 * var(--u));
+}
+.hud-save {
+  display: grid;
+  grid-template-columns: calc(96 * var(--u)) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  padding: calc(8 * var(--u)) 0;
+}
+.hud-save + .hud-save {
+  border-top: 1px solid rgb(38 43 58 / 0.08);
+}
+.hud-savethumb {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: calc(96 * var(--u));
+  height: calc(64 * var(--u));
+  border-radius: calc(6 * var(--u));
+  background: var(--img) center / cover no-repeat;
+  image-rendering: pixelated;
+}
+.hud-savethumb--icon {
+  border-style: solid;
+  border-color: transparent;
+  border-width: calc(8 * var(--u));
+  border-image: url('/assets/ui/grey/button-square-flat.png') 16 fill / calc(8 * var(--u));
+  color: var(--bc-ink-soft);
+}
+.hud-save__text {
+  display: grid;
+  gap: calc(2 * var(--u));
+  min-width: 0;
+}
+.hud-save__title {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  min-width: 0;
+}
+.hud-save__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(16 * var(--u));
+}
+.hud-save__meta {
+  color: var(--bc-ink-soft);
+  font-size: calc(14 * var(--u));
+  font-variant-numeric: tabular-nums;
+}
+.hud-save__actions {
+  display: flex;
+  gap: calc(4 * var(--u));
+  justify-content: flex-end;
+}
+.hud-save__confirm {
+  display: grid;
+  justify-items: end;
+  gap: calc(4 * var(--u));
+}
+.hud-save__ask {
+  font-weight: 700;
+}
+
+/* Settings: key bindings */
+.hud-keys {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 calc(24 * var(--u));
+  margin-top: calc(8 * var(--u));
+}
+.hud-keys__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8 * var(--u));
+  min-height: calc(40 * var(--u));
+  border-bottom: 1px solid rgb(38 43 58 / 0.08);
+}
+.hud-keys__name {
+  font-weight: 600;
+}
+.hud-keys__row.is-fixed .hud-keys__name {
+  color: var(--bc-ink-soft);
+}
+.hud-keybtn {
+  display: inline-flex;
+  align-items: center;
+  min-height: calc(32 * var(--u));
+  padding: calc(2 * var(--u)) calc(4 * var(--u));
+  border: 0;
+  border-radius: calc(6 * var(--u));
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.hud-keybtn:hover {
+  background: rgb(38 43 58 / 0.06);
+}
+.hud-keybtn.is-capturing {
+  background: rgb(11 110 163 / 0.1);
+}
+.hud-keybtn__wait {
+  color: var(--bc-focus);
+  font-weight: 700;
+}
+.hud-confirm {
+  margin-top: calc(12 * var(--u));
+  padding: calc(12 * var(--u));
+  border-radius: calc(8 * var(--u));
+  background: rgb(201 138 18 / 0.12);
+}
+.hud-confirm__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: calc(8 * var(--u));
+  margin-top: calc(8 * var(--u));
+}
+
+/* Credits */
+.hud-credits {
+  display: grid;
+  gap: calc(12 * var(--u));
+  margin-top: calc(12 * var(--u));
+}
+.hud-credit__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8 * var(--u));
+}
+.hud-credit__works {
+  margin-top: calc(4 * var(--u));
+  color: var(--bc-ink-soft);
+  font-size: calc(14 * var(--u));
+  line-height: 1.6;
+}
+.hud-credit__link {
+  color: inherit;
+  border-radius: calc(4 * var(--u));
+  text-decoration: underline;
+  text-decoration-color: rgb(38 43 58 / 0.25);
+  text-underline-offset: 0.2em;
+}
+.hud-credit__link:hover {
+  color: var(--bc-focus);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-app *,
+  .hud-app *::before {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}

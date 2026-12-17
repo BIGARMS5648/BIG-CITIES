@@ -166,18 +166,13 @@ function Controls() {
           </li>
         ))}
       </ul>
-      <div class="hud-row-end">
-        <Button size="sm" icon="icons/board/arrow-counterclockwise" onClick={() => game.updateSettings({ keys: { ...DEFAULT_KEYS } })}>
-          {t('set.keys.reset')}
-        </Button>
-      </div>
     </>
   );
 }
 
 /** Settings dialog: graphics, sound (five buses), game, controls (rebinding with conflict checks). */
 export function SettingsModal({ onClose }: { onClose: () => void }) {
-  const { ui } = useUi();
+  const { game, ui } = useUi();
   const tab = ui.settingsTab.value;
   const setTab = (v: Tab) => (ui.settingsTab.value = v);
   return (
@@ -186,6 +181,13 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       <div class="hud-modal__scroll hud-settings" data-scroll="settings">
         {tab === 'graphics' ? <Graphics /> : tab === 'sound' ? <Sound /> : tab === 'game' ? <GameTab /> : <Controls />}
       </div>
+      {tab === 'controls' && (
+        <div class="hud-modal__foot">
+          <Button size="sm" icon="icons/board/arrow-counterclockwise" onClick={() => game.updateSettings({ keys: { ...DEFAULT_KEYS } })}>
+            {t('set.keys.reset')}
+          </Button>
+        </div>
+      )}
     </Modal>
   );
 }

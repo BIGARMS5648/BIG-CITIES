@@ -17,6 +17,10 @@ import { PauseMenu } from './screens/PauseMenu';
 import { closeModal, createUiState, openModal, say, togglePause, UiContext, useUi, type UiState } from './state';
 import './kit/kit.css';
 import './hud.css';
+import './hud/hud-bars.css';
+import './panels/docks.css';
+import './panels/dialogs.css';
+import './screens/screens.css';
 
 function App() {
   const { game, ui } = useUi();
