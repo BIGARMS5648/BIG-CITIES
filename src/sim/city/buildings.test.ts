@@ -7,6 +7,8 @@ import type { SimEvent } from '../protocol';
 import { testWorld, type TestMap } from '../roads/testWorld';
 import { DefaultCityEnv, type ZoneKind } from './env';
 import { accessValid, lotTiles } from './lots';
+import { CityState } from './buildings';
+import { CITY_MEMORY } from '../../content/zones';
 
 /** A CityEnv whose answers the test sets. */
 class TestEnv extends DefaultCityEnv {
@@ -337,5 +339,27 @@ describe('road access and bulldozing', () => {
     expect(c.sim.hash()).toBe(twin.hash());
     for (let i = 0; i < 13 * TICKS_PER_HOUR; i++) { c.sim.step(); twin.step(); }
     expect(c.sim.hash()).toBe(twin.hash()); // finished at the same tick: the timers came back
+  });
+});
+
+describe('removed-timers store', () => {
+  test('keeps the timers of the newest CITY_MEMORY.removedTimersKept removed buildings', () => {
+    const w = testWorld('.').w;
+    const st = new CityState(new Rng(1));
+    const cap = CITY_MEMORY.removedTimersKept;
+    const ids = Array.from({ length: cap + 10 }, (_, k) => k + 1);
+    for (const id of ids) w.buildings.set(id, { id, def: 'res.low.1x1.1', x: 0, z: 0, w: 1, d: 1, rot: Dir.N, level: 1, state: 'active', progress: 1, access: 0 });
+    st.sync(w, ids, 0);
+    for (const id of ids) st.lives.get(id)!.levelSince = id;
+    w.buildings.clear();
+    st.sync(w, ids, 5);
+    expect(st.removed.size).toBe(cap);
+    expect(st.removed.has(10)).toBe(false);
+    expect(st.removed.has(11)).toBe(true);
+    w.buildings.set(11, { id: 11, def: 'res.low.1x1.1', x: 0, z: 0, w: 1, d: 1, rot: Dir.N, level: 1, state: 'active', progress: 1, access: 0 });
+    w.buildings.set(3, { id: 3, def: 'res.low.1x1.1', x: 0, z: 0, w: 1, d: 1, rot: Dir.N, level: 1, state: 'active', progress: 1, access: 0 });
+    st.sync(w, [11, 3], 9);
+    expect(st.lives.get(11)!.levelSince).toBe(11); // restored
+    expect(st.lives.get(3)!.levelSince).toBe(9); // dropped earlier: fresh timers
   });
 });
