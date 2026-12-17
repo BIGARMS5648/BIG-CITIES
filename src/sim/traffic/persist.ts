@@ -2,7 +2,7 @@
 // the high-water mark (dead slots included, so ids and slot reuse continue identically), the paths,
 // the trips and the congestion state keyed by roadKey; queues, holder lists, promised room and
 // entry owners are derived and rebuilt on load (rebuild.ts) in the same order.
-import { VEHICLES } from '../../content/vehicles';
+import { TRIP_PURPOSES, VEHICLES } from '../../content/vehicles';
 import type { TrafficCore } from './core';
 import { saveLayout } from './graphLayout';
 import { F_REROUTE, HOLDS, NO_LANE } from './state';
@@ -74,7 +74,7 @@ function checkTrip(t: unknown): TripSpec {
   if (typeof r !== 'object' || r === null) bad('trip');
   const int = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v);
   if (!int(r.from) || !int(r.to) || !int(r.model) || !int(r.origin) || !int(r.dest)) bad('trip');
-  if (typeof r.kind !== 'string' || !Object.hasOwn(KIND_INDEX, r.kind) || typeof r.purpose !== 'string') bad('trip');
+  if (typeof r.kind !== 'string' || !Object.hasOwn(KIND_INDEX, r.kind) || !(TRIP_PURPOSES as readonly unknown[]).includes(r.purpose)) bad('trip');
   return { from: r.from as number, to: r.to as number, kind: r.kind as TripSpec['kind'], model: r.model as number,
     purpose: r.purpose as TripSpec['purpose'], origin: r.origin as number, dest: r.dest as number };
 }
@@ -115,6 +115,12 @@ export function loadTraffic(tr: TrafficCore, s: TrafficState | null | undefined)
     if (s.model[i] >= VEHICLES.length || s.kind[i] > 2 || s.hin[i] > 3 || s.hout[i] > 3 || s.lane[i] > 1) bad('vehicle');
     if (s.nextLane[i] > 1 && s.nextLane[i] !== NO_LANE) bad('nextLane');
     if (!Number.isFinite(s.s[i]) || !Number.isFinite(s.v[i]) || s.v[i] < 0) bad('motion');
+    // Junction holds and the promised exit point into the path (-1: none); the exit needs the step
+    // into it (e - 1), a lane and finite room.
+    for (let h = i * HOLDS; h < i * HOLDS + HOLDS; h++) if (s.holdPos[h] < -1 || s.holdPos[h] >= len) bad('holdPos');
+    const e = s.exitPos[i];
+    if (e < -1 || e === 0 || e >= len) bad('exitPos');
+    if (e > 0 ? s.exitLane[i] > 1 || !Number.isFinite(s.exitRoom[i]) || s.exitRoom[i] < 0 : s.exitLane[i] > 1 && s.exitLane[i] !== NO_LANE) bad('exitLane');
     st.trips[i] = checkTrip(s.trips[i]);
   }
   for (const f of PER_VEHICLE) (st[f] as Uint8Array).set(s[f] as Uint8Array);
@@ -146,25 +152,22 @@ export function loadTraffic(tr: TrafficCore, s: TrafficState | null | undefined)
 export function hashTraffic(tr: TrafficCore): string {
   const h = new Fnv();
   const st = tr.st;
-  h.num(tr.tick); h.num(tr.budget); h.num(st.hwm); h.num(tr.pendingArrived.length); h.num(tr.removedByEdit); h.num(tr.removals.length);
+  h.num(tr.tick); h.num(tr.budget); h.num(st.hwm); h.num(tr.removedByEdit);
+  h.trips(tr.pendingArrived);
+  h.trips(tr.removals);
   for (let i = 0; i < st.hwm; i++) {
     h.num(st.alive[i]); h.num(st.gen[i]);
     if (!st.alive[i]) continue;
     h.num(st.key[i]); h.num(st.hin[i]); h.num(st.hout[i]); h.num(st.lane[i]); h.num(st.nextLane[i]);
-    h.num(st.fromOff[i]); h.num(st.s[i]); h.num(st.v[i]); h.num(st.model[i]); h.num(st.stuck[i]); h.num(st.stuckAcc[i]);
-    h.num(st.wait[i]); h.num(st.arrive[i]); h.num(st.stopT[i]); h.num(st.flags[i]); h.num(st.pos[i]); h.num(st.pathLen[i]);
-    h.num(st.exitPos[i]); h.num(st.exitRoom[i]);
+    h.num(st.fromOff[i]); h.num(st.s[i]); h.num(st.v[i]); h.num(st.model[i]); h.num(st.kind[i]); h.num(st.stuck[i]);
+    h.num(st.stuckAcc[i]); h.num(st.wait[i]); h.num(st.arrive[i]); h.num(st.stopT[i]); h.num(st.flags[i]);
+    h.num(st.spawnTick[i]); h.num(st.enterTick[i]); h.num(st.pos[i]); h.num(st.pathLen[i]);
+    h.num(st.exitPos[i]); h.num(st.exitLane[i]); h.num(st.exitRoom[i]);
     for (let k = 0; k < HOLDS; k++) { h.num(st.holdPos[i * HOLDS + k]); h.num(st.holdMove[i * HOLDS + k]); }
     for (let k = st.pos[i]; k < st.pathLen[i]; k++) h.num(st.paths[i][k]);
+    h.trip(st.trips[i]!);
   }
-  const c = tr.cong;
-  // Only entries with traffic history: a piece the graph has not seen yet hashes like an idle one.
-  for (let k = 0; k < c.keys.length; k++) {
-    const v = c.values;
-    if (c.keys[k] < 0 || (v[k * 4] === 0 && v[k * 4 + 1] === 0 && v[k * 4 + 2] === 0 && v[k * 4 + 3] === 0)) continue;
-    h.num(c.keys[k]);
-    for (let d = 0; d < 4; d++) h.num(c.values[k * 4 + d]);
-  }
+  tr.cong.hashInto(h.num);
   return h.hex();
 }
 
@@ -173,10 +176,21 @@ class Fnv {
   private b = 0x9e3779b9;
   private f = new Float64Array(1);
   private u = new Uint32Array(this.f.buffer);
-  num(v: number): void {
+  num = (v: number): void => {
     this.f[0] = v;
     this.word(this.u[0]);
     this.word(this.u[1]);
+  };
+  str(t: string): void {
+    this.num(t.length);
+    for (let k = 0; k < t.length; k++) this.word(t.charCodeAt(k));
+  }
+  trip(t: TripSpec): void {
+    this.num(t.from); this.num(t.to); this.str(t.kind); this.num(t.model); this.str(t.purpose); this.num(t.origin); this.num(t.dest);
+  }
+  trips(ts: readonly TripSpec[]): void {
+    this.num(ts.length);
+    for (const t of ts) this.trip(t);
   }
   private word(x: number): void {
     for (let s = 0; s < 32; s += 8) {

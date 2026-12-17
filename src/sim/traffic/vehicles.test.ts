@@ -9,6 +9,7 @@ import { SCENARIOS, buildScenario, crossing, emptyWorld, k0, setCtrl } from './t
 import { SPAWN_ARRIVED, SPAWN_BUSY, SPAWN_NO_ROUTE, Traffic, type TripSpec } from './vehicles';
 import { signalPhase } from './intersections';
 import { rebuildIndex } from './rebuild';
+import { HOLDS, NO_LANE } from './state';
 
 const trip = (from: number, to: number, origin = 1): TripSpec =>
   ({ from, to, kind: 'car', model: 0, purpose: 'debug', origin, dest: 0 });
@@ -144,6 +145,67 @@ describe('save and hash', { timeout: 60_000 }, () => {
     expect(() => t.loadState({ ...s, hwm: -1 })).toThrow();
     expect(() => t.loadState({ ...s, s: new Float64Array(1) })).toThrow();
     expect(() => t.loadState({ ...s, paths: s.paths.map(() => 12345) })).toThrow();
+  });
+
+  test('hold and exit positions, exit lanes and trip purposes are range-checked on load', () => {
+    const a = buildScenario('grid-rush');
+    a.h.run(250);
+    const s = a.h.traffic.saveState();
+    const t = () => new Traffic(a.h.w, new RoadGraph(a.h.w));
+    t().loadState(structuredClone(s)); // the unchanged state loads
+    let held = -1, exiting = -1;
+    for (let i = 0; i < s.hwm; i++) {
+      if (!s.alive[i]) continue;
+      if (held < 0 && s.holdPos[i * HOLDS] >= 0) held = i;
+      if (exiting < 0 && s.exitPos[i] > 0) exiting = i;
+    }
+    expect(held).toBeGreaterThanOrEqual(0);
+    expect(exiting).toBeGreaterThanOrEqual(0);
+    const broken = (f: (c: typeof s) => void) => { const c = structuredClone(s); f(c); return () => t().loadState(c); };
+    expect(broken((c) => { c.holdPos[held * HOLDS] = c.pathLen[held]; })).toThrow('traffic.holdPos');
+    expect(broken((c) => { c.holdPos[held * HOLDS] = -2; })).toThrow('traffic.holdPos');
+    expect(broken((c) => { c.exitPos[exiting] = c.pathLen[exiting]; })).toThrow('traffic.exitPos');
+    expect(broken((c) => { c.exitPos[exiting] = 0; })).toThrow('traffic.exitPos');
+    expect(broken((c) => { c.exitPos[exiting] = -5; })).toThrow('traffic.exitPos');
+    expect(broken((c) => { c.exitLane[exiting] = 2; })).toThrow('traffic.exitLane');
+    expect(broken((c) => { c.exitLane[exiting] = NO_LANE; })).toThrow('traffic.exitLane');
+    expect(broken((c) => { c.exitRoom[exiting] = NaN; })).toThrow('traffic.exitLane');
+    expect(broken((c) => { (c.trips[exiting] as { purpose: string }).purpose = 'nap'; })).toThrow('traffic.trip');
+    expect(broken((c) => { c.pendingArrived.push({ ...c.trips[exiting]!, purpose: 7 as never }); })).toThrow('traffic.trip');
+  });
+
+  test('the hash covers the live state: entry and spawn ticks, exit lanes, kinds, trips, congestion windows', () => {
+    const a = buildScenario('grid-rush');
+    a.h.run(250);
+    const s = a.h.traffic.saveState();
+    const hashOf = (c: typeof s) => { const t = new Traffic(a.h.w, new RoadGraph(a.h.w)); t.loadState(c); return t.hash(); };
+    const base = hashOf(structuredClone(s));
+    expect(base).toBe(a.h.traffic.hash());
+    let i = 0, exiting = -1;
+    while (!s.alive[i]) i++;
+    for (let v = 0; v < s.hwm; v++) if (s.alive[v] && s.exitPos[v] > 0) { exiting = v; break; }
+    expect(exiting).toBeGreaterThanOrEqual(0);
+    const cg = s.congestion;
+    let sampled = -1;
+    for (let x = 0; x < cg.done.length; x++) if (cg.done[x] > 0) { sampled = x; break; }
+    expect(sampled).toBeGreaterThanOrEqual(0);
+    const changes: [string, (c: typeof s) => void][] = [
+      ['enterTick', (c) => { c.enterTick[i]++; }],
+      ['spawnTick', (c) => { c.spawnTick[i]++; }],
+      ['kind', (c) => { c.kind[i] = (c.kind[i] + 1) % 3; }],
+      ['exitLane', (c) => { c.exitLane[exiting] ^= 1; }],
+      ['trip origin', (c) => { c.trips[i]!.origin++; }],
+      ['trip purpose', (c) => { c.trips[i]!.purpose = c.trips[i]!.purpose === 'work' ? 'shop' : 'work'; }],
+      ['pending arrival', (c) => { c.pendingArrived.push({ ...c.trips[i]! }); }],
+      ['congestion window sum', (c) => { c.congestion.ratio[sampled] += 0.5; }],
+      ['congestion window count', (c) => { c.congestion.done[sampled]++; }],
+      ['congestion window start', (c) => { c.congestion.windowStart--; }],
+    ];
+    for (const [what, f] of changes) {
+      const c = structuredClone(s);
+      f(c);
+      expect(hashOf(c), what).not.toBe(base);
+    }
   });
 });
 

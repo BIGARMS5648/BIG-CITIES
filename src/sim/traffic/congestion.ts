@@ -75,6 +75,26 @@ export class Congestion {
     this.windowStart = s.windowStart;
   }
 
+  /**
+   * Feeds the state to a hash in key order (independent of the slot layout): every entry with a
+   * value or window samples, then the window start. Entries with neither hash like absent ones.
+   */
+  hashInto(num: (v: number) => void): void {
+    const order: number[] = [];
+    for (let s = 0; s < this.keys.length; s++) {
+      if (this.keys[s] < 0) continue;
+      let any = false;
+      for (let x = s * 4; x < s * 4 + 4; x++) if (this.values[x] !== 0 || this.done[x] !== 0 || this.ratio[x] !== 0) any = true;
+      if (any) order.push(s);
+    }
+    order.sort((a, b) => this.keys[a] - this.keys[b]);
+    for (const s of order) {
+      num(this.keys[s]);
+      for (let x = s * 4; x < s * 4 + 4; x++) { num(this.values[x]); num(this.ratio[x]); num(this.done[x]); }
+    }
+    num(this.windowStart);
+  }
+
   note(slot: number, hout: number, ratio: number): void {
     const x = slot * 4 + hout;
     this.ratio[x] += ratio;
