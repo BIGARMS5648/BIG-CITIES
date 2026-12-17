@@ -3,7 +3,7 @@
 // and after every road change; it reproduces exactly what the incremental bookkeeping keeps.
 import { HOLDS, NO_LANE } from './state';
 import { queueOf } from './queues';
-import { stepDir } from './roadCache';
+import { stepDir, type RoadCache } from './roadCache';
 import type { TrafficCore } from './core';
 
 export function rebuildIndex(tr: TrafficCore): void {
@@ -40,7 +40,7 @@ export function rebuildIndex(tr: TrafficCore): void {
     const me = i + 1, half = st.vlen[i] * 0.5, q = st.queue[i];
     if (st.s[i] - half < 0 && st.pos[i] > 0 && !rc.isJunction(st.slot[i]) && qi.owner[q] === 0) qi.owner[q] = me;
     if (!Number.isNaN(st.fromOff[i]) && !rc.isJunction(st.slot[i]) && (st.s[i] - half < 0 || st.s[i] < 0.7 * st.len[i])
-      && Math.abs(rc.offset(st.slot[i], st.lane[i] ^ 1) - st.fromOff[i]) < 0.01 && qi.owner[q ^ 1] === 0) qi.owner[q ^ 1] = me;
+      && changedFrom(rc, st.slot[i], st.hin[i], st.lane[i], st.fromOff[i]) && qi.owner[q ^ 1] === 0) qi.owner[q ^ 1] = me;
     const k = st.pos[i] + 1;
     if (k < st.pathLen[i] && st.s[i] + half > st.end[i]) {
       const ns = g.slot(st.paths[i][k]);
@@ -58,4 +58,15 @@ export function rebuildIndex(tr: TrafficCore): void {
       }
     }
   }
+}
+
+/**
+ * Whether a vehicle in `lane` of `slot` that came from lane offset `from` is changing out of the
+ * other lane: the lane it would have kept (inherit) is the other one, and the two lie apart — the
+ * rule motion.ts uses when it takes the old lane's entry (any road type's offsets, e.g. dirt 0.14
+ * into a one-way's ±0.155).
+ */
+function changedFrom(rc: RoadCache, slot: number, hin: number, lane: number, from: number): boolean {
+  const inherit = rc.inheritLane(slot, hin, from);
+  return inherit !== lane && Math.abs(rc.offset(slot, lane) - rc.offset(slot, inherit)) > 0.05;
 }

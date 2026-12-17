@@ -5,7 +5,7 @@ import { RoadGraph } from '../roads/graph';
 import { layRoad } from '../roads/testNetwork';
 import { Ctrl } from '../types';
 import { Harness, assertNoOverlap, assertSane, frame } from './testSupport';
-import { buildScenario, crossing, emptyWorld, k0, setCtrl } from './testScenarios';
+import { SCENARIOS, buildScenario, crossing, emptyWorld, k0, setCtrl } from './testScenarios';
 import { SPAWN_ARRIVED, SPAWN_BUSY, SPAWN_NO_ROUTE, Traffic, type TripSpec } from './vehicles';
 import { signalPhase } from './intersections';
 import { rebuildIndex } from './rebuild';
@@ -149,7 +149,7 @@ describe('save and hash', { timeout: 60_000 }, () => {
 
 // Whole scenarios: seconds each, more on a loaded machine.
 describe('derived state', { timeout: 60_000 }, () => {
-  /** Queues, entry owners, promised room and holder sets as plain data. */
+  /** Whole queues (every member in order, with its ahead/behind links), entry owners, promised room and holder sets as plain data. */
   function derived(t: Traffic) {
     const jh: string[] = [];
     for (let s = 0; s < t.graph.slotCount; s++) {
@@ -157,18 +157,62 @@ describe('derived state', { timeout: 60_000 }, () => {
       for (let h = 0; h < t.jhN[s]; h++) l.push(`${t.jhV[s * 16 + h]}:${t.jhM[s * 16 + h]}`);
       jh.push(l.sort().join(','));
     }
-    return { head: Array.from(t.qi.head), tail: Array.from(t.qi.tail), owner: Array.from(t.qi.owner), pend: Array.from(t.qi.pend, (x) => Math.round(x * 1e6)), jh };
+    const st = t.st, queues: string[] = [];
+    for (let q = 0; q < t.qi.head.length; q++) {
+      if (t.qi.head[q] < 0) continue;
+      const members: string[] = [];
+      for (let v = t.qi.head[q]; v >= 0; v = st.behind[v]) members.push(`${v}<${st.ahead[v]}>${st.behind[v]}@${st.queue[v]}`);
+      queues.push(`${q}:${members.join(' ')}:${t.qi.tail[q]}`);
+    }
+    return { queues, owner: Array.from(t.qi.owner), pend: Array.from(t.qi.pend, (x) => Math.round(x * 1e6)), jh };
   }
 
-  test.each(['roundabout', 'oneway-pair', 'grid-rush'] as const)('%s: rebuilding from the vehicles gives what the ticks kept', (name) => {
-    const sc = buildScenario(name);
-    for (let n = 1; n <= 1500; n++) {
-      sc.h.tick();
-      if (n % 50 !== 0) continue;
-      const kept = derived(sc.h.traffic);
-      rebuildIndex(sc.h.traffic);
-      expect(derived(sc.h.traffic)).toEqual(kept);
+  function check(h: { tick(): void; traffic: Traffic }, ticks: number): void {
+    for (let n = 1; n <= ticks; n++) {
+      h.tick();
+      if (n % 25 !== 0) continue;
+      const kept = derived(h.traffic);
+      rebuildIndex(h.traffic);
+      expect(derived(h.traffic)).toEqual(kept);
     }
+  }
+
+  test.each(['straight', ...SCENARIOS] as const)('%s: rebuilding from the vehicles gives what the ticks kept', (name) => {
+    const sc = buildScenario(name);
+    // Road edits in a scenario rebuild the index themselves; compare between them.
+    if (sc.events.length) {
+      for (let n = 0; n < 1500; n++) {
+        for (const e of sc.events) if (e.tick === n) e.run(sc);
+        sc.h.tick();
+        if (n % 25 !== 0) continue;
+        const kept = derived(sc.h.traffic);
+        rebuildIndex(sc.h.traffic);
+        expect(derived(sc.h.traffic)).toEqual(kept);
+      }
+    } else check(sc.h, 1500);
+  });
+
+  test('lane changes between road types with different lane offsets (dirt 0.14 into a one-way)', () => {
+    const w = emptyWorld();
+    layRoad(w, 'dirt', 100, 110, 110, 110);
+    layRoad(w, 'oneway', 110, 110, 140, 110);
+    layRoad(w, 'oneway', 113, 120, 113, 100);
+    const h = new Harness(w, new RoadGraph(w));
+    for (let k = 0; k < 120; k++) {
+      h.add(k0(100, 110), k % 2 ? k0(113, 100) : k0(140, 110), 'car', k % 7);
+      h.add(k0(113, 118), k0(113, 100), 'car', k % 7);
+    }
+    let changes = 0;
+    for (let n = 1; n <= 3000; n++) {
+      h.tick();
+      const st = h.traffic.st;
+      for (let i = 0; i < st.hwm; i++) if (st.alive[i] && !Number.isNaN(st.fromOff[i]) && st.lane[i] === 0) changes++;
+      if (n % 10 !== 0) continue;
+      const kept = derived(h.traffic);
+      rebuildIndex(h.traffic);
+      expect(derived(h.traffic)).toEqual(kept);
+    }
+    expect(changes).toBeGreaterThan(100);
   });
 });
 

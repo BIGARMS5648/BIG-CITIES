@@ -77,6 +77,8 @@ export function holdsConflict(t: number, a: number, b: number): boolean {
 
 // Scratch for one resolution pass (module level: no allocation per tick).
 let order = new Int32Array(256);
+/** Per vehicle, for the junction being sorted: 1 when a request on its right conflicts with it. */
+let rightFlag = new Uint8Array(1024);
 const chainSlot = new Int32Array(8);
 const chainCode = new Int32Array(8);
 const claims = new Int32Array(64);
@@ -152,29 +154,43 @@ function approachHeading(tr: TrafficCore, i: number): number {
   return k === st.pos[i] + 1 ? st.hout[i] : stepDir(st.paths[i][k - 1], st.paths[i][k]);
 }
 
-/** Insertion sort of order[0..m) by (group, first request tick, conflict on the right, heading, id). */
+/**
+ * Insertion sort of order[0..m) by (group, first request tick, conflict on the right, heading, id).
+ * The conflict on the right is worked out for every request first, over the unsorted set (the
+ * sort moves entries of `order` while it runs).
+ */
 function sortRequests(tr: TrafficCore, j: number, m: number): void {
+  if (rightFlag.length < tr.st.hwm) rightFlag = new Uint8Array(Math.max(tr.st.hwm, rightFlag.length * 2));
+  for (let a = 0; a < m; a++) rightFlag[order[a]] = rightConflict(tr, j, order[a], m) ? 1 : 0;
   for (let a = 1; a < m; a++) {
     const x = order[a];
     let b = a - 1;
-    while (b >= 0 && before(tr, j, x, order[b], m)) { order[b + 1] = order[b]; b--; }
+    while (b >= 0 && before(tr, j, x, order[b])) { order[b + 1] = order[b]; b--; }
     order[b + 1] = x;
   }
 }
 
-function before(tr: TrafficCore, j: number, x: number, y: number, m: number): boolean {
+/** The resolution order of requests `ids` (vehicles with reqK at junction j) in one tick. For tests. */
+export function sortedRequests(tr: TrafficCore, j: number, ids: readonly number[]): number[] {
+  if (order.length < ids.length) order = new Int32Array(ids.length * 2);
+  ids.forEach((v, k) => { order[k] = v; });
+  sortRequests(tr, j, ids.length);
+  return Array.from(order.subarray(0, ids.length));
+}
+
+function before(tr: TrafficCore, j: number, x: number, y: number): boolean {
   const gx = group(tr, j, x), gy = group(tr, j, y);
   if (gx !== gy) return gx < gy;
   const st = tr.st;
   if (st.arrive[x] !== st.arrive[y]) return st.arrive[x] < st.arrive[y];
-  const rx = rightConflict(tr, j, x, m), ry = rightConflict(tr, j, y, m);
-  if (rx !== ry) return !rx;
+  const rx = rightFlag[x], ry = rightFlag[y];
+  if (rx !== ry) return rx === 0;
   const hx = approachHeading(tr, x), hy = approachHeading(tr, y);
   if (hx !== hy) return hx < hy;
   return x < y;
 }
 
-/** Whether a request from the arm on x's right conflicts with x's movement at junction j. */
+/** Whether a request from the arm on x's right conflicts with x's movement at junction j (order[0..m) unsorted). */
 function rightConflict(tr: TrafficCore, j: number, x: number, m: number): boolean {
   const hx = approachHeading(tr, x), right = (hx + 3) & 3, t = tr.rc.ctab[j];
   const mx = firstCode(tr, x);
