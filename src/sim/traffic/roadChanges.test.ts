@@ -12,6 +12,8 @@ import type { World } from '../world';
 import { Harness, assertNoOverlap, assertSane } from './testSupport';
 import { blockGrid, buildScenario, crossing, edit, emptyWorld, k0 } from './testScenarios';
 import type { Traffic } from './vehicles';
+import { RoadCache } from './roadCache';
+import { SIGNAL_CYCLE } from '../../content/vehicles';
 
 const check = (t: Traffic) => { assertNoOverlap(t); assertSane(t); };
 
@@ -26,6 +28,53 @@ function holdersConsistent(t: Traffic): void {
 }
 
 // Whole scenarios: seconds each, more on a loaded machine.
+
+/**
+ * The incrementally updated road graph and the vehicles' road cache equal a fresh build from the
+ * world, slot by slot through the roadKeys (the slot numbers themselves may differ): the pieces,
+ * every legal move with its car and truck cost, the links, and per slot every lane, move length,
+ * lane range, conflict table and control fact the vehicles read.
+ */
+function matchesFreshBuild(sim: Sim): void {
+  const g = sim.roads, w = sim.world, fresh = new RoadGraph(w), rc = sim.traffic.rc, frc = new RoadCache();
+  frc.rebuild(w, fresh, SIGNAL_CYCLE);
+  let n = 0;
+  for (let s = 0; s < g.slotCount; s++) if (g.keys[s] >= 0) n++;
+  expect(n).toBe(w.roads.size);
+  const keyOf = (gr: RoadGraph, s: number) => (s < 0 ? -1 : gr.keys[s]);
+  for (const key of w.roads.keys()) {
+    const s = g.slot(key), f = fresh.slot(key), at = `key ${key}`;
+    expect(s, at).toBeGreaterThanOrEqual(0);
+    expect([g.sx[s], g.sz[s], g.typeIx[s], g.dead[s], g.rampCar[s], g.rampTruck[s]], at)
+      .toEqual([fresh.sx[f], fresh.sz[f], fresh.typeIx[f], fresh.dead[f], fresh.rampCar[f], fresh.rampTruck[f]]);
+    for (let d = 0; d < 4; d++) {
+      expect([keyOf(g, g.next[s * 4 + d]), keyOf(g, g.link[s * 4 + d]), g.only[s * 4 + d]], `${at} d ${d}`)
+        .toEqual([keyOf(fresh, fresh.next[f * 4 + d]), keyOf(fresh, fresh.link[f * 4 + d]), fresh.only[f * 4 + d]]);
+      for (let from = -1; from < 4; from++) {
+        const ok = g.canMove(s, from as Dir | -1, d as Dir);
+        expect(ok, `${at} ${from}→${d}`).toBe(fresh.canMove(f, from as Dir | -1, d as Dir));
+        if (!ok) continue;
+        for (const v of ['car', 'truck'] as const) expect(g.moveCost(s, from as Dir | -1, d as Dir, v)).toBe(fresh.moveCost(f, from as Dir | -1, d as Dir, v));
+      }
+    }
+    const facts = (c: RoadCache, x: number) => [c.flags[x], c.type[x], c.ramp[x], c.rampDir[x], c.exits[x], c.conn[x], c.ctrl[x],
+      c.ringOut[x], c.exitIx[x * 4], c.exitIx[x * 4 + 1], c.exitIx[x * 4 + 2], c.exitIx[x * 4 + 3], c.ctab[x], c.sigOff[x], c.cap0[x],
+      c.centre[x] < 0 ? -1 : c.centre[x]];
+    expect(facts(rc, s), at).toEqual(facts(frc, f));
+    for (let hin = 0; hin < 4; hin++) {
+      expect(rc.laneRange(s, hin), `${at} range ${hin}`).toBe(frc.laneRange(f, hin));
+      for (let hout = 0; hout < 4; hout++) {
+        expect(rc.exitOffset(s, hout)).toEqual(frc.exitOffset(f, hout));
+        for (let lane = 0; lane < 2; lane++) {
+          expect(rc.offset(s, lane)).toBe(frc.offset(f, lane));
+          expect(rc.moveLen(s, hin, hout, lane), `${at} move ${hin}→${hout} lane ${lane}`).toBe(frc.moveLen(f, hin, hout, lane));
+          expect(rc.endOffset(s, hout, lane)).toEqual(frc.endOffset(f, hout, lane));
+        }
+      }
+    }
+  }
+}
+
 describe('road changes under traffic', { timeout: 60_000 }, () => {
   test('bulldozing the middle of a busy street: after 1,000 ticks nobody is on the removed tiles', () => {
     const sc = buildScenario('bulldoze');
@@ -201,11 +250,13 @@ describe('through Sim', { timeout: 60_000 }, () => {
         else if (r < 9) sim.apply({ t: 'road.build', type: 'oneway', from: tileIdx(x0, z0), to: tileIdx(x1, z1), mode: 'auto' });
         else sim.apply({ t: 'road.setControl', key: roadKey(tileIdx(lines[rng.int(7)], lines[rng.int(7)]), 0), ctrl: [Ctrl.None, Ctrl.Signal, Ctrl.StopNS, Ctrl.StopEW][rng.int(4)] });
         edits++;
+        if (edits % 25 === 0) matchesFreshBuild(sim);
       }
       sim.step();
       check(sim.traffic);
     }
     holdersConsistent(sim.traffic);
+    matchesFreshBuild(sim);
     expect(sim.traffic.count).toBeGreaterThan(100);
   });
 
@@ -214,12 +265,7 @@ describe('through Sim', { timeout: 60_000 }, () => {
     let calls = 0;
     const orig = sim.traffic.onRoadsChanged.bind(sim.traffic);
     sim.traffic.onRoadsChanged = (keys) => { calls++; orig(keys); };
-    const graphMatchesWorld = () => {
-      for (const k of sim.world.roads.keys()) expect(sim.roads.slot(k)).toBeGreaterThanOrEqual(0);
-      let n = 0;
-      for (let s = 0; s < sim.roads.slotCount; s++) if (sim.roads.keys[s] >= 0) { n++; expect(sim.world.roads.has(sim.roads.keys[s])).toBe(true); }
-      expect(n).toBe(sim.world.roads.size);
-    };
+    const graphMatchesWorld = () => matchesFreshBuild(sim);
     const once = (cmd: Parameters<Sim['apply']>[0]) => {
       calls = 0;
       expect(sim.apply(cmd).ok, JSON.stringify(cmd)).toBe(true);
