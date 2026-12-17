@@ -261,7 +261,7 @@ describe('roundabout', () => {
     sim.apply({ t: 'undo' });
     expect(hashWorld(m.w)).toBe(h0);
     expect(sim.money).toBe(10_000);
-    expect(sim.apply({ t: 'place', def: 'park', x: 1, z: 1, rot: Dir.N })).toEqual({ ok: false, reason: 'err.notImplemented' });
+    expect(sim.apply({ t: 'place', def: 'park', x: 1, z: 1, rot: Dir.N })).toEqual({ ok: false, reason: 'err.place.unknown' });
   });
 });
 

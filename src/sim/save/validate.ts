@@ -10,6 +10,7 @@ import { PRESET_IDS } from '../mapgen/presets';
 import { RESERVED_ROUNDABOUT } from '../roads/network';
 import type { BuildingLife, CitySave } from '../city/buildings';
 import { BUILDING_BY_ID } from '../../content/buildings';
+import { FACILITY_BY_ID } from '../../content/facilities';
 import { ZONE_KINDS } from '../../content/zones';
 import { SaveError } from './migrate';
 
@@ -146,25 +147,34 @@ const CITY_FIELDS: Record<keyof CitySave, Pred> = {
 };
 
 /**
- * Checks the `city` part of the state against the (already checked) world: one timer record per
- * world building, known building defs (zone buildings only so far), ids below nextId.
+ * Checks the `city` part of the state against the (already checked) world: every building def is a
+ * zone building def or a facility def; a facility has its def's footprint and is `active`; one timer
+ * record per zone building and none for facilities; ids below nextId.
  */
 function validateCity(c: unknown, world: { buildings: Building[] }): void {
   checkRecord('city', c, CITY_FIELDS);
   const city = c as CitySave;
-  const ids = new Set(world.buildings.map((b) => b.id));
+  const zoneIds = new Set<number>();
   for (const b of world.buildings) {
-    if (!BUILDING_BY_ID.has(b.def)) corrupt(`world.buildings entry.def ${b.def}`);
+    const facility = FACILITY_BY_ID.get(b.def);
+    if (facility) {
+      if (b.w !== facility.w || b.d !== facility.d) corrupt(`world.buildings entry ${b.id}: footprint of ${b.def}`);
+      if (b.state !== 'active') corrupt(`world.buildings entry ${b.id}: state of ${b.def}`);
+    } else if (BUILDING_BY_ID.has(b.def)) {
+      zoneIds.add(b.id);
+    } else {
+      corrupt(`world.buildings entry.def ${b.def}`);
+    }
     if (b.id >= city.nextId) corrupt('city.nextId');
   }
   const seen = new Set<number>();
   for (const l of city.lives) {
     checkRecord('city.lives entry', l, LIFE_FIELDS);
     const id = (l as BuildingLife).id;
-    if (seen.has(id) || !ids.has(id)) corrupt('city.lives entry.id');
+    if (seen.has(id) || !zoneIds.has(id)) corrupt('city.lives entry.id');
     seen.add(id);
   }
-  if (seen.size !== ids.size) corrupt('city.lives missing');
+  if (seen.size !== zoneIds.size) corrupt('city.lives missing');
 }
 
 export function validateSimState(state: unknown): void {

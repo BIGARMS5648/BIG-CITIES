@@ -8,13 +8,16 @@
 // All world writes go through `sim.rec` (so the main-thread mirror receives them as deltas),
 // events through `sim.emit`.
 // - the city (zones, buildings, growth: src/sim/city) reads the rest of the simulation through
-//   `sim.env` (CityEnv); later systems replace it. After any road change the Sim's
+//   `sim.env` (CityEnv, the SimEnv of src/sim/simEnv.ts); later systems replace its members. Power
+//   and water come from `sim.utilities` (src/sim/services). After any road change the Sim's
 //   onRoadsChanged hook runs (access check now; vehicles plug in there later).
 import { Clock } from './clock';
 import type { WorldDelta } from './delta';
 import { CITY_INTERVAL, City, CityRecorder } from './city/growth';
 import type { CitySave } from './city/buildings';
-import { DefaultCityEnv, type CityEnv } from './city/env';
+import type { CityEnv } from './city/env';
+import { SimEnv } from './simEnv';
+import { UtilityRecorder, Utilities } from './services/utilities';
 import { zonePaintCommand, zonePlanQuery } from './city/zones';
 import { hashWorld } from './hash';
 import {
@@ -24,7 +27,7 @@ import {
 } from './protocol';
 import { UndoStack, redoCommand, undoCommand } from './progress/undo';
 import {
-  bulldozeCommand, bulldozePlanQuery, placeRoadCommand, roadBuildCommand, roadPlanQuery, setControlCommand,
+  bulldozeCommand, bulldozePlanQuery, placeCommand, placePlanQuery, roadBuildCommand, roadPlanQuery, setControlCommand,
 } from './roads/commands';
 import { layEntryHighway } from './roads/entry';
 import { Rng } from './rng';
@@ -59,7 +62,7 @@ const COMMANDS: { [K in CommandType]: CommandHandler<K> } = {
   'road.build': roadBuildCommand,
   'road.setControl': setControlCommand,
   'zone.paint': zonePaintCommand,
-  place: placeRoadCommand,
+  place: placeCommand,
   bulldoze: bulldozeCommand,
   'budget.tax': notImplemented,
   'budget.service': notImplemented,
@@ -76,6 +79,8 @@ const QUERIES: { [K in QueryName]: (sim: Sim, q: QueryOf<K>) => QueryMap[K]['out
   roadPlan: (sim, { q: _q, ...spec }) => roadPlanQuery(sim, spec),
   bulldozePlan: (sim, q) => bulldozePlanQuery(sim, q),
   zonePlan: (sim, { q: _q, ...rect }) => zonePlanQuery(sim, rect),
+  placePlan: (sim, { q: _q, ...spec }) => placePlanQuery(sim, spec),
+  utilities: (sim) => ({ power: sim.utilities.totals('power'), water: sim.utilities.totals('water') }),
 };
 
 const newFloats = (n: number) => new Float32Array(n);
@@ -108,8 +113,10 @@ export class Sim {
   readonly rec: CityRecorder;
   /** Zones, buildings and growth (src/sim/city). */
   readonly city: City;
+  /** Power and water supply (derived from the world, never saved). */
+  readonly utilities: Utilities;
   /** What the city reads from the rest of the simulation; replaceable (later systems, tests). Not saved. */
-  env: CityEnv = new DefaultCityEnv();
+  env: CityEnv = new SimEnv(this);
   speed: SpeedIndex;
   money: number;
   /** Undo/redo of world edits; not saved. */
@@ -131,7 +138,8 @@ export class Sim {
       this.speed = START_SPEED;
       this.money = STARTING_MONEY;
     }
-    this.rec = new CityRecorder(this.world);
+    this.utilities = new Utilities(this.world);
+    this.rec = new UtilityRecorder(this.world, this.utilities);
     if (!restore) {
       layEntryHighway(this.world, this.rec);
       this.rec.take(); // part of the initial world, not a change
@@ -192,6 +200,7 @@ export class Sim {
   /** Every CITY_INTERVAL ticks: buildings and demand. */
   protected stepCity(): void {
     this.city.step();
+    this.utilities.checkShortage(this.clock.day, (e) => this.emit(e));
   }
   /** Every game hour: budget. */
   protected stepEconomy(): void {}
@@ -210,8 +219,13 @@ export class Sim {
       tick: c.tick, day: c.day, minuteOfDay: c.minuteOfDay, speed: this.speed,
       money: this.money, weeklyIncome: 0, weeklyExpense: 0,
       population: 0, households: 0, jobs: 0, happiness: 0, demand: this.demand(),
-      power: { made: 0, used: 0 }, waterSupply: { made: 0, used: 0 }, trafficFlow: 0, vehicles: 0, milestone: 0,
+      power: this.supply('power'), waterSupply: this.supply('water'), trafficFlow: 0, vehicles: 0, milestone: 0,
     };
+  }
+
+  private supply(kind: 'power' | 'water'): { made: number; used: number } {
+    const t = this.utilities.totals(kind);
+    return { made: t.made, used: t.demand };
   }
 
   private demand(): StatsSnapshot['demand'] {

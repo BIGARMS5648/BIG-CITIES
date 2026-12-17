@@ -6,6 +6,8 @@ import type { RoadBuildSpec, RoadPlan } from './roads/placement';
 import type { SaveData } from './save/format';
 import type { Ctrl, Dir, RoadTypeId, TileIndex, Zone } from './types';
 import type { ZonePlan } from './city/zones';
+import type { PlacePlan } from './services/facilities';
+import type { Totals } from './services/utilities';
 
 /** Simulation ticks per real second at 1x. */
 export const TICK_HZ = 20;
@@ -42,7 +44,8 @@ export interface CommandResult { ok: boolean; reason?: string; cost?: number; co
 export type SimEvent =
   | { t: 'building.added' | 'building.done' | 'building.level' | 'building.abandoned' | 'building.removed'; id: number; x: number; z: number }
   | { t: 'road.changed'; count: number; x: number; z: number } | { t: 'money'; delta: number; x?: number; z?: number }
-  | { t: 'milestone'; n: number } | { t: 'notify'; key: string; params?: Record<string, string | number>; level: 'info' | 'warn' | 'bad' }
+  | { t: 'milestone'; n: number }
+  | { t: 'notify'; key: string; params?: Record<string, string | number>; level: 'info' | 'warn' | 'bad'; /** Where to jump to, when there is a place. */ x?: number; z?: number }
   | { t: 'trip.failed'; x: number; z: number };
 
 /** Floats per vehicle in `FrameSnapshot.data`, and the field offsets inside one record. */
@@ -58,7 +61,11 @@ export const FLAG_TUNNEL = 1, FLAG_BRAKING = 2;
  */
 export interface FrameSnapshot { tick: number; count: number; data: Float32Array }
 
-/** `speed` is the speed index (0..3), not the multiplier. */
+/**
+ * `speed` is the speed index (0..3), not the multiplier. `power` / `waterSupply`: `made` = output of
+ * the facilities with road access, `used` = total demand of the active zone buildings (what the city
+ * needs, served or not).
+ */
 export interface StatsSnapshot {
   tick: number; day: number; minuteOfDay: number; speed: number; money: number; weeklyIncome: number; weeklyExpense: number;
   population: number; households: number; jobs: number; happiness: number; demand: { res: number; com: number; ind: number; off: number };
@@ -79,6 +86,10 @@ export interface QueryMap {
   bulldozePlan: { in: { x0: number; z0: number; x1: number; z1: number }; out: BulldozePlan };
   /** What a `zone.paint` would change (same planning function as the command), for the zone tool. */
   zonePlan: { in: { zone: Zone; x0: number; z0: number; x1: number; z1: number }; out: ZonePlan };
+  /** What a `place` would do (same plan functions as the command), for any def: facilities and the roundabout. */
+  placePlan: { in: { def: string; x: number; z: number; rot: Dir }; out: PlacePlan };
+  /** Power and water totals (made, demand, served and cut buildings, facilities, upkeep). */
+  utilities: { in: {}; out: { power: Totals; water: Totals } };
 }
 export type QueryName = keyof QueryMap;
 export type Query = { [K in QueryName]: { q: K } & QueryMap[K]['in'] }[QueryName];

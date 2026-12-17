@@ -84,10 +84,11 @@ describe('Sim commands', () => {
     expect(s.apply({ t: 'nope' } as unknown as Command)).toEqual({ ok: false, reason: 'err.unknownCommand' });
     expect(s.apply(null as unknown as Command)).toEqual({ ok: false, reason: 'err.unknownCommand' });
     expect(s.apply({ t: 'toString' } as unknown as Command)).toEqual({ ok: false, reason: 'err.unknownCommand' });
+    // `place` knows the roundabout and the utility facilities (src/sim/services); anything else is unknown.
+    expect(s.apply({ t: 'place', def: 'park', x: 1, z: 1, rot: Dir.N })).toEqual({ ok: false, reason: 'err.place.unknown' });
   });
 
   const later: Command[] = [
-    { t: 'place', def: 'park', x: 1, z: 1, rot: Dir.N },
     { t: 'budget.tax', zone: Zone.ResLow, rate: 9 },
     { t: 'budget.service', service: 'police', pct: 100 },
     { t: 'loan.take', tier: 1 },

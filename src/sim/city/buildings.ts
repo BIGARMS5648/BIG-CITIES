@@ -1,6 +1,8 @@
 // Zone buildings over their life: construction, daily level-up and abandonment checks,
 // re-occupation and removal (design sheet §B), plus the saved per-building timers (CityState).
 // Every world write goes through the recorder; every threshold comes from src/content/zones.ts.
+// Other buildings in world.buildings (utility facilities, src/sim/services/facilities.ts) have no
+// timers and no life here: everything below is for zone buildings only (isZoneBuilding).
 import type { DeltaRecorder } from '../delta';
 import type { SimEvent } from '../protocol';
 import type { World } from '../world';
@@ -11,6 +13,10 @@ import { BUILDING_BY_ID, buildingDefId, type BuildingDef } from '../../content/b
 import { ABANDON, CITY_MEMORY, GROWTH, KIND_OF_ZONE, LEVEL_UP, ZONE_KINDS, type ZoneKind } from '../../content/zones';
 import type { CityEnv } from './env';
 import { accessValid, lotTiles, relinkAccess, type Lot } from './lots';
+import { facilityAccess, facilityAccessValid, isFacility } from '../services/facilities';
+
+/** Whether `b` is a zone building (its def is a BuildingDef), the only kind the city's own logic touches. */
+export const isZoneBuilding = (b: Building): boolean => BUILDING_BY_ID.has(b.def);
 
 /** Buildings and demand update every this many ticks (Sim.stepCity). */
 export const CITY_INTERVAL = 20;
@@ -105,7 +111,7 @@ export class CityState {
         this.removed.set(id, life);
         if (this.removed.size > CITY_MEMORY.removedTimersKept) this.removed.delete(this.removed.keys().next().value!);
       }
-      if (inWorld && !life) {
+      if (inWorld && !life && isZoneBuilding(w.buildings.get(id)!)) {
         this.lives.set(id, this.removed.get(id) ?? newLife(id, tick));
         this.removed.delete(id);
       }
@@ -153,7 +159,7 @@ export class BuildingSchedule {
   update(w: World, lives: ReadonlyMap<number, BuildingLife>, id: number, tick: number): void {
     const b = w.buildings.get(id);
     const bucket = this.daily[id % STEPS_PER_DAY];
-    if (!b) {
+    if (!b || !isZoneBuilding(b)) {
       const k = bucket.indexOf(id);
       if (k >= 0) bucket.splice(k, 1);
       return;
@@ -322,18 +328,30 @@ export function dailyCheck(ctx: CityCtx, b: Building, life: BuildingLife): void 
 }
 
 /**
- * The road-access check (§B: access lost → abandoned at once). For each building on or beside
- * `tiles` that is not abandoned: keep a valid access, else re-link to another serving road in
- * front of the same front row, else abandon. Returns how many were abandoned.
+ * The road-access check (§B: access lost → abandoned at once). For each zone building of `ids`
+ * that is not abandoned: keep a valid access, else re-link to another serving road in front of the
+ * same front row, else abandon. A facility is never abandoned: a lost access is re-linked or set to
+ * −1, and one without access is linked when a road now reaches it. Returns the ids abandoned and
+ * the ids of facilities that lost their road (both in `ids` order).
  */
-export function checkAccess(ctx: CityCtx, ids: Iterable<number>): number {
-  let lost = 0;
+export function checkAccess(ctx: CityCtx, ids: Iterable<number>): { abandoned: number[]; unlinked: number[] } {
+  const abandoned: number[] = [], unlinked: number[] = [];
+  const w = ctx.world;
   for (const id of ids) {
-    const b = ctx.world.buildings.get(id);
-    if (!b || b.state === 'abandoned' || accessValid(ctx.world, b)) continue;
-    const access = relinkAccess(ctx.world, b);
+    const b = w.buildings.get(id);
+    if (!b) continue;
+    if (isFacility(b)) {
+      if (facilityAccessValid(w, b)) continue;
+      const access = facilityAccess(w, b);
+      if (access === b.access) continue;
+      ctx.rec.setBuilding({ ...b, access });
+      if (access < 0) unlinked.push(id);
+      continue;
+    }
+    if (b.state === 'abandoned' || accessValid(w, b)) continue;
+    const access = relinkAccess(w, b);
     if (access >= 0) ctx.rec.setBuilding({ ...b, access });
-    else { abandonBuilding(ctx, b); lost++; }
+    else { abandonBuilding(ctx, b); abandoned.push(id); }
   }
-  return lost;
+  return { abandoned, unlinked };
 }

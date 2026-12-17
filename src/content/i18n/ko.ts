@@ -454,6 +454,17 @@ export const ko = {
   'fmt.localeTag': 'ko-KR',
   'err.unexpected': '문제가 생겨 요청을 처리하지 못했습니다.',
   'hud.build.edit': '편집: 되돌리기, 다시 하기, 돌리기',
+  'err.place.outOfMap': '지도 밖에는 지을 수 없습니다',
+  'err.place.unowned': '소유하지 않은 구획에는 지을 수 없습니다',
+  'err.place.water': '물 위에는 지을 수 없습니다',
+  'err.place.uneven': '땅이 고르지 않아 지을 수 없습니다. 높이가 같은 평평한 땅이 필요합니다',
+  'err.place.occupied': '건물이나 길, 예약된 땅이 자리를 차지하고 있습니다',
+  'err.place.needsWater': '이 시설은 물가에 붙여 지어야 합니다',
+  'err.place.unknown': '지을 수 없는 시설입니다',
+  'warn.place.noRoad': '길과 이어지기 전에는 작동하지 않습니다',
+  'notify.facility.noRoad': '시설 {n}곳이 길과 끊겨 작동을 멈췄습니다',
+  'notify.power.short': '전기가 모자라 건물 {n}채에 전기가 끊겼습니다',
+  'notify.water.short': '물이 모자라 건물 {n}채에 물이 끊겼습니다',
 } as const;
 
 export type StringKey = keyof typeof ko;

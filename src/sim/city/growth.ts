@@ -303,7 +303,7 @@ export class City implements CityCtx {
 
   /**
    * The access check for buildings on or beside `tiles` (see checkAccess in buildings.ts).
-   * Notifies once when buildings were abandoned for it.
+   * Notifies once when buildings were abandoned for it, and once when facilities lost their road.
    */
   checkAccess(tiles: readonly TileIndex[]): void {
     const ids = new Set<number>();
@@ -318,8 +318,12 @@ export class City implements CityCtx {
         if (id) ids.add(id);
       }
     }
-    const lost = checkAccess(this, [...ids].sort((a, b) => a - b));
-    if (lost) this.emit({ t: 'notify', key: 'notify.city.noRoadAccess', params: { n: lost }, level: 'warn' });
+    const { abandoned, unlinked } = checkAccess(this, [...ids].sort((a, b) => a - b));
+    if (abandoned.length) this.emit({ t: 'notify', key: 'notify.city.noRoadAccess', params: { n: abandoned.length }, level: 'warn' });
+    if (unlinked.length) {
+      const f = w.buildings.get(unlinked[0])!;
+      this.emit({ t: 'notify', key: 'notify.facility.noRoad', params: { n: unlinked.length }, level: 'warn', x: f.x, z: f.z });
+    }
   }
 
   /** One growth step (every CITY_INTERVAL ticks). */
@@ -327,7 +331,7 @@ export class City implements CityCtx {
     this.flush();
     const { world, state, tick } = this;
     const phase = Math.floor(tick / CITY_INTERVAL) % STEPS_PER_DAY;
-    if (phase === 0) state.levelUps = Math.ceil(LEVEL_UP.maxSharePerDay * world.buildings.size);
+    if (phase === 0) state.levelUps = Math.ceil(LEVEL_UP.maxSharePerDay * state.lives.size); // zone buildings only
     for (const id of this.schedule.takeDue(tick)) {
       const b = world.buildings.get(id), life = state.lives.get(id);
       if (b?.state !== 'building' || !life) continue;
