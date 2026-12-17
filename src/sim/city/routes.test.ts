@@ -181,6 +181,24 @@ describe('route memo', () => {
     expect(cache.searches).toBe(2);
   });
 
+  test('a change it was not told about, then one it was told about: the memo still clears (versions must follow on)', () => {
+    const w = emptyWorld();
+    blockGrid(w, X0, Z0, 6, 6);
+    blockGrid(w, X0, Z0 + 60, 2, 6);
+    const g = new RoadGraph(w);
+    const cache = new RouteCache(g);
+    const a = roadKey(tileIdx(X0, Z0 + 1), 0), b = roadKey(tileIdx(X0 + 6, Z0 + 5), 0);
+    const before = Array.from(cache.get(a, b)!.path);
+    // On the route, not told; then far away, told.
+    expect(before).toContain(roadKey(tileIdx(X0 + 2, Z0), 0));
+    edit(w, g, (rec) => bulldozeRect(w, rec, X0 + 2, Z0, X0 + 2, Z0));
+    cache.roadsChanged(edit(w, g, (rec) => bulldozeRect(w, rec, X0 + 3, Z0 + 72, X0 + 3, Z0 + 72)));
+    const fresh = findPath(g, a, b, { vehicle: 'car' });
+    expect(fresh).not.toEqual(before);
+    expect(Array.from(cache.get(a, b)!.path)).toEqual(fresh);
+    expect(cache.searches).toBe(2);
+  });
+
   test('the least recently used entry goes first when the memo is full', () => {
     const w = emptyWorld();
     blockGrid(w, X0, Z0, 4, 6);

@@ -412,6 +412,18 @@ describe('households (design sheet §C)', () => {
   });
 });
 
+describe('the route memo in the running game', () => {
+  test('a road edit far from every route keeps the memo (one graph rebuild per change it is told about)', () => {
+    const { sim } = town({ homes: 40, works: Array<string>(4).fill('ind.2x2.1') });
+    runTo(sim, 2, 9 * 60);
+    const n = sim.population.routes.size;
+    expect(n).toBeGreaterThan(10);
+    street(sim, 200, 200, 210, 200);
+    sim.step();
+    expect(sim.population.routes.size).toBe(n);
+  });
+});
+
 describe('property: random edits under a living town', () => {
   test.each([1, 2, 3])('seed %i: derived data equals a rebuild after every edit; trips cut by edits are planned again; a save keeps the future', (seed) => {
     const t = town({

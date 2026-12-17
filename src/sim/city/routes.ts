@@ -12,7 +12,8 @@
 //   its rectangle;
 // - "no route" entries are dropped by every change (the answer may come from the component check,
 //   which reads the whole graph);
-// - a rebuild the memo was not told about (graph.version moved) clears everything.
+// - a rebuild the memo was not told about (graph.version moved, or moved by more than the one rebuild
+//   of a change it is told about) clears everything.
 // The check is lazy, so a road edit costs the same however full the memo is: roadsChanged only logs
 // the change (its tiles grown by one, as a summed-area table over their box), and an entry is checked
 // against the changes logged since it was last seen when it is next asked for (dropped if one touches
@@ -131,6 +132,9 @@ export class RouteCache {
    * when next asked for, or by the next full check.
    */
   roadsChanged(keys: readonly number[]): void {
+    // Exactly one rebuild since the last change it was told about; anything else (a rebuild behind
+    // its back, or none) and the log cannot describe the graph: start again.
+    if (this.graph.version !== this.version + 1) { this.reset(); return; }
     this.version = this.graph.version;
     if (!keys.length) return;
     if (!this.map.size) { this.logBase = this.changes + 1; this.log.length = 0; this.logCells = 0; return; }
