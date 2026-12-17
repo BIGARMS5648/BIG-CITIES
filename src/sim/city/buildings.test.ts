@@ -363,3 +363,100 @@ describe('removed-timers store', () => {
     expect(st.lives.get(3)!.levelSince).toBe(9); // dropped earlier: fresh timers
   });
 });
+
+describe('undo and redo against buildings that grew since', () => {
+  /** A street along row 1 of a 7×4 drawing at the start parcel's west edge; history cleared. */
+  function street() {
+    const m = testWorld(blank(7, 4), { x0: 96 });
+    const sim = new Sim({ seed: 1, preset: 'plains', sandbox: true }, { world: m.w, tick: 0, rng: new Rng(7), speed: 1, money: 0 });
+    expect(sim.apply({ t: 'road.build', type: 'street', from: m.idx(0, 1), to: m.idx(6, 1), mode: 'auto' }).ok).toBe(true);
+    sim.history.clear();
+    return { sim, m };
+  }
+  const roadAt = (sim: Sim, i: number) => [0, 1, 2, 3].some((q) => sim.world.roads.has(roadKey(i, q)));
+
+  test('undo of a bulldoze is stale once a building stands where the road was; nothing is changed', () => {
+    const { sim, m } = street();
+    expect(sim.apply({ t: 'road.build', type: 'street', from: m.idx(3, 1), to: m.idx(3, 3), mode: 'auto' }).ok).toBe(true);
+    sim.history.clear();
+    expect(sim.apply({ t: 'bulldoze', x0: m.x0 + 3, z0: m.z0 + 2, x1: m.x0 + 3, z1: m.z0 + 3 }).ok).toBe(true);
+    const X = m.idx(3, 2);
+    // Zone the cleared column outside the history (a zone paint would be an entry of its own,
+    // itself stale once built on), so only the road rule stands between the undo and the building.
+    for (const z of [2, 3]) sim.rec.setLayer('zone', m.idx(3, z), Zone.ResLow);
+    sim.city.flush();
+    for (let i = 0; i < 2000 && !sim.world.buildingAt[X]; i++) sim.step();
+    expect(sim.world.buildingAt[X]).not.toBe(0);
+    const before = sim.hash();
+    expect(sim.preview({ t: 'undo' })).toEqual({ ok: false, reason: 'err.undo.stale' });
+    expect(sim.apply({ t: 'undo' })).toEqual({ ok: false, reason: 'err.undo.stale' });
+    expect(sim.hash()).toBe(before);
+    expect(roadAt(sim, X)).toBe(false);
+    expect(sim.apply({ t: 'undo' })).toEqual({ ok: false, reason: 'err.undo.empty' }); // the history is dropped, as for any stale entry
+  });
+
+  test('the reviewer sequence: bulldoze a street tile, zone it, a building grows, undo twice — no road under the building', () => {
+    const { sim, m } = street();
+    const X = m.idx(3, 1);
+    expect(sim.apply({ t: 'bulldoze', x0: m.x0 + 3, z0: m.z0 + 1, x1: m.x0 + 3, z1: m.z0 + 1 }).ok).toBe(true);
+    expect(sim.apply({ t: 'zone.paint', zone: Zone.ResLow, x0: m.x0 + 3, z0: m.z0 + 1, x1: m.x0 + 3, z1: m.z0 + 1 }).ok).toBe(true);
+    for (let i = 0; i < 2000; i++) sim.step();
+    const id = sim.world.buildingAt[X];
+    expect(id).not.toBe(0);
+    sim.apply({ t: 'undo' });
+    sim.apply({ t: 'undo' });
+    expect(sim.world.buildingAt[X]).toBe(id);
+    expect(roadAt(sim, X)).toBe(false);
+    expect(sim.world.zone[X]).toBe(Zone.ResLow);
+  });
+
+  test('redo of a road build is stale once a building stands on its path', () => {
+    const { sim, m } = street();
+    expect(sim.apply({ t: 'zone.paint', zone: Zone.ResLow, x0: m.x0, z0: m.z0 + 2, x1: m.x0 + 6, z1: m.z0 + 3 }).ok).toBe(true);
+    sim.history.clear();
+    expect(sim.apply({ t: 'road.build', type: 'street', from: m.idx(3, 1), to: m.idx(3, 3), mode: 'auto' }).ok).toBe(true);
+    expect(sim.apply({ t: 'undo' }).ok).toBe(true);
+    const X = m.idx(3, 2);
+    for (let i = 0; i < 2000 && !sim.world.buildingAt[X]; i++) sim.step();
+    expect(sim.world.buildingAt[X]).not.toBe(0);
+    const before = sim.hash();
+    expect(sim.apply({ t: 'redo' })).toEqual({ ok: false, reason: 'err.undo.stale' });
+    expect(sim.hash()).toBe(before);
+    expect(roadAt(sim, X)).toBe(false);
+  });
+
+  test('undo of a zone paint is stale once a building grew on it; the zone and the buildings stay', () => {
+    const { sim, m } = street();
+    expect(sim.apply({ t: 'zone.paint', zone: Zone.ResLow, x0: m.x0, z0: m.z0 + 2, x1: m.x0 + 6, z1: m.z0 + 3 }).ok).toBe(true);
+    for (let i = 0; i < 100; i++) sim.step();
+    expect(sim.world.buildings.size).toBeGreaterThan(0);
+    const before = sim.hash();
+    expect(sim.apply({ t: 'undo' })).toEqual({ ok: false, reason: 'err.undo.stale' });
+    expect(sim.hash()).toBe(before);
+  });
+
+  test('fits refuses roads, other levels, water, reservations, zones and lost ownership under a building it does not write itself', () => {
+    const { sim, m } = street();
+    expect(sim.apply({ t: 'zone.paint', zone: Zone.ResLow, x0: m.x0, z0: m.z0 + 2, x1: m.x0 + 6, z1: m.z0 + 3 }).ok).toBe(true);
+    for (let i = 0; i < 100; i++) sim.step();
+    const b = all(sim)[0];
+    const t = lotTiles(b)[0];
+    const at = (name: 'height' | 'water' | 'reserved' | 'zone' | 'buildingAt' | 'feature', val: number, idx = t) =>
+      ({ name, idx: Uint32Array.of(idx), val: Int32Array.of(val) });
+    const w = sim.world;
+    expect(sim.rec.fits({ roadsSet: [{ ...w.roads.get(roadKey(m.idx(0, 1), 0))!, idx: t }] })).toBe(false);
+    expect(sim.rec.fits({ layers: [at('height', w.height[t] + 1)] })).toBe(false);
+    expect(sim.rec.fits({ layers: [at('water', 1)] })).toBe(false);
+    expect(sim.rec.fits({ layers: [at('reserved', 1)] })).toBe(false);
+    expect(sim.rec.fits({ layers: [at('zone', Zone.Industry)] })).toBe(false);
+    const owned = [...w.owned];
+    owned[96 / 48 * 5 + 96 / 48] = 0;
+    expect(sim.rec.fits({ owned })).toBe(false);
+    // Fine: the same value again, a layer no lot rule reads, or an entry that writes the tile's building itself.
+    expect(sim.rec.fits({ layers: [at('zone', w.zone[t])] })).toBe(true);
+    expect(sim.rec.fits({ layers: [at('feature', 1)] })).toBe(true);
+    expect(sim.rec.fits({ layers: [at('buildingAt', 0), at('zone', Zone.None)] })).toBe(true);
+    expect(sim.rec.fits({ layers: [at('zone', Zone.Industry, m.idx(6, 0))] })).toBe(true); // an empty tile
+  });
+
+});

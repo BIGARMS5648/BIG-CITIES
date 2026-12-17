@@ -32,7 +32,8 @@ function checkInvariants(sim: Sim, where: string): void {
       lotTileCount++;
     }
     if (b.state !== 'abandoned' && !accessValid(w, b)) fail(`building ${b.id} (${b.state}) has no valid access`);
-    if (!sim.city.state.lives.has(b.id)) fail(`building ${b.id} has no timers`);
+    const life = sim.city.state.lives.get(b.id) ?? fail(`building ${b.id} has no timers`);
+    if (b.state !== 'abandoned' && life.abandoned !== 0) fail(`building ${b.id} (${b.state}) counts ${life.abandoned} abandoned days`);
   }
   let built = 0;
   for (let i = 0; i < N; i++) if (w.buildingAt[i] !== 0) built++;
@@ -154,6 +155,7 @@ describe('frontier updates from ownership and terrain writes', () => {
 
 /** Command outcomes a random edit may legitimately be refused with; anything else fails the test. */
 const LEGAL_REFUSALS = new Set<string>([...ROAD_ERROR_KEYS, ...ZONE_ERROR_KEYS]);
+const UNDO_REFUSALS = new Set<string>(['err.undo.empty', 'err.redo.empty', 'err.undo.stale']);
 
 /** A sandbox city on a flat start parcel with a level-1 plateau and a pond. */
 function propertySim(): Sim {
@@ -197,6 +199,27 @@ function randomEdit(r: Rng, sim: Sim): Command {
   return { t: 'bulldoze', x0: x, z0: z, x1: x + r.int(4), z1: z + r.int(4) };
 }
 
+/**
+ * A short road through the tile where residential growth starts next (or a random open frontage
+ * tile): undone and left to grow, its redo would put road pieces onto the new building.
+ */
+function frontierRoad(r: Rng, sim: Sim): Command {
+  const res = [Zone.ResLow, Zone.ResHigh];
+  let t = r.next() < 0.7 ? sim.city.frontier.next(sim.city.state.cursors[0], res) : -1;
+  if (t < 0) {
+    const open: number[] = [];
+    const o = sim.city.frontier.open;
+    for (let i = 0; i < N; i++) if (o[i] !== 0) open.push(i);
+    if (!open.length) return randomEdit(r, sim);
+    t = r.pick(open);
+  }
+  const x = t % MAP_W, z = Math.floor(t / MAP_W);
+  const type = r.pick(['street', 'dirt'] as const);
+  return r.next() < 0.5
+    ? { t: 'road.build', type, from: tileIdx(x - 2, z), to: tileIdx(x + 2, z), mode: 'auto' }
+    : { t: 'road.build', type, from: tileIdx(x, z - 2), to: tileIdx(x, z + 2), mode: 'auto' };
+}
+
 describe('property: random edits, undo/redo and growth', () => {
   test('invariants hold over 10,000 ticks; every burst of edits undoes to the hash before it', () => {
     const sim = propertySim();
@@ -228,22 +251,48 @@ describe('property: random edits, undo/redo and growth', () => {
       checkInvariants(sim, `after redo, op ${op}`);
     };
 
+    const tick = (n: number) => {
+      for (let i = 0; i < n && ticks < 10_000; i++) {
+        sim.step();
+        ticks++;
+        abandoned += sim.takeEvents().filter((e) => e.t === 'building.abandoned').length;
+        if (ticks % 200 === 0) checkInvariants(sim, `tick ${ticks}, op ${op}`);
+      }
+    };
+    /** Undo or redo now, then check (buildings may have grown since the entry was made). */
+    const lone = (kind: 'undo' | 'redo') => {
+      op++;
+      const res = sim.apply({ t: kind });
+      if (!res.ok && !UNDO_REFUSALS.has(res.reason ?? '')) throw new Error(`op ${op} ${kind} refused with ${res.reason}`);
+      checkInvariants(sim, `after lone ${kind}, op ${op}`);
+      return res.ok;
+    };
+    /**
+     * K edits, then growth before their undo, or between their undo and redo, checking after
+     * every undo and redo: the entries now meet buildings that grew after them.
+     */
+    const grownBurst = (k: number) => {
+      sim.history.clear();
+      for (let i = 0; i < k; i++) apply(r.next() < 0.6 ? frontierRoad(r, sim) : randomEdit(r, sim));
+      if (r.next() < 0.5) {
+        tick(20 + r.int(200));
+        while (lone('undo'));
+      } else {
+        while (lone('undo'));
+        tick(20 + r.int(200));
+      }
+      while (lone('redo'));
+    };
+
     // From the empty world: undo of everything restores the initial hash.
     burst(40);
     while (ticks < 10_000) {
       const k = r.next();
-      if (k < 0.15) burst(3 + r.int(12));
-      else if (k < 0.25) { op++; sim.apply({ t: r.next() < 0.6 ? 'undo' : 'redo' }); }
+      if (k < 0.12) burst(3 + r.int(12));
+      else if (k < 0.24) grownBurst(1 + r.int(4));
+      else if (k < 0.3) lone(r.next() < 0.6 ? 'undo' : 'redo');
       else if (k < 0.6) apply(randomEdit(r, sim));
-      else {
-        const n = 20 + r.int(150);
-        for (let i = 0; i < n && ticks < 10_000; i++) {
-          sim.step();
-          ticks++;
-          abandoned += sim.takeEvents().filter((e) => e.t === 'building.abandoned').length;
-          if (ticks % 200 === 0) checkInvariants(sim, `tick ${ticks}, op ${op}`);
-        }
-      }
+      else tick(20 + r.int(150));
     }
     checkInvariants(sim, 'end');
     const states = [...sim.world.buildings.values()].map((b) => b.state);

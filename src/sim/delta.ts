@@ -116,6 +116,14 @@ export class DeltaRecorder {
     if (d.owned) for (let i = 0; i < PARCEL_COUNT; i++) this.setOwned(i, !!d.owned[i]);
   }
 
+  /**
+   * Whether writing `d` now keeps the world consistent with what grew outside the undo history
+   * (undo/redo refuse the entry as stale otherwise). The base recorder knows of nothing such.
+   */
+  fits(_d: WorldDelta): boolean {
+    return true;
+  }
+
   /** Whether the world currently holds every value `d` would write. */
   matches(d: WorldDelta): boolean {
     const w = this.w;

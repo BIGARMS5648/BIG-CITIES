@@ -6,6 +6,8 @@
 // the recorder (so the main-thread mirror receives an ordinary delta) and refunds; redo re-applies
 // and charges again (neither touches money in a sandbox game). An entry whose forward state is no longer in the world (something else
 // changed those cells or pieces since) is stale: undoing it is refused and the history dropped.
+// So is one whose writes would no longer fit the world (DeltaRecorder.fits: e.g. a road onto a
+// building that grew after the edit); nothing outside the entry is changed to make it fit.
 import type { DeltaRecorder, WorldDelta } from '../delta';
 import type { Command, CommandResult, SimEvent } from '../protocol';
 import type { World } from '../world';
@@ -67,6 +69,8 @@ export class UndoStack {
     const e = (kind === 'undo' ? this.done : this.undone).at(-1);
     if (!e) return { ok: false, reason: `err.${kind}.empty` };
     if (!host.rec.matches(kind === 'undo' ? e.forward : e.inverse)) return { ok: false, reason: 'err.undo.stale' };
+    // Stale too when what it writes no longer fits what grew meanwhile (a road onto a building).
+    if (!host.rec.fits(kind === 'undo' ? e.inverse : e.forward)) return { ok: false, reason: 'err.undo.stale' };
     if (kind === 'redo' && !host.sandbox && e.cost > host.money) return { ok: false, reason: 'err.noMoney', cost: e.cost };
     return { ok: true, cost: kind === 'undo' && e.cost !== 0 ? -e.cost : e.cost };
   }

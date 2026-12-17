@@ -8,7 +8,7 @@
 // - City: runs a growth step every CITY_INTERVAL ticks (construction, the daily checks spread over
 //   the day, new buildings per zone kind) and `flush()`es edits: frontier update, timer sync and
 //   the road-access hook (CityHost.onRoadsChanged) after any road change.
-import { DeltaRecorder } from '../delta';
+import { DeltaRecorder, type WorldDelta } from '../delta';
 import type { SimEvent } from '../protocol';
 import type { Clock } from '../clock';
 import type { World } from '../world';
@@ -32,6 +32,8 @@ export { CITY_INTERVAL, STEPS_PER_DAY };
 
 /** Layers whose change can open or close a lot. */
 const LOT_LAYERS: ReadonlySet<LayerName> = new Set(['height', 'water', 'zone', 'reserved', 'buildingAt']);
+/** Layers a lot rule reads on every lot tile (an undo may not change them under a building). */
+const LOT_RULE_LAYERS: ReadonlySet<LayerName> = new Set(['height', 'water', 'zone', 'reserved']);
 
 /** What a batch of writes touched. Tile lists are unique; road tiles are also in `tiles`. */
 export interface CityChanges { tiles: TileIndex[]; roadTiles: TileIndex[]; buildings: number[]; parcels: number[] }
@@ -81,6 +83,33 @@ export class CityRecorder extends DeltaRecorder {
   override setOwned(parcel: number, owned: boolean): void {
     if (this.world.owned[parcel] !== (owned ? 1 : 0)) this.parcels.add(parcel);
     super.setOwned(parcel, owned);
+  }
+
+  /**
+   * Buildings grow outside the undo history, so an undo/redo entry may write onto a tile that
+   * now holds a lot it did not write itself. It does not fit when it would put there a road
+   * piece, another height, water, reservation or zone, or take the tile's parcel out of
+   * ownership: anything the lot rules forbid on a lot tile.
+   */
+  override fits(d: WorldDelta): boolean {
+    const w = this.world;
+    const own = new Set<number>(); // tiles whose buildingAt the entry writes itself
+    for (const l of d.layers ?? []) if (l.name === 'buildingAt') for (const i of l.idx) own.add(i);
+    const foreign = (i: number) => w.buildingAt[i] !== 0 && !own.has(i);
+    if (d.roadsSet?.some((p) => foreign(p.idx))) return false;
+    for (const l of d.layers ?? []) {
+      if (!LOT_RULE_LAYERS.has(l.name)) continue;
+      const arr = w.layer(l.name);
+      for (let k = 0; k < l.idx.length; k++) if (arr[l.idx[k]] !== l.val[k] && foreign(l.idx[k])) return false;
+    }
+    if (d.owned) {
+      for (let p = 0; p < d.owned.length; p++) {
+        if (d.owned[p] || !w.owned[p]) continue;
+        const px = (p % PARCELS_PER_SIDE) * PARCEL, pz = Math.floor(p / PARCELS_PER_SIDE) * PARCEL;
+        for (let z = pz; z < pz + PARCEL; z++) for (let x = px; x < px + PARCEL; x++) if (foreign(tileIdx(x, z))) return false;
+      }
+    }
+    return true;
   }
 
   /** Rebuilds roadCount from the world and forgets pending changes (after a load or a new world). */
@@ -224,10 +253,7 @@ export class City implements CityCtx {
    */
   flush(): void {
     for (let c = this.rec.takeChanges(); c; c = this.rec.takeChanges()) {
-      for (const i of c.tiles) {
-        this.frontier.touch(i);
-        this.keepZoneUnderBuilding(i);
-      }
+      for (const i of c.tiles) this.frontier.touch(i);
       for (const p of c.parcels) {
         const px = (p % PARCELS_PER_SIDE) * PARCEL, pz = Math.floor(p / PARCELS_PER_SIDE) * PARCEL;
         for (let z = pz; z < pz + PARCEL; z++) for (let x = px; x < px + PARCEL; x++) this.frontier.touch(tileIdx(x, z));
@@ -237,19 +263,6 @@ export class City implements CityCtx {
       for (const id of c.buildings) this.schedule.update(this.world, this.state.lives, id, this.tick);
       if (c.roadTiles.length) this.host.onRoadsChanged([...c.roadTiles].sort((a, b) => a - b));
     }
-  }
-
-  /**
-   * A building keeps its zone: an edit that rezoned a tile under it (only an undo of a paint that
-   * predates the building can) is put back. Painting itself never touches built tiles.
-   */
-  private keepZoneUnderBuilding(i: TileIndex): void {
-    const id = this.world.buildingAt[i];
-    if (id === 0) return;
-    const b = this.world.buildings.get(id);
-    if (!b) return;
-    const zone = defOf(b).zone;
-    if (this.world.zone[i] !== zone) this.rec.setLayer('zone', i, zone);
   }
 
   /**
