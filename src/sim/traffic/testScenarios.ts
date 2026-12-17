@@ -78,8 +78,8 @@ function plainKeys(w: World): number[] {
   return out.sort((a, b) => a - b);
 }
 
-function harness(w: World, seed = 1): Harness {
-  return new Harness(w, new RoadGraph(w), seed);
+function harness(w: World): Harness {
+  return new Harness(w, new RoadGraph(w));
 }
 
 /** Random trips between the four arm ends of a crossing (never back to the same arm). */
@@ -110,7 +110,7 @@ export function buildScenario(name: ScenarioName, seed = 1): Scenario {
   switch (name) {
     case 'straight': {
       layRoad(w, 'street', 100, 110, 123, 110);
-      const h = harness(w, seed);
+      const h = harness(w);
       h.add(k0(100, 110), k0(123, 110));
       return s(h, 400, { x0: 98, z0: 106, x1: 126, z1: 114 });
     }
@@ -120,7 +120,7 @@ export function buildScenario(name: ScenarioName, seed = 1): Scenario {
       const ends = crossing(w, 12);
       if (name === 'signal-queue') setCtrl(w, 120, 120, Ctrl.Signal);
       if (name === 'stop-signs') setCtrl(w, 120, 120, Ctrl.StopNS);
-      const h = harness(w, seed);
+      const h = harness(w);
       armTrips(h, ends, name === 'stop-signs' ? 160 : 200, rng);
       return s(h, 6000, { x0: 106, z0: 106, x1: 134, z1: 134 });
     }
@@ -132,7 +132,7 @@ export function buildScenario(name: ScenarioName, seed = 1): Scenario {
       const plan = planRoundabout(w, tileIdx(120, 120));
       if (!plan.ok) throw new Error(`roundabout: ${plan.reason}`);
       commitRoundabout(w, new DeltaRecorder(w), plan);
-      const h = harness(w, seed);
+      const h = harness(w);
       armTrips(h, [k0(120, 104), k0(136, 120), k0(120, 136), k0(104, 120)], 200, rng);
       return s(h, 6000, { x0: 106, z0: 106, x1: 134, z1: 134 });
     }
@@ -140,7 +140,7 @@ export function buildScenario(name: ScenarioName, seed = 1): Scenario {
       layRoad(w, 'oneway', 115, 138, 115, 102); // northbound
       layRoad(w, 'oneway', 125, 102, 125, 138); // southbound
       for (const z of [106, 120, 134]) layRoad(w, 'street', 106, z, 134, z);
-      const h = harness(w, seed);
+      const h = harness(w);
       const ends = [k0(115, 138), k0(125, 102), k0(106, 106), k0(134, 120), k0(106, 134), k0(134, 106), k0(106, 120), k0(134, 134)];
       const exits = [k0(115, 102), k0(125, 138), k0(106, 106), k0(134, 120), k0(106, 134), k0(134, 106), k0(106, 120), k0(134, 134)];
       for (let k = 0; k < 240; k++) {
@@ -164,7 +164,7 @@ export function buildScenario(name: ScenarioName, seed = 1): Scenario {
       const plan = planRoad(w, { type: 'street', from: tileIdx(106, 120), to: tileIdx(134, 120), mode: 'elevated' });
       if (!plan.ok) throw new Error(`ramp-bridge: ${plan.reason}`);
       commitRoad(w, new DeltaRecorder(w), plan);
-      const h = harness(w, seed);
+      const h = harness(w);
       const ends = [k0(120, 110), k0(138, 112), k0(120, 130), k0(102, 128), k0(110, 104), k0(130, 136)];
       armTrips(h, ends, 180, rng);
       return s(h, 6000, { x0: 100, z0: 100, x1: 140, z1: 140 });
@@ -172,7 +172,7 @@ export function buildScenario(name: ScenarioName, seed = 1): Scenario {
     case 'grid-rush':
     case 'bulldoze': {
       blockGrid(w, 102, 102, 6, 6);
-      const h = harness(w, seed);
+      const h = harness(w);
       const keys = plainKeys(w);
       const n = name === 'grid-rush' ? 800 : 400;
       for (let k = 0; k < n; k++) {

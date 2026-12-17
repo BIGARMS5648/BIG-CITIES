@@ -4,6 +4,7 @@ import type { MapPresetId } from './mapgen/generate';
 import type { BulldozePlan } from './roads/pieces';
 import type { RoadBuildSpec, RoadPlan } from './roads/placement';
 import type { SaveData } from './save/format';
+import type { VehicleKind } from '../content/vehicles';
 import type { Ctrl, Dir, RoadTypeId, TileIndex, Zone } from './types';
 import type { ZonePlan } from './city/zones';
 import type { PlacePlan } from './services/facilities';
@@ -27,7 +28,9 @@ export type Command =
   | { t: 'bulldoze'; x0: number; z0: number; x1: number; z1: number }
   | { t: 'budget.tax'; zone: Zone; rate: number } | { t: 'budget.service'; service: string; pct: number }
   | { t: 'loan.take'; tier: 1 | 2 | 3 } | { t: 'loan.repay'; id: number }
-  | { t: 'speed'; speed: SpeedIndex } | { t: 'undo' } | { t: 'redo' };
+  | { t: 'speed'; speed: SpeedIndex } | { t: 'undo' } | { t: 'redo' }
+  /** Sandbox games only: one vehicle between two road keys. */
+  | { t: 'debug.spawn'; from: number; to: number; kind: VehicleKind };
 
 export type CommandType = Command['t'];
 

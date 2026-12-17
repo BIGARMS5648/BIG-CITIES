@@ -124,6 +124,7 @@ const STATE_FIELDS: Record<string, Pred> = {
   speed: oneOf(0, 1, 2, 3),
   sandbox: (v) => typeof v === 'boolean',
   money: finite,
+  traffic: (v) => v === null || isObj(v), // contents checked by Traffic.loadState
 };
 
 const tickLike: Pred = (v) => typeof v === 'number' && Number.isSafeInteger(v);

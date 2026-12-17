@@ -4,7 +4,6 @@
 // transitions) and intersections.ts (junction rules). Deterministic: vehicles are processed in
 // ascending slot order, junctions in ascending graph slot order, and no step allocates.
 import type { World } from '../world';
-import type { Rng } from '../rng';
 import { F_FLAGS, F_HEADING, F_ID, F_MODEL, F_PITCH, F_X, FLAG_BRAKING, FLAG_TUNNEL, FRAME_STRIDE } from '../protocol';
 import { Q_H, tileX, tileZ, type Dir } from '../types';
 import type { RoadGraph } from '../roads/graph';
@@ -30,8 +29,8 @@ export class Traffic extends TrafficCore {
   private granted = new Int32Array(0);
   private point = new Float32Array(4);
 
-  constructor(w: World, g: RoadGraph, rng: Rng) {
-    super(w, g, rng);
+  constructor(w: World, g: RoadGraph) {
+    super(w, g);
     this.syncRoads();
   }
 

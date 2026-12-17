@@ -10,14 +10,14 @@
 // - the city (zones, buildings, growth: src/sim/city) reads the rest of the simulation through
 //   `sim.env` (CityEnv, the SimEnv of src/sim/simEnv.ts); later systems replace its members. Power
 //   and water come from `sim.utilities` (src/sim/services). After any road change the Sim's
-//   onRoadsChanged hook runs (access check now; vehicles plug in there later).
+//   onRoadsChanged hook runs (access check, then the vehicles).
 import { Clock } from './clock';
 import type { WorldDelta } from './delta';
-import { CITY_INTERVAL, City, CityRecorder } from './city/growth';
+import { CITY_INTERVAL, City } from './city/growth';
 import type { CitySave } from './city/buildings';
 import type { CityEnv } from './city/env';
 import { SimEnv } from './simEnv';
-import { UtilityRecorder, Utilities, type UtilityMemory } from './services/utilities';
+import { Utilities, type UtilityMemory } from './services/utilities';
 import { zonePaintCommand, zonePlanQuery } from './city/zones';
 import { hashWorld } from './hash';
 import {
@@ -31,6 +31,10 @@ import {
 } from './roads/commands';
 import { layEntryHighway } from './roads/entry';
 import { Rng } from './rng';
+import { RoadGraph } from './roads/graph';
+import { RoadChangeRecorder, debugSpawnCommand, syncRoads } from './traffic/simLink';
+import { Traffic } from './traffic/vehicles';
+import type { TrafficState } from './traffic/persist';
 import { SAVE_VERSION, type SaveData } from './save/format';
 import { migrate } from './save/migrate';
 import { deserializeSim, serializeSim } from './save/serialize';
@@ -44,7 +48,7 @@ export { CITY_INTERVAL };
 export const START_SPEED: SpeedIndex = 1;
 
 /** State a restored Sim starts from (see save/serialize.ts). */
-export interface SimRestore { world: World; tick: number; rng: Rng; speed: SpeedIndex; money: number; city?: CitySave; utilities?: UtilityMemory }
+export interface SimRestore { world: World; tick: number; rng: Rng; speed: SpeedIndex; money: number; city?: CitySave; utilities?: UtilityMemory; traffic?: TrafficState | null }
 
 type CommandHandler<K extends CommandType> = (sim: Sim, cmd: Extract<Command, { t: K }>, commit: boolean) => CommandResult;
 
@@ -71,6 +75,7 @@ const COMMANDS: { [K in CommandType]: CommandHandler<K> } = {
   speed: setSpeed,
   undo: undoCommand,
   redo: redoCommand,
+  'debug.spawn': debugSpawnCommand,
 };
 
 const QUERIES: { [K in QueryName]: (sim: Sim, q: QueryOf<K>) => QueryMap[K]['out'] } = {
@@ -110,13 +115,17 @@ export class Sim {
   readonly rng: Rng;
   readonly sandbox: boolean;
   /** The single write path for world changes; drained by takeDelta(). */
-  readonly rec: CityRecorder;
+  readonly rec: RoadChangeRecorder;
   /** Zones, buildings and growth (src/sim/city). */
   readonly city: City;
   /** Power and water supply (derived from the world, never saved). */
   readonly utilities: Utilities;
   /** What the city reads from the rest of the simulation; replaceable (later systems, tests). Not saved. */
   env: CityEnv = new SimEnv(this);
+  /** Lane graph of the roads; rebuilt after every command that changes a road. */
+  readonly roads: RoadGraph;
+  /** Every vehicle on the roads. */
+  readonly traffic: Traffic;
   speed: SpeedIndex;
   money: number;
   /** Undo/redo of world edits; not saved. */
@@ -139,11 +148,16 @@ export class Sim {
       this.money = STARTING_MONEY;
     }
     this.utilities = new Utilities(this.world, restore?.utilities);
-    this.rec = new UtilityRecorder(this.world, this.utilities);
+    this.rec = new RoadChangeRecorder(this.world, this.utilities);
     if (!restore) {
       layEntryHighway(this.world, this.rec);
       this.rec.take(); // part of the initial world, not a change
     }
+    this.rec.takeRoadChanges(); // the initial world, not a change
+    this.roads = new RoadGraph(this.world);
+    this.traffic = new Traffic(this.world, this.roads);
+    this.traffic.emit = (e) => this.emit(e);
+    if (restore?.traffic) this.traffic.loadState(restore.traffic);
     this.city = new City(this, restore?.city ?? this.rng.fork('city'));
   }
 
@@ -175,10 +189,12 @@ export class Sim {
   /**
    * The hook after any road change (bulldoze, build, re-type, undo/redo), with the changed road
    * tiles in ascending order. Runs inside the edit's undo capture when the edit is a command.
-   * Later systems (vehicles) add their reaction here.
+   * Later systems add their reaction here. Vehicles: the lane graph is rebuilt in full and the
+   * traffic adapts (vehicles are sim state, not undo deltas: an undo calls this again).
    */
   onRoadsChanged(tiles: readonly TileIndex[]): void {
     this.city.checkAccess(tiles);
+    syncRoads(this.rec, this.roads, this.traffic);
   }
 
   /** One tick. Subsystems run in this fixed order. */
@@ -195,7 +211,9 @@ export class Sim {
   }
 
   /** Every tick: move vehicles. */
-  protected stepVehicles(): void {}
+  protected stepVehicles(): void {
+    this.traffic.step();
+  }
   /** Every tick: create trips (one vehicle each). */
   protected stepTrips(): void {}
   /** Every CITY_INTERVAL ticks: buildings and demand. */
@@ -213,8 +231,8 @@ export class Sim {
 
   /** Vehicle positions; `alloc(n)` supplies the n-float buffer (the worker passes a pool). */
   frame(alloc: (floats: number) => Float32Array = newFloats): FrameSnapshot {
-    const count = 0;
-    return { tick: this.clock.tick, count, data: alloc(count * FRAME_STRIDE) };
+    const data = alloc(this.traffic.count * FRAME_STRIDE);
+    return { tick: this.clock.tick, count: this.traffic.write(data), data };
   }
 
   stats(): StatsSnapshot {
@@ -223,7 +241,7 @@ export class Sim {
       tick: c.tick, day: c.day, minuteOfDay: c.minuteOfDay, speed: this.speed,
       money: this.money, weeklyIncome: 0, weeklyExpense: 0,
       population: 0, households: 0, jobs: 0, happiness: 0, demand: this.demand(),
-      power: this.supply('power'), waterSupply: this.supply('water'), trafficFlow: 0, vehicles: 0, milestone: 0,
+      power: this.supply('power'), waterSupply: this.supply('water'), trafficFlow: this.traffic.flow(), vehicles: this.traffic.count, milestone: 0,
     };
   }
 
@@ -266,9 +284,9 @@ export class Sim {
     };
   }
 
-  /** `<hashWorld(world)>.<hash of clock, rng, money, speed, sandbox, city state>`. */
+  /** `<hashWorld(world)>.<hash of clock, rng, money, speed, sandbox, city state>.<traffic hash>`. */
   hash(): string {
     const rest = hashNumbers([this.clock.tick, ...this.rng.state(), this.money, this.speed, this.sandbox ? 1 : 0, ...this.city.state.hashValues()]);
-    return `${hashWorld(this.world)}.${rest}`;
+    return `${hashWorld(this.world)}.${rest}.${this.traffic.hash()}`;
   }
 }

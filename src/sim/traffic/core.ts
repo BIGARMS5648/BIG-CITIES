@@ -3,7 +3,6 @@
 // choice, free room in a queue, hold bookkeeping, detaching a vehicle). Traffic (vehicles.ts)
 // extends it with the public API; motion.ts and intersections.ts work on it.
 import type { World } from '../world';
-import type { Rng } from '../rng';
 import type { SimEvent } from '../protocol';
 import type { RoadGraph } from '../roads/graph';
 import { MAX_CHAIN, PATH_BUDGET } from '../../content/vehicles';
@@ -33,7 +32,6 @@ export const OLD_LANE_ROOM = 0.75;
 export class TrafficCore {
   readonly world: World;
   readonly graph: RoadGraph;
-  readonly rng: Rng;
   readonly st = new VehicleStore();
   readonly rc = new RoadCache();
   readonly qi = new QueueIndex();
@@ -61,10 +59,9 @@ export class TrafficCore {
   failures: TripSpec[] = [];
   emit: (e: SimEvent) => void = () => {};
 
-  constructor(w: World, g: RoadGraph, rng: Rng) {
+  constructor(w: World, g: RoadGraph) {
     this.world = w;
     this.graph = g;
-    this.rng = rng;
   }
 
   /** Grows the per-vehicle scratch to the store's capacity. */

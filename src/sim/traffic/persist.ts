@@ -140,8 +140,10 @@ export function hashTraffic(tr: TrafficCore): string {
     for (let k = st.pos[i]; k < st.pathLen[i]; k++) h.num(st.paths[i][k]);
   }
   const c = tr.cong;
+  // Only entries with traffic history: a piece the graph has not seen yet hashes like an idle one.
   for (let k = 0; k < c.keys.length; k++) {
-    if (c.keys[k] < 0) continue;
+    const v = c.values;
+    if (c.keys[k] < 0 || (v[k * 4] === 0 && v[k * 4 + 1] === 0 && v[k * 4 + 2] === 0 && v[k * 4 + 3] === 0)) continue;
     h.num(c.keys[k]);
     for (let d = 0; d < 4; d++) h.num(c.values[k * 4 + d]);
   }

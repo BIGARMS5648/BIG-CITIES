@@ -183,7 +183,7 @@ describe('Sim step', () => {
     expect(s.stats()).toEqual({
       tick: 0, day: 1, minuteOfDay: 480, speed: 1, money: 70_000, weeklyIncome: 0, weeklyExpense: 0,
       population: 0, households: 0, jobs: 0, happiness: 0, demand: { res: 0.6, com: 0.35, ind: 0.35, off: 0 }, // placeholder CityEnv
-      power: { made: 0, used: 0 }, waterSupply: { made: 0, used: 0 }, trafficFlow: 0, vehicles: 0, milestone: 0,
+      power: { made: 0, used: 0 }, waterSupply: { made: 0, used: 0 }, trafficFlow: 1, vehicles: 0, milestone: 0,
     });
   });
 

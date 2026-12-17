@@ -5,7 +5,6 @@ import { HARD_GAP, VEHICLES } from '../../content/vehicles';
 import type { RoadGraph } from '../roads/graph';
 import { findPath, pathCost } from '../roads/path';
 import type { World } from '../world';
-import { Rng } from '../rng';
 import { SPAWN_ARRIVED, SPAWN_BUSY, Traffic, type TripSpec } from './vehicles';
 import type { VehicleKind } from './types';
 
@@ -131,8 +130,8 @@ export class Harness {
   /** Called after every tick (invariant checks). */
   check: ((t: Traffic) => void) | null = null;
 
-  constructor(readonly w: World, readonly g: RoadGraph, seed = 1) {
-    this.traffic = new Traffic(w, g, new Rng(seed));
+  constructor(readonly w: World, readonly g: RoadGraph) {
+    this.traffic = new Traffic(w, g);
   }
 
   add(from: number, to: number, kind: VehicleKind = 'car', model = 0): void {
