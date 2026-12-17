@@ -49,7 +49,8 @@ function cameraAt(x: number, z: number, dist: number): PerspectiveCamera {
 function setup(cam = cameraAt(100, 100, 30), _opts: { rig?: CameraRig; inspect?: (id: number) => Promise<VehicleInfo | null> } = {}) {
   const assets = fakeAssets();
   const layer = new VehicleLayer(assets, new MeshStandardMaterial(), { view: cam, inspect: _opts.inspect });
-  const meshes = layer.object.children.filter((c) => (c as InstancedMesh).isInstancedMesh) as InstancedMesh[];
+  const proxy = layer.object.getObjectByName('vehicle-shadow') as InstancedMesh;
+  const meshes = layer.object.children.filter((c) => (c as InstancedMesh).isInstancedMesh && c !== proxy) as InstancedMesh[];
   const byName = (n: string) => meshes.find((m) => m.name === n)!;
   const counts = () => Object.fromEntries(meshes.filter((m) => m.count > 0).map((m) => [m.name, m.count]));
   const mats = (name: string) => {
@@ -57,7 +58,7 @@ function setup(cam = cameraAt(100, 100, 30), _opts: { rig?: CameraRig; inspect?:
     for (let i = 0; i < m.count; i++) out.push(m.getMatrixAt(i, new Matrix4()));
     return out;
   };
-  return { layer, assets, meshes, byName, counts, mats };
+  return { layer, assets, meshes, proxy, byName, counts, mats };
 }
 const posOf = (m: Matrix4) => new Vector3().setFromMatrixPosition(m);
 const forward = (m: Matrix4) => new Vector3(0, 0, 1).transformDirection(m);
@@ -381,9 +382,10 @@ describe('a second frame of the same tick (the host sends one after a command)',
     // Ground points 66 and 57 tiles from the eye (the eye is 42.4 up and 50.6 south of (100, 100)); 57 is in the hysteresis band 54..60.
     const onGround = (d: number) => ({ x: 100, z: cam.position.z - Math.sqrt(d * d - cam.position.y ** 2) });
     const far = onGround(66), nearer = onGround(57);
-    s.layer.push(frameOf(1, [CAR(9, far.x, far.z), CAR(1, far.x + 1, far.z)]));
+    // Car 9 is near (full model), car 1 far (@1): if the choice were carried by record index, car 1 would inherit car 9's.
+    s.layer.push(frameOf(1, [CAR(9, onGround(56).x, onGround(56).z), CAR(1, far.x + 1, far.z)]));
     s.layer.update(0.016, 1);
-    expect(s.counts()).toEqual({ 'vehicle:sedan@1': 2 });
+    expect(s.counts()).toEqual({ 'vehicle:sedan': 1, 'vehicle:sedan@1': 1 });
     // Same tick again: car 9 is gone, car 1 is now the first record and a little closer: it keeps @1.
     s.layer.push(frameOf(1, [CAR(1, nearer.x, nearer.z)]));
     s.layer.update(0.016, 1);
@@ -392,9 +394,48 @@ describe('a second frame of the same tick (the host sends one after a command)',
 });
 
 describe('shadows', () => {
-  it('only the near level casts them: the far level (@1) does not', () => {
-    const { meshes } = setup();
+  it('the near level casts them; the far level (@1) does not, a depth-only box does for it', () => {
+    const { meshes, proxy } = setup();
     for (const m of meshes) expect(m.castShadow, m.name).toBe(!m.name.endsWith('@1'));
+    expect(proxy.castShadow).toBe(true);
+    expect(proxy.receiveShadow).toBe(false);
+    const mat = proxy.material as { colorWrite: boolean; depthWrite: boolean };
+    expect([mat.colorWrite, mat.depthWrite]).toEqual([false, false]); // nothing in the main pass
+  });
+
+  /** A camera 60 up and 200 south of (100, 80), looking at it; ground points at distance d from the eye lie at z = 200 - sqrt(d^2 - 60^2). */
+  const lowCam = () => {
+    const cam = new PerspectiveCamera(35, 16 / 9, 0.1, 2000);
+    cam.position.set(100, 60, 200);
+    cam.lookAt(100, 0, 80);
+    cam.updateMatrixWorld();
+    return cam;
+  };
+  const zAt = (d: number) => 200 - Math.sqrt(d * d - 60 * 60);
+
+  it('a far vehicle within the shadow cap casts through a box of its size; one beyond the cap does not', () => {
+    const { layer, proxy, counts } = setup(lowCam());
+    layer.push(frameOf(1, [CAR(1, 100, zAt(VEHICLE_DRAW.shadowProxy - 5)), CAR(2, 102, zAt(VEHICLE_DRAW.shadowProxy + 5))]));
+    layer.update(0.016, 1);
+    expect(counts()).toEqual({ 'vehicle:sedan@1': 2 }); // both drawn, far level
+    expect(proxy.count).toBe(1);
+    const m = proxy.getMatrixAt(0, new Matrix4());
+    expect(posOf(m).x).toBeCloseTo(100, 3);
+    expect(posOf(m).z).toBeCloseTo(zAt(VEHICLE_DRAW.shadowProxy - 5), 2);
+    const def = VEHICLES[SEDAN];
+    // The unit box (1 x 1 x 1, standing on y = 0) is scaled to the car: length along the heading (north here: z), width across.
+    expect(new Vector3(0, 0, 1).transformDirection(m).z).toBeCloseTo(-1, 5);
+    expect(new Vector3(0, 0, 1).applyMatrix4(m).distanceTo(posOf(m))).toBeCloseTo(def.length, 4);
+    expect(new Vector3(1, 0, 0).applyMatrix4(m).distanceTo(posOf(m))).toBeCloseTo(def.width, 4);
+  });
+
+  it('a near vehicle has no proxy (its own full model casts)', () => {
+    const cam = cameraAt(100, 100, 30);
+    const { layer, proxy, counts } = setup(cam);
+    layer.push(frameOf(1, [CAR(1, 100, 100)]));
+    layer.update(0.016, 1);
+    expect(counts()).toEqual({ 'vehicle:sedan': 1 });
+    expect(proxy.count).toBe(0);
   });
 });
 

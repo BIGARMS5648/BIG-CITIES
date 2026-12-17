@@ -13,7 +13,7 @@
 // Also here: picking (pick), following one vehicle with the camera (follow), and the selected
 // vehicle's route line (showRoute, routeLine.ts). Nothing here allocates per frame.
 import {
-  type BufferGeometry, DynamicDrawUsage, Frustum, Group, InstancedBufferAttribute, InstancedMesh, Matrix4,
+  BoxGeometry, type BufferGeometry, DynamicDrawUsage, Frustum, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, MeshBasicMaterial,
   type Material, type PerspectiveCamera, type Ray, Vector3,
 } from 'three';
 import type { AssetStore } from '../../assets/store';
@@ -38,6 +38,7 @@ const MODELS = VEHICLES.length;
 const LOD1_2 = VEHICLE_DRAW.lod1 * VEHICLE_DRAW.lod1;
 const LOD0_BACK_2 = (VEHICLE_DRAW.lod1 - VEHICLE_DRAW.lodHysteresis) ** 2;
 const FADE_START = VEHICLE_DRAW.fadeStart, FADE_END = VEHICLE_DRAW.fadeEnd;
+const SHADOW_PROXY_2 = VEHICLE_DRAW.shadowProxy * VEHICLE_DRAW.shadowProxy;
 const FADE_START_2 = FADE_START * FADE_START, FADE_END_2 = FADE_END * FADE_END;
 /**
  * A vehicle is drawn when a sphere of this radius around it touches the view: the longest model is 0.48 tiles and
@@ -130,6 +131,7 @@ export class VehicleLayer implements RenderLayer {
   seen = 0;
 
   private readonly pools: Pool[] = [];
+  private readonly proxy: Pool;
   private readonly frustum = new Frustum();
   private readonly pv = new Matrix4();
   private readonly eye = new Vector3();
@@ -177,6 +179,14 @@ export class VehicleLayer implements RenderLayer {
         this.object.add(pool.mesh);
       }
     }
+    // The shadow of the far level: one instanced unit box per vehicle, drawn into the shadow map only
+    // (it writes neither colour nor depth in the main pass).
+    const box = new BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+    const proxyMat = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+    this.proxy = new Pool('vehicle-shadow', box, proxyMat, true);
+    this.proxy.mesh.receiveShadow = false;
+    this.pools.push(this.proxy);
+    this.object.add(this.proxy.mesh);
     this.route = new RouteLine();
     this.object.add(this.route.object);
   }
@@ -309,6 +319,17 @@ export class VehicleLayer implements RenderLayer {
     if ((pool.n + 1) * 16 > pool.arr.length) pool.grow();
     vehicleMatrix(pool.arr, pool.n * 16, x, y, z, bl[o + F_HEADING], bl[o + F_PITCH], scale);
     pool.n++;
+    if (lod === 1 && d2 < SHADOW_PROXY_2) {
+      const px = this.proxy;
+      if ((px.n + 1) * 16 > px.arr.length) px.grow();
+      const def = VEHICLES[model], a = px.arr, q = px.n * 16;
+      vehicleMatrix(a, q, x, y, z, bl[o + F_HEADING], bl[o + F_PITCH], scale);
+      for (let c = 0; c < 3; c++) {
+        const k = c === 0 ? def.width : c === 1 ? this.heights[model] : def.length;
+        a[q + 4 * c] *= k; a[q + 4 * c + 1] *= k; a[q + 4 * c + 2] *= k;
+      }
+      px.n++;
+    }
     this.drawnFlag[i] = 1;
     return 1;
   }

@@ -56,8 +56,10 @@ export const VEHICLES: readonly VehicleDef[] = [
  * the `@1` model beyond `lod1` (back to the full model inside `lod1 − lodHysteresis`, so a vehicle at
  * the boundary does not flicker between them), shrinking away between `fadeStart` and `fadeEnd`
  * and not drawn beyond (a vehicle there is about four pixels long, and shrinking does not pop).
+ * A vehicle at the `@1` level casts its shadow through a 12-triangle box (a depth-only proxy) up to `shadowProxy`;
+ * beyond it, none (the sun's shadow range ends at 150).
  */
-export const VEHICLE_DRAW = { lod1: 60, lodHysteresis: 6, fadeStart: 128, fadeEnd: 140 } as const;
+export const VEHICLE_DRAW = { lod1: 60, lodHysteresis: 6, fadeStart: 128, fadeEnd: 140, shadowProxy: 120 } as const;
 
 /**
  * Which way a vehicle model faces as authored: +1 = +Z (the baked car kit: tail lights at −Z,
