@@ -215,7 +215,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .hud-app *,
-  .hud-app *::before {
+  .hud-app *::before,
+  .bc-modal *,
+  .bc-modal *::before {
     transition-duration: 0s !important;
     animation-duration: 0s !important;
   }
