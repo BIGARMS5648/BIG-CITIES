@@ -142,7 +142,7 @@ export function focusInfo() {
   // Focus scrolls its region, so positions are taken in content coordinates (scroll offsets added back).
   let shift = 0;
   for (let a = el?.parentElement; a && a !== document.body; a = a.parentElement) if (/auto|scroll/.test(getComputedStyle(a).overflowY)) shift += a.scrollTop;
-  const box = el?.closest('.bc-panel, [role=dialog]');
+  const box = el?.closest('.bc-panel, [role=dialog], [data-widget]');
   if (box && !box.dataset.boxId) box.dataset.boxId = String(Math.random()).slice(2, 10);
   return {
     id: el?.closest('[data-tab-probe]')?.getAttribute('data-tab-probe') ?? null,
