@@ -1,5 +1,5 @@
 // Performance guards of the city (never loosen them; report the measured numbers).
-// Numbers: npx vitest run src/sim/city/growth.perf.test.ts --silent=false
+// Numbers: CITY_PERF=1 npx vitest run src/sim/city/growth.perf.test.ts (quiet otherwise).
 import { describe, expect, test } from 'vitest';
 import { Sim } from '../sim';
 import { Rng } from '../rng';
@@ -101,7 +101,8 @@ describe('city performance', () => {
       parcelPaintMsMedian: +median(paintMs).toFixed(2), parcelPaintMsMax: +Math.max(...paintMs).toFixed(2),
       bulldozeMsMedian: +median(bulldozeMs).toFixed(2), bulldozeMsAll: bulldozeMs.map((v) => +v.toFixed(2)),
     };
-    console.log('city performance', JSON.stringify(report));
+    // Test output stays quiet; CITY_PERF=1 npx vitest run src/sim/city/growth.perf.test.ts prints the numbers.
+    if (process.env.CITY_PERF) process.stdout.write(`city performance ${JSON.stringify(report)}\n`);
     expect(total).toBeGreaterThanOrEqual(12_000);
     expect(growingMs).toBeLessThan(0.5);
     expect(steadyMs).toBeLessThan(0.5);
