@@ -31,6 +31,28 @@ export function createSharedUniforms(): SharedUniforms {
 
 const glslFloat = (v: number) => (Number.isInteger(v) ? `${v}.0` : `${v}`);
 
+/** Strength of the owned-parcel border line: on land, and on water surfaces (lighter, so a border
+ * across a lake or river does not read as a bar). */
+export const OWN_LINE_LOOK = { land: 0.55, water: 0.35 } as const;
+
+/**
+ * Haze over the apron: beyond the map edge the ground and water fade into the fog (= sky horizon)
+ * colour between `start` and `end` tiles out, so the horizon meets the sky without a line and the
+ * far apron never shows an edge. The camera's limits keep its outer edge out of view anyway.
+ */
+export const APRON_HAZE = { start: 10, end: 140 } as const;
+
+/** Fragment snippet replacing fog_fragment: three's fog, then the apron haze (needs vOwnWorld). */
+export const APRON_HAZE_FRAGMENT = /* glsl */ `
+#include <fog_fragment>
+#ifdef USE_FOG
+{
+  vec2 hzOut = max(max(-vOwnWorld.xz, vOwnWorld.xz - vec2(OWN_MAP)), 0.0);
+  float hz = smoothstep(${glslFloat(APRON_HAZE.start)}, ${glslFloat(APRON_HAZE.end)}, length(hzOut));
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, hz);
+}
+#endif`;
+
 /** Parcel geometry for the shader, derived from the sim constants. */
 export const OWNERSHIP_PARS = /* glsl */ `
 #define OWN_PARCEL ${glslFloat(PARCEL)}
@@ -67,6 +89,9 @@ if (uOwnShow > 0.5) {
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(l), 0.12) * 0.8;
   }
   #ifdef OWN_LINE
+  #ifndef OWN_LINE_MIX
+  #define OWN_LINE_MIX ${glslFloat(OWN_LINE_LOOK.land)}
+  #endif
   if (inMap) {
     vec2 b = floor(op / OWN_PARCEL + 0.5);
     vec2 d = abs(op - b * OWN_PARCEL);
@@ -82,7 +107,7 @@ if (uOwnShow > 0.5) {
       float a1 = uOwned[(int(bc.y) - 1) * OWN_SIDE + int(oc.x)], a2 = uOwned[int(bc.y) * OWN_SIDE + int(oc.x)];
       if (a1 != a2) line = max(line, 1.0 - smoothstep(wdt.y, wdt.y + aa.y, d.y));
     }
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.97, 0.86), line * 0.55);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.97, 0.86), line * OWN_LINE_MIX);
   }
   #endif
 }`;
@@ -98,7 +123,8 @@ export function patchOwnership(m: MeshStandardMaterial, shared: SharedUniforms, 
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>\n${OWNERSHIP_VERTEX}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${OWNERSHIP_PARS}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>\n${OWNERSHIP_FRAGMENT}`);
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${OWNERSHIP_FRAGMENT}`)
+      .replace('#include <fog_fragment>', APRON_HAZE_FRAGMENT);
   };
   m.customProgramCacheKey = () => key;
 }

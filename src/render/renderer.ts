@@ -134,7 +134,7 @@ export class Renderer {
     const assets = gradeAssets(rawAssets);
     this.assets = assets;
     this.worldMaterial = (assets.material as MeshStandardMaterial).clone();
-    patchOwnership(this.worldMaterial, this.shared, true, 'world-own-v1');
+    patchOwnership(this.worldMaterial, this.shared, true, 'world-own-v2');
     this.setOwned(world.owned);
 
     this.lighting = new Lighting(this.scene);

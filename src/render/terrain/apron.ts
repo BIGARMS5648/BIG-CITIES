@@ -3,9 +3,10 @@
 // border) is extruded straight outward for APRON_EXTENT tiles: exact for APRON_KEEP tiles, then
 // easing by APRON_FLAT to a flat level (land: the side's median level and mean colour, so cliff walls
 // and colour stripes die out; water keeps its bed, so sea stays sea). Corners are small grids that
-// join the two sides. Water on an edge tile continues outward as water. The fog takes it to the
-// horizon colour. It is a handful of long strips (cheap), casts no shadow, is never pickable (picking
-// reads the tile heightfield), carries no props, and is tinted like unowned land (ownership.ts).
+// join the two sides. Water on an edge tile continues outward as water. The apron haze
+// (ownership.ts APRON_HAZE) and the fog take it to the horizon colour. It is a handful of long
+// strips (cheap), casts no shadow, is never pickable (picking reads the tile heightfield), carries
+// no props, and is tinted like unowned land (ownership.ts).
 import { BufferAttribute, BufferGeometry, Color } from 'three';
 import { LEVEL_H, MAP_H, MAP_W } from '../../sim/types';
 import type { World } from '../../sim/world';
@@ -18,8 +19,8 @@ const W = MAP_W, H = MAP_H, LH = LEVEL_H;
 export const APRON_EXTENT = 1500;
 
 /** The edge profile is kept exactly for this many tiles, then eases to a flat level by APRON_FLAT. */
-export const APRON_KEEP = 6;
-export const APRON_FLAT = 30;
+export const APRON_KEEP = 3;
+export const APRON_FLAT = 13;
 
 interface ProfilePoint {
   u: number;
