@@ -109,6 +109,9 @@ describe('conflict table', () => {
   });
 });
 
+/** Mean of trip ticks over free-flow ticks per scenario run so far (seed 1). */
+const freeRatio = new Map<ScenarioName, number>();
+
 /** Runs a scenario to the end with the invariants checked every tick. */
 function runChecked(name: ScenarioName) {
   const sc = buildScenario(name);
@@ -119,6 +122,8 @@ function runChecked(name: ScenarioName) {
     sc.h.tick();
     n++;
   }
+  const st = sc.h.stats;
+  freeRatio.set(name, st.times.reduce((a, t, k) => a + t / Math.max(1, st.free[k]), 0) / Math.max(1, st.times.length));
   return { sc, n };
 }
 
@@ -142,6 +147,11 @@ describe('scenarios (no overlap, sane, every tick)', { timeout: 60_000 }, () => 
     expect(sc.h.traffic.count).toBe(0);
     expect(s.arrived + s.failed + s.removed).toBe(400); // every trip, also those that never started
     expect(s.arrived).toBeGreaterThan(s.started * 0.95);
+  });
+
+  test('the roundabout is no slower against free flow than the uncontrolled four-way (seed 1)', () => {
+    for (const name of ['roundabout', 'four-way'] as const) if (!freeRatio.has(name)) runChecked(name);
+    expect(freeRatio.get('roundabout')!).toBeLessThanOrEqual(freeRatio.get('four-way')!);
   });
 
   test('every named scenario is covered', () => {
