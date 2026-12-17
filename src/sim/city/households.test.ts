@@ -435,8 +435,8 @@ describe('property: random edits under a living town', () => {
     const p = sim.population;
     const r = new Rng(seed * 7919);
     const pick = (lo: number, hi: number) => lo + r.int(hi - lo + 1);
-    const rows: string[] = ['day  edits  replanned  removedByEdit  spawned  failed  households'];
-    let edits = 0, last = { replanned: 0, removed: 0, spawned: 0, failed: 0 };
+    const rows: string[] = ['day  edits  replanned  removedByEdit  orphans  spawned  failed  households'];
+    let edits = 0, last = { replanned: 0, removed: 0, orphans: 0, spawned: 0, failed: 0 };
     const edit = (): void => {
       const k = r.next();
       let c: Command;
@@ -478,15 +478,17 @@ describe('property: random edits under a living town', () => {
         }
       }
       const s = p.stats;
-      rows.push([day, edits, s.replanned - last.replanned, sim.traffic.removedByEdit - last.removed, s.spawned - last.spawned, s.failed - last.failed, p.households]
+      rows.push([day, edits, s.replanned - last.replanned, sim.traffic.removedByEdit - last.removed, s.orphanRemovals - last.orphans, s.spawned - last.spawned, s.failed - last.failed, p.households]
         .map((v) => String(v).padStart(5)).join('  '));
-      last = { replanned: s.replanned, removed: sim.traffic.removedByEdit, spawned: s.spawned, failed: s.failed };
+      last = { replanned: s.replanned, removed: sim.traffic.removedByEdit, orphans: s.orphanRemovals, spawned: s.spawned, failed: s.failed };
     }
     if (process.env.POP_REPORT) process.stdout.write(`random edits, seed ${seed}\n${rows.join('\n')}\n`);
     expect(edits).toBeGreaterThan(20);
     expect(p.households).toBeGreaterThan(30);
-    // Every trip a road edit removed was planned again (vehicles of households that left are ignored).
-    expect(p.stats.replanned).toBeLessThanOrEqual(sim.traffic.removedByEdit);
+    // Every vehicle a road edit removed was planned again, except those nobody waits for (the
+    // vehicles of households that left: a move-out car, a van whose home went).
+    expect(sim.traffic.removedByEdit).toBeGreaterThan(0);
+    expect(p.stats.replanned).toBe(sim.traffic.removedByEdit - p.stats.orphanRemovals);
     // A save now keeps the future (empty route memo after the load).
     const b = reload(sim);
     for (let i = 1; i <= TICKS_PER_DAY / 2; i++) {

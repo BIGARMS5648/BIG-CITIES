@@ -76,10 +76,12 @@ export interface TripStats {
   busy: number;
   /** Trips that failed before a vehicle started (no route, still busy after TRIP_RETRY), by purpose. */
   failedStarts: Record<'work' | 'home' | 'shop' | 'move-in', number>;
+  /** Vehicles removed by a road edit that nobody waits for (no ref, or their household has left). */
+  orphanRemovals: number;
 }
 
 export class Trips {
-  readonly stats: TripStats = { spawned: 0, walked: 0, failed: 0, replanned: 0, congested: 0, busy: 0, failedStarts: { work: 0, home: 0, shop: 0, 'move-in': 0 } };
+  readonly stats: TripStats = { spawned: 0, walked: 0, failed: 0, replanned: 0, congested: 0, busy: 0, failedStarts: { work: 0, home: 0, shop: 0, 'move-in': 0 }, orphanRemovals: 0 };
   /** Owner of each live trip serial (derived from the owners' `trip`). */
   readonly owner = new Map<number, number>();
   private head = new Int32Array(WHEEL).fill(-1);
@@ -173,10 +175,12 @@ export class Trips {
 
   /** A trip the traffic finished: 0 arrived, 1 failed, 2 removed by a road edit. */
   private onVehicle(t: TripSpec, what: number): void {
-    if (t.ref === undefined) return;
-    const o = this.owner.get(t.ref);
-    if (o === undefined) return; // its household has left
-    this.owner.delete(t.ref);
+    const ref = t.ref ?? -1, o = this.owner.get(ref);
+    if (o === undefined) { // nobody waits for it: a move-out car (no ref), or its household has left
+      if (what === 2) this.stats.orphanRemovals++;
+      return;
+    }
+    this.owner.delete(ref);
     this.p.own.trip[o] = -1;
     if (what === 0) this.arrive(o, false);
     else if (what === 1) this.fail(o, false);
