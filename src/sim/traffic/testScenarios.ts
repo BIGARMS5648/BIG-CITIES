@@ -106,7 +106,7 @@ export function keepCirculating(h: Harness, rng: Rng, n: number, keys: readonly 
 export const ROUNDABOUT_ARMS = [k0(120, 104), k0(136, 120), k0(120, 136), k0(104, 120)];
 
 /** Four street arms into a roundabout at (120, 120). */
-function roundaboutWorld(w: World): World {
+export function roundaboutWorld(w: World): World {
   layRoad(w, 'street', 120, 104, 120, 118);
   layRoad(w, 'street', 120, 122, 120, 136);
   layRoad(w, 'street', 104, 120, 118, 120);

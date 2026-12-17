@@ -218,7 +218,7 @@ function enterNext(tr: TrafficCore, i: number, over: number): number {
   if (ns < 0 || g.next[oldSlot * 4 + h] !== ns) return GONE_CUT;
   const hc = tr.holdCode(i, k);
   const lane = hc >= 0 ? codeLane(hc) : st.nextLane[i] !== NO_LANE ? st.nextLane[i] : rc.inheritLane(ns, h, oldOff);
-  noteTraversal(tr, oldSlot, st.hin[i], h, st.enterTick[i]);
+  noteTraversal(tr, oldSlot, st.hin[i], h, st.lane[i], st.enterTick[i]);
   const oldQ = st.queue[i];
   if (qi.owner[oldQ] === i + 1) qi.owner[oldQ] = 0;
   qi.remove(st, i);

@@ -6,6 +6,7 @@ import { TICK_HZ } from '../protocol';
 import { CONGESTION_TICKS } from '../../content/vehicles';
 import { MAX_CONGESTION, type RoadGraph } from '../roads/graph';
 import type { TrafficCore } from './core';
+import { RC_RING } from './roadCache';
 
 export class Congestion {
   /** The published values (Traffic.congestion). */
@@ -118,9 +119,17 @@ export class Congestion {
   }
 }
 
-/** Records a completed traversal of `slot` (entered with hin, left with hout, entered at enterTick). */
-export function noteTraversal(tr: TrafficCore, slot: number, hin: number, hout: number, enterTick: number): void {
-  const free = tr.graph.moveCost(slot, hin as 0, hout as 0, 'car', null) * TICK_HZ;
+/**
+ * Records a completed traversal of `slot` (entered with hin, left with hout in `lane`, entered at
+ * enterTick). Its free-flow time is the graph's move time, except on ring tiles: the graph prices
+ * those as plain tiles (shorter lanes, turn penalties), so there it is the painted ring lane driven
+ * at the move's speed cap (ringLanes.ts), which a lone car matches as it does the graph's elsewhere.
+ */
+export function noteTraversal(tr: TrafficCore, slot: number, hin: number, hout: number, lane: number, enterTick: number): void {
+  const rc = tr.rc;
+  const free = (rc.flags[slot] & RC_RING) !== 0
+    ? (rc.moveLen(slot, hin, hout, lane) / rc.moveCap(slot, hin, hout)) * TICK_HZ
+    : tr.graph.moveCost(slot, hin as 0, hout as 0, 'car', null) * TICK_HZ;
   tr.cong.note(slot, hout, free > 0 ? (tr.tick - enterTick) / free : 1);
 }
 
