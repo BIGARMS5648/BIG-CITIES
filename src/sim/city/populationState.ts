@@ -30,6 +30,10 @@ export const HH_FIELDS = {
   commSum: Float64Array,
   commCnt: Uint16Array,
   commMean: Float64Array,
+  /** Car commutes since the last daily check: sum and count of travel ÷ free-flow travel time; the last mean (0: none). */
+  ratioSum: Float64Array,
+  ratioCnt: Uint16Array,
+  ratioMean: Float64Array,
   /** A shopping trip put off while the shopper was still out, and its planned tick. */
   shopPend: Uint8Array,
   shopAt: Float64Array,
@@ -54,6 +58,9 @@ export const OWN_FIELDS = {
   ev: Float64Array,
   /** Day the worker was last absent (a failed trip to work), −1 never. */
   absent: Int32Array,
+  /** Tick the vehicle of the current or last trip started; free-flow travel ticks of its route (0: none). */
+  go: Float64Array,
+  free: Float64Array,
   /** Last day the worker's commute found no route (0: never) and how many days in a row that ended on. */
   nrDay: Int32Array,
   nrRun: Uint8Array,

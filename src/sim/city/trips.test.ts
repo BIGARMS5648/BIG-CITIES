@@ -7,8 +7,9 @@ import { MODE, SATISFACTION, SHIFTS, SHOPPING } from '../../content/population';
 import type { Population } from './households';
 import { Leg, Mode, SLOT_SHOP, keyDistance, timeOfDay } from './trips';
 import { SPAWN_BUSY } from '../traffic/types';
-import { apply } from './testTown';
-import { recordSpawns, runTo, town } from './testTown';
+import { LEVEL_UP } from '../../content/zones';
+import type { Sim } from '../sim';
+import { TownEnv, apply, recordSpawns, runTo, town } from './testTown';
 
 /**
  * The plan's town: 100 homes of one household; 120 jobs: industry 84 on a street 30 tiles away,
@@ -259,6 +260,103 @@ describe('starts that fail and trips cut by edits', () => {
       const o = h * 4 + s;
       if (p.own.leg[o] !== Leg.Home) expect([p.own.leg[o], p.own.mode[o]], `owner ${o}`).toEqual([Leg.Back, Mode.Car]);
     }
+    expect(p.checkInvariants()).toEqual([]);
+  });
+});
+
+/** Yesterday's mean congestion ratio of every resident household with a car commute, sorted. */
+function ratios(p: Population): number[] {
+  const list: number[] = [];
+  for (let h = 0; h < p.hwm; h++) if (p.hh.state[h] === 2 && p.hh.ratioMean[h] > 0) list.push(p.hh.ratioMean[h]);
+  return list.sort((a, b) => a - b);
+}
+
+const median = (a: readonly number[]) => a[Math.floor(a.length / 2)];
+
+describe('the commute penalty measures congestion (17A fix round 1, amends §C)', () => {
+  test('free flow: every car commute takes about its free-flow time, so nobody pays for the commute', () => {
+    const { sim } = town({ homes: 4, works: ['ind.2x2.1'] });
+    const p = sim.population;
+    const each: number[] = [];
+    const add = p.addRatio.bind(p);
+    p.addRatio = (h, r) => { each.push(r); add(h, r); };
+    runTo(sim, 3, 8 * 60);
+    expect(each.length).toBeGreaterThanOrEqual(16); // 4 households × 2 legs × 2 days
+    for (const r of each) expect(r).toBeGreaterThan(0.8);
+    for (const r of each) expect(r).toBeLessThan(SATISFACTION.congestionFree);
+    const list = ratios(p);
+    expect(list.length).toBe(4);
+    for (let h = 0; h < p.hwm; h++) {
+      const b = sim.world.buildings.get(p.hh.home[h])!;
+      const before = p.satisfactionTarget(h, b);
+      p.hh.ratioMean[h] = 0;
+      expect(p.satisfactionTarget(h, b)).toBe(before); // no commute term
+    }
+  });
+
+  test('a jammed corridor raises it: one street between homes and works against a grid of them', () => {
+    const run = (every: number): { sim: Sim; list: number[] } => {
+      const { sim } = town({ homes: 50, homeDef: 'res.high.1x1.1', gap: 30, works: Array<string>(18).fill('ind.2x2.1'), connectEvery: every });
+      runTo(sim, 3, 8 * 60);
+      return { sim, list: ratios(sim.population) };
+    };
+    const grid = run(6), corridor = run(110);
+    const over = (a: number[]) => a.filter((r) => r > SATISFACTION.congestionFree).length / a.length;
+    if (process.env.POP_REPORT) {
+      const q = (a: number[]) => [0.1, 0.5, 0.9].map((f) => a[Math.floor(f * a.length)].toFixed(2)).join(' / ');
+      console.log(`congestion ratio p10 / p50 / p90: grid ${q(grid.list)} (${(100 * over(grid.list)).toFixed(0)} % over ${SATISFACTION.congestionFree}), corridor ${q(corridor.list)} (${(100 * over(corridor.list)).toFixed(0)} %)`);
+    }
+    expect(grid.list.length).toBeGreaterThan(100);
+    expect(corridor.list.length).toBeGreaterThan(100);
+    expect(median(corridor.list)).toBeGreaterThan(median(grid.list) + 0.1);
+    expect(over(corridor.list)).toBeGreaterThan(0.25);
+    expect(over(corridor.list)).toBeGreaterThan(2 * over(grid.list));
+    // The penalty itself: (ratio − 1.3) × 0.5, at most 0.2.
+    const p = corridor.sim.population;
+    let checked = 0;
+    for (let h = 0; h < p.hwm; h++) {
+      const r = p.hh.ratioMean[h];
+      if (p.hh.state[h] !== 2 || r <= SATISFACTION.congestionFree) continue;
+      const b = corridor.sim.world.buildings.get(p.hh.home[h])!;
+      const jammed = p.satisfactionTarget(h, b);
+      p.hh.ratioMean[h] = 1;
+      const free = p.satisfactionTarget(h, b);
+      p.hh.ratioMean[h] = r;
+      if (free >= 1 || jammed <= 0) continue; // clamped
+      expect(free - jammed, `household ${h} at ratio ${r}`).toBeCloseTo(Math.min(SATISFACTION.commuteMax, (r - SATISFACTION.congestionFree) * SATISFACTION.congestionPer), 12);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(20);
+  });
+
+  test('the plan town at land value 0.62 with power and water: households with work reach the level-3 bar and homes reach level 3', () => {
+    const { sim } = town(PLAN_TOWN);
+    const p = sim.population;
+    sim.env = new (class extends TownEnv { override landValue() { return LEVEL_UP.landValue[1]; } })(sim);
+    sim.homeFields = { air: () => 0, noise: () => 0, landValue: () => LEVEL_UP.landValue[1] };
+    const bar = LEVEL_UP.satisfaction[1];
+    for (let day = 2; day <= 9; day++) {
+      runTo(sim, day, 8 * 60);
+      const all: number[] = [], working: number[] = [];
+      for (let h = 0; h < p.hwm; h++) {
+        if (p.hh.state[h] !== 2) continue;
+        const t = p.satisfactionTarget(h, sim.world.buildings.get(p.hh.home[h])!);
+        all.push(t);
+        let jobless = false;
+        for (let s = 0; s < p.hh.workers[h]; s++) if (p.own.job[h * 4 + s] === 0) jobless = true;
+        if (!jobless && p.hh.failed[h] === 0) working.push(t);
+      }
+      all.sort((a, b) => a - b);
+      if (process.env.POP_REPORT) {
+        const levels = [0, 0, 0, 0];
+        for (const b of sim.world.buildings.values()) if (b.def.startsWith('res.')) levels[b.level]++;
+        console.log(`day ${day}: targets min ${all[0].toFixed(3)} p10 ${all[Math.floor(all.length / 10)].toFixed(3)} p50 ${median(all).toFixed(3)}; employed, no failed trip: ${working.length}, min ${Math.min(...working).toFixed(3)}; homes at level 1/2/3: ${levels.slice(1).join('/')}`);
+      }
+      expect(working.length).toBeGreaterThan(60);
+      for (const t of working) expect(t).toBeGreaterThanOrEqual(bar);
+    }
+    const homes = [...sim.world.buildings.values()].filter((b) => b.def.startsWith('res.'));
+    expect(homes.some((b) => b.level === 3)).toBe(true);
     expect(p.checkInvariants()).toEqual([]);
   });
 });

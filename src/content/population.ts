@@ -131,10 +131,14 @@ export const SATISFACTION = {
   power: 0.08,
   water: 0.08,
   missing: -0.2,
-  /** Mean one-way commute beyond `commuteFreeMinutes`: −commutePer per commuteStepMinutes extra, at most commuteMax. */
-  commuteFreeMinutes: 40,
-  commuteStepMinutes: 4,
-  commutePer: 0.01,
+  /**
+   * Commute by congestion (17A ruling, amends §C): ratio = mean over yesterday's car commutes of the
+   * travel ticks ÷ the free-flow travel ticks of the route; −(ratio − congestionFree) × congestionPer,
+   * at most commuteMax. (Vehicles move in real time while the calendar runs fast, so game minutes say
+   * nothing about the roads.) Walks are not counted; failed trips pay through perFailedTrip.
+   */
+  congestionFree: 1.3,
+  congestionPer: 0.5,
   commuteMax: 0.2,
   /** When any worker is unemployed. */
   unemployed: 0.15,

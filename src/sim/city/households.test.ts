@@ -305,6 +305,9 @@ describe('saves and determinism', () => {
       ['more households in a home than it holds', (s) => { s.population.households.home[elsewhere] = homeOf(full); }, /home/],
       ['no members', (s) => { s.population.households.members[resident] = 0; }, /members/],
       ['satisfaction NaN', (s) => { s.population.households.sat[resident] = NaN; }, /sat/],
+      ['a congestion ratio below 0', (s) => { s.population.households.ratioMean[resident] = -1; }, /ratio/],
+      ['a trip that started in the future', (s) => { s.population.owners.go[inCar] = a.clock.tick + 100; }, /go/],
+      ['a free-flow time that is not a number', (s) => { s.population.owners.free[inCar] = NaN; }, /go/],
       ['a job at a home', (s) => { s.population.owners.job[worker] = homeOf(resident); }, /job/],
       ['a day without a route in the future', (s) => { s.population.owners.nrDay[worker] = 99; s.population.owners.nrRun[worker] = 1; }, /nrDay/],
       ['a departure time outside the shift', (s) => { s.population.owners.leave[worker] = 0; }, /leave/],
@@ -421,10 +424,16 @@ describe('satisfaction (design sheet §C)', () => {
     for (let s = 0; s < p.hh.workers[h]; s++) expect(p.own.job[h * 4 + s]).not.toBe(0);
     // Power and water, land value 0.3, no pollution, tax 9, no commute yet, everybody employed.
     expect(target()).toBeCloseTo(0.78, 12);
-    p.hh.commMean[h] = 43.9; expect(target()).toBeCloseTo(0.78, 12); // under one step of 4 minutes beyond 40
-    p.hh.commMean[h] = 60; expect(target()).toBeCloseTo(0.73, 12);
-    p.hh.commMean[h] = 300; expect(target()).toBeCloseTo(0.58, 12); // at most −0.2
+    // The commute costs by congestion (17A ruling, amends §C): (mean actual ÷ free-flow travel time
+    // − 1.3) × 0.5, at most 0.2; game minutes alone cost nothing.
+    p.hh.commMean[h] = 300; expect(target()).toBeCloseTo(0.78, 12);
     p.hh.commMean[h] = 0;
+    p.hh.ratioMean[h] = 1.29; expect(target()).toBeCloseTo(0.78, 12);
+    p.hh.ratioMean[h] = 1.3; expect(target()).toBeCloseTo(0.78, 12);
+    p.hh.ratioMean[h] = 1.5; expect(target()).toBeCloseTo(0.68, 12);
+    p.hh.ratioMean[h] = 1.7; expect(target()).toBeCloseTo(0.58, 12);
+    p.hh.ratioMean[h] = 4; expect(target()).toBeCloseTo(0.58, 12); // at most −0.2
+    p.hh.ratioMean[h] = 0;
     p.hh.failed[h] = 3; expect(target()).toBeCloseTo(0.69, 12);
     p.hh.failed[h] = 9; expect(target()).toBeCloseTo(0.63, 12); // at most −0.15
     p.hh.failed[h] = 0;

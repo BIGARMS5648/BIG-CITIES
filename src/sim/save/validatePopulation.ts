@@ -89,6 +89,7 @@ export function populationProblem(s: unknown, buildings: readonly Building[], ti
     if (hh.car[h] > 1 || (hh.car[h] === 1 && !CAR_MODELS.includes(hh.carModel[h])) || !MOVE_MODELS.includes(hh.moveModel[h])) return `population.households[${h}].car`;
     if (!(hh.sat[h] >= 0 && hh.sat[h] <= 1)) return `population.households[${h}].sat`;
     if (!(hh.commSum[h] >= 0) || !(hh.commMean[h] >= 0) || !Number.isFinite(hh.commSum[h]) || !Number.isFinite(hh.commMean[h])) return `population.households[${h}].commute`;
+    if (!(hh.ratioSum[h] >= 0) || !(hh.ratioMean[h] >= 0) || !Number.isFinite(hh.ratioSum[h]) || !Number.isFinite(hh.ratioMean[h])) return `population.households[${h}].ratio`;
     if (hh.shopPend[h] > 1 || !safeInt(hh.shopAt[h]) || hh.shopAt[h] < 0) return `population.households[${h}].shop`;
     for (let s = 0; s < SLOTS; s++) {
       const o = h * SLOTS + s, at = `population.owners[${o}]`;
@@ -102,6 +103,7 @@ export function populationProblem(s: unknown, buildings: readonly Building[], ti
         if (own.leave[o] < shift.leave[0] * TICKS_PER_GAME_MINUTE || own.leave[o] > shift.leave[1] * TICKS_PER_GAME_MINUTE) return `${at}.leave`;
       }
       if (own.nrRun[o] >= JOB_SEARCH.noRouteDays || (own.nrRun[o] === 0) !== (own.nrDay[o] === 0) || own.nrDay[o] > today || (job === 0 && own.nrRun[o] !== 0)) return `${at}.nrDay`;
+      if (!safeInt(own.go[o]) || own.go[o] < 0 || own.go[o] > tick || !(own.free[o] >= 0) || !Number.isFinite(own.free[o])) return `${at}.go`;
       if (leg > Leg.Back || mode > Mode.Walk) return `${at}.leg`;
       if (!safeInt(own.start[o]) || !safeInt(own.left[o]) || own.start[o] > tick || own.left[o] > tick || own.dest[o] < 0) return `${at}.start`;
       if (ev !== -1 && !(safeInt(ev) && ev > tick && ev - tick < WHEEL)) return `${at}.ev`;

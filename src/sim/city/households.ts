@@ -721,8 +721,8 @@ export class Population {
   satisfactionTarget(h: number, b: Building): number {
     const hh = this.hh, env = this.host.env, f = this.host.homeFields;
     let t = S.base + (env.powered(b) ? S.power : S.missing) + (env.watered(b) ? S.water : S.missing);
-    const m = hh.commMean[h];
-    if (m > S.commuteFreeMinutes) t -= Math.min(S.commuteMax, S.commutePer * Math.floor((m - S.commuteFreeMinutes) / S.commuteStepMinutes));
+    const r = hh.ratioMean[h];
+    if (r > S.congestionFree) t -= Math.min(S.commuteMax, (r - S.congestionFree) * S.congestionPer);
     for (let s = 0; s < hh.workers[h]; s++) if (this.own.job[h * SLOTS + s] === 0) { t -= S.unemployed; break; }
     t -= Math.min(S.failedMax, S.perFailedTrip * hh.failed[h]);
     t -= S.air * f.air(b) + S.noise * f.noise(b);
@@ -748,6 +748,11 @@ export class Population {
       hh.commSum[h] = 0;
       hh.commCnt[h] = 0;
     }
+    if (hh.ratioCnt[h] > 0) {
+      hh.ratioMean[h] = hh.ratioSum[h] / hh.ratioCnt[h];
+      hh.ratioSum[h] = 0;
+      hh.ratioCnt[h] = 0;
+    }
     const sat = hh.sat[h];
     this.setSat(h, quantize(sat + S.step * (this.satisfactionTarget(h, b) - sat)));
     hh.failed[h] = 0;
@@ -771,6 +776,13 @@ export class Population {
   addCommute(h: number, ticks: number): void {
     this.hh.commSum[h] += ticks;
     if (this.hh.commCnt[h] < 0xffff) this.hh.commCnt[h]++;
+  }
+
+  /** A finished car commute of household h: its travel time ÷ the free-flow travel time of its route. */
+  addRatio(h: number, ratio: number): void {
+    if (this.hh.ratioCnt[h] === 0xffff) return;
+    this.hh.ratioSum[h] += ratio;
+    this.hh.ratioCnt[h]++;
   }
 
   // --- Moving in -------------------------------------------------------------------------------

@@ -13,6 +13,7 @@
 // ev mod WHEEL. The owners due at a tick run in ascending owner order, so the wheel rebuilt after
 // a load (in index order) runs exactly like the one that was saved.
 import { START_MINUTE, TICKS_PER_DAY, TICKS_PER_GAME_MINUTE, TICKS_PER_HOUR } from '../clock';
+import { TICK_HZ } from '../protocol';
 import { pathCost } from '../roads/path';
 import { tileX, tileZ, type TileIndex } from '../types';
 import { SPAWN_ARRIVED, SPAWN_BUSY, type TripPurpose, type TripSpec } from '../traffic/types';
@@ -278,6 +279,8 @@ export class Trips {
     if (id >= 0 || id === SPAWN_ARRIVED) {
       p.nextTrip++;
       own.trip[o] = serial;
+      own.go[o] = p.now;
+      own.free[o] = id === SPAWN_ARRIVED ? 0 : route.cost * TICK_HZ;
       own.mode[o] = Mode.Car;
       this.owner.set(serial, o);
       this.stats.spawned++;
@@ -318,6 +321,8 @@ export class Trips {
   private arrive(o: number, failed: boolean, commute = !failed): void {
     const p = this.p, own = p.own, slot = o % SLOTS, h = (o - slot) / SLOTS, now = p.now;
     this.cancel(o);
+    // A car commute's congestion: its travel time ÷ the free-flow time of its route (walks: none).
+    if (commute && slot < SLOT_SHOP && own.mode[o] === Mode.Car && own.free[o] > 0) p.addRatio(h, (now - own.go[o]) / own.free[o]);
     own.mode[o] = Mode.None;
     if (own.leg[o] === Leg.Out) {
       if (slot === SLOT_MOVE) { own.leg[o] = Leg.Home; p.register(h); return; }
