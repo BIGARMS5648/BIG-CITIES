@@ -8,7 +8,7 @@
 // d = depth), so its world size is w × d for rot N/S and d × w for rot E/W.
 import type { World } from '../world';
 import * as T from '../types';
-import { Dir, Water, Zone, parcelOf, roadKey, tileIdx, tileX, tileZ, type Building, type RoadPiece, type TileIndex } from '../types';
+import { Dir, Water, Zone, opposite, parcelOf, roadKey, tileIdx, tileX, tileZ, type Building, type RoadPiece, type TileIndex } from '../types';
 import { ROADS } from '../../content/roads';
 import { LOT_SIZES } from '../../content/buildings';
 import { roundaboutCentreOf } from '../roads/network';
@@ -128,18 +128,48 @@ export function fitLot(w: World, f: TileIndex, rot: Dir, lw: number, ld: number,
 }
 
 /**
- * The lots that can start at frontage tile `f`: one per lot size of its zone (largest first),
- * each with the lowest `Dir` that fits (a corner tile facing two roads prefers the lower Dir).
+ * Whether a depth-1 lot would strand a back tile: a tile directly behind one of its front tiles
+ * that is zoned the same, free and valid for a lot at the lot's level (lotTileFree) and has no
+ * serving road on any of its other three sides, so no lot could ever reach it once this one stands.
  */
-export function lotCandidates(w: World, f: TileIndex, roads?: RoadCount): Lot[] {
-  const out: Lot[] = [];
-  for (const [lw, ld] of LOT_SIZES[w.zone[f]] ?? []) {
+export function strandsBackTile(w: World, lot: Lot, roads?: RoadCount): boolean {
+  if (lot.d !== 1) return false;
+  const back = opposite(lot.rot);
+  const front = frontTiles(lot);
+  const level = w.height[front[0]];
+  for (const f of front) {
+    const bx = tileX(f) + DX[back], bz = tileZ(f) + DZ[back];
+    if (bx < 0 || bz < 0 || bx >= MAP_W || bz >= MAP_H) continue;
+    const b = tileIdx(bx, bz);
+    if (!lotTileFree(w, b, lot.zone, level, roads)) continue;
+    let served = false;
+    for (let side = 0; side < 4 && !served; side++) if (side !== lot.rot && servingRoad(w, b, side as Dir, level) >= 0) served = true;
+    if (!served) return true;
+  }
+  return false;
+}
+
+/**
+ * The lots that can start at frontage tile `f`: one per lot size of its zone (largest first, deeper
+ * first among equal areas), each with the lowest `Dir` that fits (a corner tile facing two roads
+ * prefers the lower Dir) and does not strand a back tile (strandsBackTile). When every fitting lot
+ * would strand one, the unfiltered lots (lowest fitting Dir per size): building beats building nothing.
+ * (With today's table the fallback never triggers: every zone with depth-1 lots also has a 1×2 lot,
+ * which fits wherever a depth-1 lot would strand a free back tile. `sizes` exists for that test.)
+ */
+export function lotCandidates(w: World, f: TileIndex, roads?: RoadCount, sizes = LOT_SIZES[w.zone[f]] ?? []): Lot[] {
+  const all: Lot[] = [], kept: Lot[] = [];
+  for (const [lw, ld] of sizes) {
+    let first: Lot | null = null;
     for (let rot = 0; rot < 4; rot++) {
       const lot = fitLot(w, f, rot as Dir, lw, ld, roads);
-      if (lot) { out.push(lot); break; }
+      if (!lot) continue;
+      first ??= lot;
+      if (!strandsBackTile(w, lot, roads)) { kept.push(lot); break; }
     }
+    if (first) all.push(first);
   }
-  return out;
+  return kept.length ? kept : all;
 }
 
 /** Whether any lot can start at frontage tile `f` (lotCandidates is non-empty). */

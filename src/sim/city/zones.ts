@@ -1,7 +1,7 @@
 // Zone painting: the `zone.paint` command and the `zonePlan` query share planZonePaint.
-// Rules (design sheet §B): a tile takes a zone when it is owned, dry land, not reserved, without a
-// building or road piece (any q), and within ZONING.roadReach tiles (Chebyshev) of a serving road
-// piece (see isServingPiece). Painting `Zone.None` erases, except under buildings (those tiles
+// Rules (design sheet §B as amended): a tile takes a zone when it is owned, dry land, not reserved,
+// without a building or road piece (any q), and has a serving road piece (see isServingPiece) in the
+// same row or column within ZONING.roadReach tiles (no diagonal reach). Painting `Zone.None` erases, except under buildings (those tiles
 // are refused and keep their zone). Painting never touches tiles under a building. Zoning is free
 // and undoable.
 import type { Command, CommandResult } from '../protocol';
@@ -32,27 +32,25 @@ const validZone = (z: unknown): z is Zone => isInt(z) && z >= Zone.None && z <= 
 export const isZoneRect = (c: ZoneRect): boolean => validZone(c.zone) && [c.x0, c.z0, c.x1, c.z1].every(isInt);
 
 /**
- * Per tile of the clamped rectangle: whether a serving road piece lies within `reach` tiles
- * (Chebyshev). One road probe per tile of the rectangle grown by `reach`, then a 2D prefix sum.
+ * Per tile of the clamped rectangle: whether a serving road piece lies in the same row or column
+ * within `reach` tiles. One road probe per tile of the rectangle grown by `reach`.
  */
 function roadReachMask(w: World, lx: number, lz: number, hx: number, hz: number, reach: number): (x: number, z: number) => boolean {
   const ex0 = Math.max(0, lx - reach), ez0 = Math.max(0, lz - reach);
   const ex1 = Math.min(MAP_W - 1, hx + reach), ez1 = Math.min(MAP_H - 1, hz + reach);
-  const ew = ex1 - ex0 + 1, eh = ez1 - ez0 + 1;
-  const sum = new Int32Array((ew + 1) * (eh + 1)); // sum[(z + 1) * (ew + 1) + x + 1] = count in [ex0, x] × [ez0, z]
-  for (let z = 0; z < eh; z++) {
-    let row = 0;
-    for (let x = 0; x < ew; x++) {
-      const idx = tileIdx(ex0 + x, ez0 + z);
+  const ew = ex1 - ex0 + 1;
+  const serving = new Uint8Array(ew * (ez1 - ez0 + 1));
+  for (let z = ez0; z <= ez1; z++) {
+    for (let x = ex0; x <= ex1; x++) {
+      const idx = tileIdx(x, z);
       const p = w.roads.get(roadKey(idx, 2 * w.height[idx]));
-      if (p && isServingPiece(w, p)) row++;
-      sum[(z + 1) * (ew + 1) + x + 1] = sum[z * (ew + 1) + x + 1] + row;
+      if (p && isServingPiece(w, p)) serving[(z - ez0) * ew + x - ex0] = 1;
     }
   }
+  const at = (x: number, z: number) => x >= ex0 && x <= ex1 && z >= ez0 && z <= ez1 && serving[(z - ez0) * ew + x - ex0] === 1;
   return (x, z) => {
-    const a0 = Math.max(ex0, x - reach) - ex0, b0 = Math.max(ez0, z - reach) - ez0;
-    const a1 = Math.min(ex1, x + reach) - ex0 + 1, b1 = Math.min(ez1, z + reach) - ez0 + 1;
-    return sum[b1 * (ew + 1) + a1] - sum[b0 * (ew + 1) + a1] - sum[b1 * (ew + 1) + a0] + sum[b0 * (ew + 1) + a0] > 0;
+    for (let k = 1; k <= reach; k++) if (at(x - k, z) || at(x + k, z) || at(x, z - k) || at(x, z + k)) return true;
+    return false;
   };
 }
 

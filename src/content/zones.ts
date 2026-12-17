@@ -12,8 +12,11 @@ export const KIND_OF_ZONE: readonly (ZoneKind | null)[] = [null, 'res', 'res', '
 export const LOCKED_ZONES: readonly Zone[] = [Zone.ResHigh, Zone.ComHigh, Zone.Office];
 
 export const ZONING = {
-  /** Paint reach: Chebyshev distance (tiles) to a ground-level zonable road piece. */
-  roadReach: 4,
+  /**
+   * Paint reach: a tile takes a zone when a serving road piece lies in the same row or column at a
+   * distance of 1..roadReach tiles (straight lines only, no diagonal reach).
+   */
+  roadReach: 2,
 } as const;
 
 export const GROWTH = {
@@ -32,6 +35,15 @@ export const GROWTH = {
    * Coprime with the tile count; about 0.618 × MAP_W × MAP_H.
    */
   cursorStride: 35_597,
+} as const;
+
+export const CITY_MEMORY = {
+  /**
+   * Timers of buildings removed by player edits, kept so an undo restores them (oldest dropped
+   * first). An entry pushed out by 4,096 newer removals is in practice beyond the undo history
+   * (UNDO_LIMIT edits); should an undo still bring that building back, it gets fresh timers.
+   */
+  removedTimersKept: 4096,
 } as const;
 
 export const LEVEL_UP = {

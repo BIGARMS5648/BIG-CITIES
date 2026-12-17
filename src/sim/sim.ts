@@ -157,7 +157,10 @@ export class Sim {
     const t = (cmd as { t?: unknown } | null)?.t;
     if (typeof t !== 'string' || !Object.hasOwn(COMMANDS, t)) return { ok: false, reason: 'err.unknownCommand' };
     const r = (COMMANDS[t as CommandType] as (sim: Sim, cmd: Command, commit: boolean) => CommandResult)(this, cmd, commit);
-    if (commit) this.city.flush(); // undo/redo and other edits outside a command's own flush
+    // Undo/redo and other edits outside a command's own flush. Known asymmetry: an undo that
+    // removes a road abandons the buildings it served here, outside any undo capture, so redoing
+    // it brings the road back but not their state (they return through daily re-occupation).
+    if (commit) this.city.flush();
     return r;
   }
 

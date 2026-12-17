@@ -63,7 +63,7 @@ describe('growth', () => {
     expect(count(c.events, 'building.added')).toBe(2);
     run(c, 20 * 40);
     const lotsBuilt = all(c.sim).flatMap(lotTiles).length;
-    expect(lotsBuilt).toBe(8 + 8); // rows 0 and 2 are full; row 3 is zoned but deeper than any ResLow lot
+    expect(lotsBuilt).toBe(8 + 16); // row 0 and rows 2..3 are full
   });
 
   test('demand gates growth: nothing at 0.05 or less, ceil(demand × 3) starts per step above it', () => {
@@ -113,6 +113,46 @@ describe('growth', () => {
     const sizes = all(c.sim).map((b) => b.w);
     expect(sizes.filter((w) => w === 2).length).toBeGreaterThan(sizes.filter((w) => w === 1).length);
     expect(sizes.filter((w) => w === 1).length).toBeGreaterThan(0);
+  });
+});
+
+describe('blocks fill completely (no stranded back tiles)', () => {
+  /**
+   * Streets on row 0 and (unless `frontOnly`) row deep + 1 of a 46-wide drawing, `zone` on rows 1..deep.
+   * Wide enough that the 30 % smaller-lot picks include depth-1 lots (12 wide did not catch a missing filter).
+   */
+  function block(deep: number, zone: Zone, opts: { frontOnly?: boolean } = {}) {
+    const W = 46;
+    const m = testWorld(blank(W, deep + 2), { x0: 96 });
+    const sim = new Sim({ seed: 1, preset: 'plains', sandbox: true }, { world: m.w, tick: 0, rng: new Rng(11), speed: 1, money: 0 });
+    const ok = (c: Parameters<Sim['apply']>[0]) => expect(sim.apply(c)).toMatchObject({ ok: true });
+    ok({ t: 'road.build', type: 'street', from: m.idx(0, 0), to: m.idx(W - 1, 0), mode: 'auto' });
+    if (!opts.frontOnly) ok({ t: 'road.build', type: 'street', from: m.idx(0, deep + 1), to: m.idx(W - 1, deep + 1), mode: 'auto' });
+    ok({ t: 'zone.paint', zone, x0: m.x0, z0: m.z0 + 1, x1: m.x0 + W - 1, z1: m.z0 + deep });
+    const zoned = [...Array(W * deep).keys()].map((k) => m.idx(k % W, 1 + Math.floor(k / W)));
+    expect(zoned.every((i) => m.w.zone[i] === zone)).toBe(true);
+    for (let i = 0; i < 20 * 100; i++) sim.step();
+    return { sim, m, zoned };
+  }
+  const empty = (b: ReturnType<typeof block>) => b.zoned.filter((i) => b.m.w.buildingAt[i] === 0).length;
+
+  test.each([[Zone.ResLow, 4], [Zone.ComLow, 4], [Zone.ResLow, 3], [Zone.ComLow, 3]] as const)('zone %i, %i deep between two streets: every zoned tile is built', (zone, deep) => {
+    const b = block(deep, zone);
+    expect(empty(b)).toBe(0);
+  });
+
+  test('2 deep between two streets: depth-1 lots may stand back to back', () => {
+    const b = block(2, Zone.ResLow);
+    expect(empty(b)).toBe(0);
+    const shallow = all(b.sim).filter((x) => x.d === 1);
+    expect(shallow.some((x) => x.rot === Dir.N)).toBe(true);
+    expect(shallow.some((x) => x.rot === Dir.S)).toBe(true);
+  });
+
+  test('only the front row zoned: depth-1 lots fill it', () => {
+    const b = block(1, Zone.ResLow, { frontOnly: true });
+    expect(empty(b)).toBe(0);
+    expect(all(b.sim).every((x) => x.d === 1)).toBe(true);
   });
 });
 

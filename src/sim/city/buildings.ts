@@ -8,7 +8,7 @@ import { Rng } from '../rng';
 import { TICKS_PER_DAY, TICKS_PER_HOUR } from '../clock';
 import { Zone, type Building } from '../types';
 import { BUILDING_BY_ID, buildingDefId, type BuildingDef } from '../../content/buildings';
-import { ABANDON, GROWTH, KIND_OF_ZONE, LEVEL_UP, ZONE_KINDS, type ZoneKind } from '../../content/zones';
+import { ABANDON, CITY_MEMORY, GROWTH, KIND_OF_ZONE, LEVEL_UP, ZONE_KINDS, type ZoneKind } from '../../content/zones';
 import type { CityEnv } from './env';
 import { accessValid, lotTiles, relinkAccess, type Lot } from './lots';
 
@@ -60,7 +60,8 @@ export class CityState {
   readonly lives = new Map<number, BuildingLife>();
   /**
    * Timers of buildings that left the world through an edit (bulldoze, undo, redo), so an undo that
-   * brings one back restores its timers. Not saved and not hashed, like the undo history.
+   * brings one back restores its timers. At most CITY_MEMORY.removedTimersKept (oldest dropped).
+   * Not saved and not hashed, like the undo history.
    */
   readonly removed = new Map<number, BuildingLife>();
 
@@ -96,7 +97,11 @@ export class CityState {
     for (const id of ids) {
       const inWorld = w.buildings.has(id);
       const life = this.lives.get(id);
-      if (!inWorld && life) { this.lives.delete(id); this.removed.set(id, life); }
+      if (!inWorld && life) {
+        this.lives.delete(id);
+        this.removed.set(id, life);
+        if (this.removed.size > CITY_MEMORY.removedTimersKept) this.removed.delete(this.removed.keys().next().value!);
+      }
       if (inWorld && !life) {
         this.lives.set(id, this.removed.get(id) ?? newLife(id, tick));
         this.removed.delete(id);

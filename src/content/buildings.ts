@@ -31,16 +31,26 @@ export const ZONE_ID: Readonly<Record<Exclude<Zone, Zone.None>, string>> = {
 /** Capacities of one group by level 1 / 2 / 3 (design sheet §B). */
 interface Group { zone: Exclude<Zone, Zone.None>; w: number; d: number; households?: [number, number, number]; jobs?: [number, number, number] }
 
-/** Every group. Per zone, the largest lot comes first (growth prefers it). */
+/**
+ * Every group. Per zone, the largest lot comes first (growth prefers it); between lots of equal
+ * area the deeper one comes first (it leaves no back row behind).
+ */
 const GROUPS: readonly Group[] = [
+  { zone: Zone.ResLow, w: 2, d: 2, households: [3, 5, 8] },
+  { zone: Zone.ResLow, w: 1, d: 2, households: [2, 3, 5] },
   { zone: Zone.ResLow, w: 2, d: 1, households: [2, 3, 5] },
   { zone: Zone.ResLow, w: 1, d: 1, households: [1, 2, 3] },
   { zone: Zone.ResHigh, w: 2, d: 2, households: [18, 30, 46] },
+  { zone: Zone.ResHigh, w: 1, d: 2, households: [8, 13, 20] },
   { zone: Zone.ResHigh, w: 1, d: 1, households: [4, 6, 9] },
+  { zone: Zone.ComLow, w: 2, d: 2, jobs: [14, 22, 34] },
+  { zone: Zone.ComLow, w: 1, d: 2, jobs: [8, 12, 18] },
   { zone: Zone.ComLow, w: 2, d: 1, jobs: [8, 12, 18] },
   { zone: Zone.ComLow, w: 1, d: 1, jobs: [4, 6, 9] },
   { zone: Zone.ComHigh, w: 2, d: 2, jobs: [28, 46, 72] },
+  { zone: Zone.ComHigh, w: 1, d: 2, jobs: [12, 20, 32] },
   { zone: Zone.Office, w: 2, d: 2, jobs: [36, 60, 96] },
+  { zone: Zone.Office, w: 1, d: 2, jobs: [16, 26, 42] },
   { zone: Zone.Industry, w: 3, d: 2, jobs: [22, 32, 44] },
   { zone: Zone.Industry, w: 2, d: 2, jobs: [14, 20, 28] },
 ];

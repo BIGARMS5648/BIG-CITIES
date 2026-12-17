@@ -3,7 +3,7 @@ import { Ctrl, Dir, Zone, roadKey, tileIdx, type RoadPiece, type RoadTypeId } fr
 import { testWorld } from '../roads/testWorld';
 import { RESERVED_ROUNDABOUT } from '../roads/network';
 import type { World } from '../world';
-import { accessValid, fitLot, frontTiles, hasLot, lotCandidates, lotTiles, relinkAccess } from './lots';
+import { accessValid, fitLot, frontTiles, hasLot, lotCandidates, lotTiles, relinkAccess, strandsBackTile } from './lots';
 
 /** Puts a flat piece of `type` on (x, z) of the map at terrain level of that tile (or q). */
 function put(w: World, idx: number, type: RoadTypeId = 'street', extra: Partial<RoadPiece> = {}): void {
@@ -94,9 +94,10 @@ describe('lots', () => {
     for (let x = 0; x < 4; x++) put(m.w, m.idx(x, 0));
     zoneRect(m.w, m.x0 + 1, m.z0 + 1, m.x0 + 3, m.z0 + 3, Zone.ResLow);
     const c = lotCandidates(m.w, m.idx(1, 1));
-    expect(c.map((l) => [l.w, l.d, l.rot])).toEqual([[2, 1, Dir.N], [1, 1, Dir.N]]);
+    // 2×1 would strand (2, 2) facing N or W; 1×1 facing N leaves (1, 2), which the west street serves.
+    expect(c.map((l) => [l.w, l.d, l.rot])).toEqual([[2, 2, Dir.N], [1, 2, Dir.N], [1, 1, Dir.N]]);
     const west = lotCandidates(m.w, m.idx(1, 2));
-    expect(west.map((l) => [l.w, l.d, l.rot])).toEqual([[2, 1, Dir.W], [1, 1, Dir.W]]);
+    expect(west.map((l) => [l.w, l.d, l.rot])).toEqual([[2, 2, Dir.W], [1, 2, Dir.W]]);
     expect(frontTiles(west[0])).toEqual([m.idx(1, 2), m.idx(1, 3)]);
   });
 
@@ -110,5 +111,54 @@ describe('lots', () => {
     expect(relinkAccess(m.w, b)).toBe(roadKey(m.idx(4, 2), 0));
     m.w.roads.delete(roadKey(m.idx(4, 2), 0));
     expect(relinkAccess(m.w, b)).toBe(-1);
+  });
+
+  describe('stranded back tiles', () => {
+    /** A street on row 0 and `deep` zoned rows below it (and a street below those when `twoStreets`). */
+    function block(deep: number, twoStreets: boolean) {
+      const m = testWorld(Array.from({ length: deep + 2 }, () => '......').join('\n'));
+      for (let x = 0; x < 6; x++) put(m.w, m.idx(x, 0));
+      if (twoStreets) for (let x = 0; x < 6; x++) put(m.w, m.idx(x, deep + 1));
+      zoneRect(m.w, m.x0, m.z0 + 1, m.x0 + 5, m.z0 + deep, Zone.ResLow);
+      return m;
+    }
+
+    test('a depth-1 lot strands a free, same-zone back tile that no other road serves', () => {
+      const m = block(4, true);
+      expect(strandsBackTile(m.w, fitLot(m.w, m.idx(2, 1), Dir.N, 1, 1)!)).toBe(true);
+      expect(strandsBackTile(m.w, fitLot(m.w, m.idx(2, 1), Dir.N, 2, 1)!)).toBe(true);
+      expect(strandsBackTile(m.w, fitLot(m.w, m.idx(2, 1), Dir.N, 1, 2)!)).toBe(false); // depth 2 never strands
+      expect(lotCandidates(m.w, m.idx(2, 1)).map((l) => [l.w, l.d])).toEqual([[2, 2], [1, 2]]);
+    });
+
+    test('back tiles that are served, built, zoned otherwise or on another level are not stranded', () => {
+      const two = block(2, true); // the back row is served by the second street
+      expect(strandsBackTile(two.w, fitLot(two.w, two.idx(2, 1), Dir.N, 1, 1)!)).toBe(false);
+      const strip = block(1, false); // only the front row is zoned
+      expect(lotCandidates(strip.w, strip.idx(2, 1)).map((l) => [l.w, l.d])).toEqual([[2, 1], [1, 1]]);
+      const m = block(4, true);
+      m.w.buildingAt[m.idx(2, 2)] = 5;
+      expect(strandsBackTile(m.w, fitLot(m.w, m.idx(2, 1), Dir.N, 1, 1)!)).toBe(false);
+      m.w.zone[m.idx(3, 2)] = Zone.ComLow;
+      expect(strandsBackTile(m.w, fitLot(m.w, m.idx(3, 1), Dir.N, 1, 1)!)).toBe(false);
+      m.w.height[m.idx(4, 2)] = 1;
+      expect(strandsBackTile(m.w, fitLot(m.w, m.idx(4, 1), Dir.N, 1, 1)!)).toBe(false);
+      put(m.w, m.idx(5, 2)); // the tile behind column 5 is a road: nothing to strand
+      expect(strandsBackTile(m.w, fitLot(m.w, m.idx(5, 1), Dir.N, 1, 1)!)).toBe(false);
+    });
+
+    test('a back tile served from its side is not stranded', () => {
+      const m = block(4, true);
+      put(m.w, m.idx(0, 2)); // a side street stub at column 0, row 2
+      expect(strandsBackTile(m.w, fitLot(m.w, m.idx(1, 1), Dir.N, 1, 1)!)).toBe(false);
+    });
+
+    test('when every fitting lot would strand, the unfiltered lots are offered', () => {
+      const m = block(4, true);
+      // Only depth-1 sizes (no table has that today, see lotCandidates): both strand row 2.
+      const lots = lotCandidates(m.w, m.idx(2, 1), undefined, [[2, 1], [1, 1]]);
+      expect(lots.map((l) => [l.w, l.d, l.rot])).toEqual([[2, 1, Dir.N], [1, 1, Dir.N]]);
+      expect(lots.every((l) => strandsBackTile(m.w, l))).toBe(true);
+    });
   });
 });

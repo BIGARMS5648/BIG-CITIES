@@ -20,24 +20,29 @@ const paint = (sim: Sim, m: TestMap, zone: Zone, x0: number, z0: number, x1: num
   sim.apply({ t: 'zone.paint', zone, x0: m.x0 + x0, z0: m.z0 + z0, x1: m.x0 + x1, z1: m.z0 + z1 });
 
 describe('zone.paint', () => {
-  test('paints within 4 tiles (Chebyshev) of a ground zonable road, not 5', () => {
-    const { sim, m } = streetSim(blank(12, 13), 6, 6);
+  test('paints at a straight-line distance of 1 or 2 from a serving road: not 3, not diagonally', () => {
+    const { sim, m } = streetSim(blank(12, 13), 6, 6); // street on row 6, columns 0..5
     const r = paint(sim, m, Zone.ResLow, 0, 0, 11, 12);
     expect(r.ok).toBe(true);
     for (let z = 0; z < 13; z++) {
       for (let x = 0; x < 12; x++) {
         const onRoad = z === 6 && x <= 5;
-        const near = !onRoad && Math.max(Math.abs(z - 6), Math.max(0, x - 5)) <= 4;
-        expect(m.w.zone[m.idx(x, z)], `${x},${z}`).toBe(near ? Zone.ResLow : Zone.None);
+        const sameColumn = x <= 5 && Math.abs(z - 6) <= 2;
+        const sameRow = z === 6 && x - 5 <= 2;
+        expect(m.w.zone[m.idx(x, z)], `${x},${z}`).toBe(!onRoad && (sameColumn || sameRow) ? Zone.ResLow : Zone.None);
       }
     }
+    expect(m.w.zone[m.idx(7, 6)]).toBe(Zone.ResLow); // distance 2 along the row
+    expect(m.w.zone[m.idx(8, 6)]).toBe(Zone.None); // distance 3
+    expect(m.w.zone[m.idx(6, 5)]).toBe(Zone.None); // diagonal to the road's end
+    expect(m.w.zone[m.idx(2, 3)]).toBe(Zone.None); // distance 3 along the column
     expect(r.count).toBe([...m.w.zone].filter((v) => v === Zone.ResLow).length);
     expect(r.cost).toBe(0);
   });
 
   test('refuses roads, water, reserved, unowned and built tiles, and counts them as blocked', () => {
     const { sim, m } = streetSim('......\n.~B...\n......', 0, 6);
-    m.w.reserved[m.idx(3, 1)] = 1;
+    m.w.reserved[m.idx(4, 2)] = 1; // (a roundabout centre: kept off the street, whose tiles beside it would count as its ring)
     const plan = sim.query({ q: 'zonePlan', zone: Zone.ComLow, x0: m.x0, z0: m.z0, x1: m.x0 + 5, z1: m.z0 + 2 });
     expect(plan.blocked).toBe(6 + 3); // the street row, water, building, reserved
     expect(plan.tiles).not.toContain(m.idx(1, 1));
