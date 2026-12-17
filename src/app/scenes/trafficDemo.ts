@@ -5,7 +5,7 @@
 // newest ticks blended every frame, exactly as the game does with the worker's frames.
 // Poses (`?pose=`, an unknown name is an error): default, close (a signalised junction), far, ramp, ring.
 // Options: `?n=<vehicles>` (800), `?seed=`, `?warm=<ticks>` (300: ticks run before the first frame),
-// `?speed=1|2|3` (simulation speed), `?hold=1` (stop the simulation after the warm-up: a still picture),
+// `?speed=1|2|3` (simulation speed x1, x2, x4 as in the game), `?hold=1` (stop the simulation after the warm-up: a still picture),
 // `?follow=1` (the camera follows a vehicle on a long trip) with `?route=1` (and its route line),
 // `?cam=x,z,distance,yaw,pitch`. Click a vehicle to follow it and see its route; any camera input ends
 // that. `?late=1` proves that vehicles that appear after the first frame are drawn (window.__proof).
@@ -18,7 +18,7 @@ import { RENDERER_KITS, Renderer } from '../../render/renderer';
 import { RoadLayer } from '../../render/world/roads';
 import { FOLLOW_DISTANCE, VehicleLayer } from '../../render/world/vehicles';
 import { DeltaRecorder } from '../../sim/delta';
-import { FRAME_STRIDE, F_ID, TICK_HZ, type FrameSnapshot } from '../../sim/protocol';
+import { FRAME_STRIDE, F_ID, SPEED_MULS, TICK_HZ, type FrameSnapshot } from '../../sim/protocol';
 import { RoadGraph } from '../../sim/roads/graph';
 import { commitRoad, planRoad } from '../../sim/roads/placement';
 import { commitRoundabout, planRoundabout } from '../../sim/roads/pieces';
@@ -33,10 +33,16 @@ import { FixedStepper } from '../loop';
 import { registerScene } from '../scenes';
 import { applyPose } from './terrain';
 
+/** `?speed=1|2|3` as the game's speed multiplier (x1, x2, x4: SPEED_MULS). */
+export function demoSpeedMul(speed: number): number {
+  if (speed !== 1 && speed !== 2 && speed !== 3) throw new Error(`traffic-demo: ?speed= must be 1, 2 or 3, got ${speed}`);
+  return SPEED_MULS[speed];
+}
+
 /** Vehicles kept on the road. */
 export const DEMO_VEHICLES = 800;
 
-/** The 9 × 9 grid: lines every GRID_STEP tiles from (GRID_X, GRID_Z). */
+/** The 15 × 15 grid: lines every GRID_STEP tiles from (GRID_X, GRID_Z). */
 const GRID_X = 144, GRID_Z = 78, GRID_N = 14, GRID_STEP = 6;
 const RING = { x: 88, z: 120 };
 
@@ -203,8 +209,7 @@ registerScene('traffic-demo', async (ctx, assets) => {
     if (!Number.isFinite(n)) throw new Error(`traffic-demo: ?${name}= is not a number: "${v}"`);
     return n;
   };
-  const speed = num('speed', 1);
-  if (![1, 2, 3].includes(speed)) throw new Error(`traffic-demo: ?speed= must be 1, 2 or 3, got ${speed}`);
+  const speedMul = demoSpeedMul(num('speed', 1));
   const demo = buildTrafficDemo(num('seed', 1), late ? 0 : num('n', DEMO_VEHICLES));
   const hold = p.get('hold') === '1';
   if (!late) demo.warm(num('warm', 300));
@@ -214,7 +219,6 @@ registerScene('traffic-demo', async (ctx, assets) => {
   renderer.addLayer(roads);
   const vehicles = new VehicleLayer(renderer.assets, renderer.worldMaterial, {
     view: renderer.view,
-    world: demo.world,
     inspect: async (id) => demo.harness.traffic.inspect(id),
   });
   renderer.addLayer(vehicles);
@@ -256,6 +260,7 @@ registerScene('traffic-demo', async (ctx, assets) => {
 
   const stepper = new FixedStepper(TICK_HZ, 8);
   const win = ctx.canvas.ownerDocument.defaultView ?? window;
+  let lastNow = win.performance.now();
   let frames = 0;
   const report = () => {
     win.__vehicles = {
@@ -273,10 +278,13 @@ registerScene('traffic-demo', async (ctx, assets) => {
       vehicles.follow(null);
       void vehicles.showRoute(null);
     },
-    frame(dt) {
+    frame() {
       let alpha = 1;
       if (!hold) {
-        const s = stepper.advance(dt * 1000, speed);
+        // The scene's own clock: `dt` is the render step, clamped for a stalled tab, and the simulation must not slow down with it.
+        const now = win.performance.now();
+        const s = stepper.advance(now - lastNow, speedMul);
+        lastNow = now;
         for (let k = 0; k < s.steps; k++) {
           demo.tick();
           vehicles.push(demo.frame());

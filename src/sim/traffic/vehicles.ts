@@ -322,7 +322,60 @@ export class Traffic extends TrafficCore {
       id, kind: KINDS[st.kind[i]], model: st.model[i], purpose: trip.purpose, origin: trip.origin, dest: trip.dest,
       x: buf[F_X], y: buf[F_X + 1], z: buf[F_X + 2], heading: buf[F_HEADING], speed: st.v[i], waiting: st.v[i] < 0.05,
       path: Array.from(st.paths[i].subarray(st.pos[i], st.pathLen[i])),
+      route: this.routeOf(i),
     };
+  }
+
+  /**
+   * The line the vehicle will drive, as x, y, z triples from where it is now to the middle of the last tile,
+   * on the very curves writeOne() draws it on: the lane it is in, the lane it will take on the next tile
+   * (decided, held, or what the lane rule picks now), ring curves on a roundabout, the lane change blend
+   * over the first stretch of a tile. y is the structural height (no carriageway offset).
+   */
+  private routeOf(i: number): number[] {
+    const st = this.st, rc = this.rc, pt = this.point, n = st.pathLen[i], path = st.paths[i], pos = st.pos[i];
+    const out: number[] = [];
+    let prevSlot = -1, prevOut = 0, prevLane = 0;
+    for (let k = pos; k < n; k++) {
+      const slot = k === pos ? st.slot[i] : this.graph.slot(path[k]);
+      if (slot < 0) break;
+      const first = k === pos;
+      let hin: number, hout: number, lane: number, from: number;
+      if (first) {
+        hin = st.hin[i]; hout = st.hout[i]; lane = st.lane[i]; from = st.fromOff[i];
+      } else {
+        hin = prevOut;
+        hout = this.outDirOn(path, n, k);
+        const prevOff = rc.endOffset(prevSlot, prevOut, prevLane);
+        const hc = this.holdCode(i, k);
+        lane = k === pos + 1 && st.nextLane[i] !== S.NO_LANE ? st.nextLane[i] : hc >= 0 ? hc & 1 : this.chooseLaneOn(path, n, k, slot, hin, prevOff);
+        const off = rc.offset(slot, lane);
+        from = Math.abs(off - prevOff) > 1e-4 ? prevOff : Number.NaN;
+      }
+      const key = path[k], ring = (rc.flags[slot] & RC_RING) !== 0;
+      const turn = hout !== hin;
+      const steps = turn || ring ? 6 : 1;
+      const last = k === n - 1;
+      const len = rc.moveLen(slot, hin, hout, lane);
+      const t0 = first ? st.s[i] / len : 0, t1 = last ? 0.5 : 1;
+      for (let q = 0; q <= steps; q++) {
+        const t = t0 + ((t1 - t0) * q) / steps;
+        if (q === 0 && !first && out.length) continue; // the previous tile's last point is this one's first
+        if (ring) ringPointInto(pt, 0, rc.centre[slot], key & 0xffff, (key >> 16) * QH, hin as Dir, hout as Dir, rc.offset(slot, lane), t, from);
+        else lanePointInto(pt, 0, this.world, key, hin as Dir, hout as Dir, lane, t, rc.exitOffset(slot, hout));
+        let x = pt[0], z = pt[2];
+        if (!ring && !Number.isNaN(from)) {
+          const tc = t < 0 ? 0 : t > 1 ? 1 : t;
+          const delta = from - rc.offset(slot, lane);
+          const lat = delta * (1 - tc * tc * (3 - 2 * tc));
+          x += lat * Math.cos(pt[3]);
+          z += lat * Math.sin(pt[3]);
+        }
+        out.push(x, pt[1], z);
+      }
+      prevSlot = slot; prevOut = hout; prevLane = lane;
+    }
+    return out;
   }
 
   /** Signal state of the junction `key` now: −1 no signal, 0 N–S green, 1 E–W green, 2 all red. */

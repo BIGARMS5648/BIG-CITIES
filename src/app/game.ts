@@ -78,7 +78,7 @@ export interface GameDeps {
   createAudio(baseUrl: string): AudioEngine;
   attachControls: typeof attachCameraControls;
   /** Makes the vehicle layer (and adds it to the renderer); without it the game draws no vehicles and does not load the car kit. */
-  createVehicles?(renderer: Renderer, host: SimHost, world: World, assets: AssetStore): VehicleLayer;
+  createVehicles?(renderer: Renderer, host: SimHost): VehicleLayer;
   /** Puts the camera over the start parcel and returns that pose (the Home key goes back to it). */
   placeCamera(renderer: Renderer, world: World): CameraPose;
   openSlots(): Promise<SlotStore>;
@@ -91,10 +91,9 @@ const defaultDeps: GameDeps = {
   createRenderer: (canvas, assets, world, quality) => new Renderer(canvas, assets, world, { quality }),
   createAudio: (url) => createAudioEngine(url),
   attachControls: attachCameraControls,
-  createVehicles(renderer, host, world) {
+  createVehicles(renderer, host) {
     const layer = new VehicleLayer(renderer.assets, renderer.worldMaterial, {
       view: renderer.view,
-      world,
       inspect: (id) => host.query({ q: 'vehicle', id }),
     });
     renderer.addLayer(layer);
@@ -256,7 +255,7 @@ export async function createGame(opts: GameOptions, deps: GameDeps = defaultDeps
 
     // ---- one-time set-up: camera, audio unlock, host events ----
     const home = deps.placeCamera(r, world);
-    const vehicles = deps.createVehicles?.(r, host, world, assets) ?? null;
+    const vehicles = deps.createVehicles?.(r, host) ?? null;
     if (vehicles) cleanups.push(host.on('frame', (f) => vehicles.push(f)));
     cleanups.push(deps.attachControls(canvas, rig, {
       pick: (x, y) => r.pickPoint(x, y),

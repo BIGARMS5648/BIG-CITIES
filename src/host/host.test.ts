@@ -229,7 +229,7 @@ describe('PortHost over a fake port pair', () => {
     expect(host.frameAlpha()).toBe(0);
     expect(host.frameAlpha(75)).toBeCloseTo(0.5);
     now = 1000;
-    pair.post({ k: 'frame', frame: empty(3), mul: 1 }); // after a stall: snap
+    pair.post({ k: 'frame', frame: empty(6), mul: 1 }); // after a stall that spans several ticks: snap
     await settle();
     expect(host.frameAlpha()).toBe(1);
     host.dispose();

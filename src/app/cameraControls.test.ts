@@ -222,4 +222,21 @@ describe('attachCameraControls onUserInput (anything the player does to the came
     canvas.fire('pointermove', { clientX: 410, clientY: 300, buttons: 4 });
     expect(calls()).toBe(3);
   });
+
+  it('is told when the mouse at the screen edge pans the camera, and not when it is inside', () => {
+    const dom = fakeDom();
+    const frames: ((t: number) => void)[] = [];
+    (dom.win as { requestAnimationFrame: unknown }).requestAnimationFrame = (cb: (t: number) => void) => { frames.push(cb); return frames.length; };
+    const rig = new CameraRig();
+    rig.target.set(100, 0, 100);
+    rig.snap();
+    let calls = 0;
+    attachCameraControls(dom.canvas as unknown as HTMLCanvasElement, rig, { onUserInput: () => calls++, edgePan: true, pick: () => new Vector3(100, 0, 100) });
+    dom.canvas.fire('pointermove', { clientX: 400, clientY: 300, buttons: 0 });
+    frames.splice(0).forEach((f) => f(16));
+    expect(calls).toBe(0);
+    dom.canvas.fire('pointermove', { clientX: 2, clientY: 300, buttons: 0 });
+    frames.splice(0).forEach((f) => f(32));
+    expect(calls).toBeGreaterThan(0);
+  });
 });

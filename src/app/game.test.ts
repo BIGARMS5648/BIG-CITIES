@@ -708,11 +708,11 @@ describe('createGame vehicles', () => {
     return { s, layer, createVehicles };
   }
 
-  it('loads the car kit too, builds the layer from the renderer, host and world, and exposes it as game.vehicles', async () => {
+  it('loads the car kit too, builds the layer from the renderer and host, and exposes it as game.vehicles', async () => {
     const { s, layer, createVehicles } = withVehicles();
     const game = await s.make();
     expect(s.assets.load).toHaveBeenCalledWith(expect.arrayContaining(['car-kit']));
-    expect(createVehicles).toHaveBeenCalledWith(s.renderer, expect.anything(), { tag: 'world' }, s.assets);
+    expect(createVehicles).toHaveBeenCalledWith(s.renderer, expect.anything());
     expect(game.vehicles).toBe(layer);
   });
 

@@ -10,86 +10,30 @@ import {
   BufferGeometry, Float32BufferAttribute, Mesh, MeshBasicMaterial, type Vector3, type WebGLProgramParametersWithUniforms,
 } from 'three';
 import { ROUTE_LINE } from '../../content/palette';
-import { lanePoint } from '../../sim/traffic/lanes';
 import type { VehicleInfo } from '../../sim/traffic/types';
-import { DX, DZ, tileX, tileZ, type Dir } from '../../sim/types';
-import type { World } from '../../sim/world';
 import { roadSurfaceY } from './roadPlacements';
 
 const SURFACE = roadSurfaceY(0) + ROUTE_LINE.lift;
-/** Samples along a turn (a straight tile needs its two ends). */
-const TURN_STEPS = 6;
 /** Segments looked at ahead of the last one when the vehicle's progress is searched. */
 const WINDOW = 8;
 /** A vehicle further than this from the line (tiles) does not move the cut. */
 const NEAR = 0.9;
 
-const dirOf = (dx: number, dz: number): Dir => {
-  for (let d = 0; d < 4; d++) if (DX[d] === dx && DZ[d] === dz) return d as Dir;
-  return -1 as Dir;
-};
-
-type Info = Pick<VehicleInfo, 'x' | 'y' | 'z' | 'heading' | 'path'>;
+type Info = Pick<VehicleInfo, 'route'>;
 
 /**
- * The polyline (x, y, z triples) of the vehicle's remaining path: from the vehicle along lane 0 of each
- * piece to the middle of the last tile. Ends early at a piece that is gone or not next to its
- * predecessor. y is the carriageway plus the line's lift.
+ * The polyline (x, y, z triples) of the vehicle's remaining route. The simulation works the line out on the
+ * very lane curves it draws the vehicle on (VehicleInfo.route); this lifts it onto the carriageway.
  */
-export function routePoints(world: Pick<World, 'roads'>, info: Info): Float32Array {
-  const pieces = [];
-  let px = -9, pz = -9;
-  for (const key of info.path) {
-    const p = world.roads.get(key);
-    if (!p) break;
-    const x = tileX(p.idx), z = tileZ(p.idx);
-    if (pieces.length && Math.abs(x - px) + Math.abs(z - pz) !== 1) break;
-    pieces.push(p);
-    px = x;
-    pz = z;
+export function routePoints(info: Info): Float32Array {
+  const r = info.route, n = r.length - (r.length % 3);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i += 3) {
+    out[i] = r[i];
+    out[i + 1] = r[i + 1] + SURFACE;
+    out[i + 2] = r[i + 2];
   }
-  if (!pieces.length) return new Float32Array(0);
-
-  const out: number[] = [];
-  const turns = Math.round(info.heading / (Math.PI / 2));
-  let inDir = (((turns % 4) + 4) % 4) as Dir;
-  for (let k = 0; k < pieces.length; k++) {
-    const p = pieces[k], last = k === pieces.length - 1;
-    const outDir = last ? inDir : dirOf(tileX(pieces[k + 1].idx) - tileX(p.idx), tileZ(pieces[k + 1].idx) - tileZ(p.idx));
-    const turn = outDir !== inDir;
-    const steps = turn ? TURN_STEPS : 1;
-    const t1 = last ? 0.5 : 1;
-    const start = out.length;
-    for (let s = 0; s <= steps; s++) {
-      const pt = lanePoint(p, inDir, outDir, 0, (t1 * s) / steps);
-      out.push(pt[0], pt[1] + SURFACE, pt[2]);
-    }
-    if (k === 0) {
-      // Begin at the vehicle: drop the samples behind it.
-      const v = [info.x, info.y + SURFACE, info.z];
-      let first = -1;
-      for (let s = 0; s < steps; s++) {
-        const a = start + s * 3, b = a + 3;
-        const dot = (out[a] - v[0]) * (out[b] - out[a]) + (out[a + 2] - v[2]) * (out[b + 2] - out[a + 2]);
-        if (dot > -1e-6) {
-          first = s;
-          break;
-        }
-      }
-      const tail = first < 0 ? [] : out.slice(start + first * 3);
-      out.length = start;
-      out.push(...v, ...tail);
-    }
-    inDir = outDir;
-  }
-  // Drop repeats (a tile's last sample is the next tile's first).
-  const pts: number[] = [];
-  for (let i = 0; i < out.length; i += 3) {
-    const n = pts.length;
-    if (n && Math.abs(out[i] - pts[n - 3]) < 1e-4 && Math.abs(out[i + 2] - pts[n - 1]) < 1e-4) continue;
-    pts.push(out[i], out[i + 1], out[i + 2]);
-  }
-  return Float32Array.from(pts);
+  return out;
 }
 
 export class RouteLine {
@@ -102,7 +46,7 @@ export class RouteLine {
   private cum: Float32Array = new Float32Array(0);
   private seg = 0;
 
-  constructor(private readonly world?: Pick<World, 'roads'>) {
+  constructor() {
     this.material = new MeshBasicMaterial({
       color: ROUTE_LINE.color, transparent: true, opacity: ROUTE_LINE.opacity, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
@@ -126,12 +70,12 @@ export class RouteLine {
   }
 
   /** Draws the remaining route of `info` and restarts the cut at its beginning. */
-  set(info: Pick<VehicleInfo, 'x' | 'y' | 'z' | 'heading' | 'path'> | null): void {
-    if (!info || !this.world) {
+  set(info: Info | null): void {
+    if (!info) {
       this.clear();
       return;
     }
-    const pts = routePoints(this.world, info);
+    const pts = routePoints(info);
     const n = pts.length / 3;
     if (n < 2) {
       this.clear();

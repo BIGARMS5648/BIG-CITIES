@@ -81,11 +81,20 @@ describe('FrameInterp', () => {
   test('snaps after a stall instead of interpolating across the gap', () => {
     const fi = new FrameInterp<{ tick: number }>(20);
     fi.push(fr(1), 1000, 1);
-    fi.push(fr(2), 1000 + SNAP_GAP_MS + 1, 1);
+    fi.push(fr(4), 1000 + SNAP_GAP_MS + 1, 1); // several ticks happened at once (catch-up)
     expect(fi.alpha(1000 + SNAP_GAP_MS + 1)).toBe(1);
     // The next regular frame interpolates again.
-    fi.push(fr(3), 1000 + SNAP_GAP_MS + 51, 1);
+    fi.push(fr(5), 1000 + SNAP_GAP_MS + 51, 1);
     expect(fi.alpha(1000 + SNAP_GAP_MS + 51)).toBe(0);
+  });
+
+  test('resuming after a pause (one tick after a long gap) slides that tick instead of jumping it', () => {
+    const fi = new FrameInterp<{ tick: number }>(20);
+    fi.push(fr(1), 0, 1);
+    fi.push(fr(2), 1000, 1); // the first tick after a one-second pause or a tab return
+    expect(fi.alpha(1000)).toBe(0);
+    expect(fi.alpha(1025)).toBeCloseTo(0.5);
+    expect(fi.alpha(1050)).toBe(1);
   });
 
   test('paused or non-advancing frames show the newest frame', () => {

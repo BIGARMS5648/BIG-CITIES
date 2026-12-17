@@ -21,7 +21,6 @@ import { VEHICLE_DRAW, VEHICLE_FRONT_Z, VEHICLES } from '../../content/vehicles'
 import * as proto from '../../sim/protocol';
 import type { FrameSnapshot } from '../../sim/protocol';
 import type { VehicleInfo } from '../../sim/traffic/types';
-import type { World } from '../../sim/world';
 import type { CameraRig } from '../camera';
 import type { RenderLayer } from '../renderer';
 import { roadSurfaceY } from './roadPlacements';
@@ -40,8 +39,12 @@ const LOD1_2 = VEHICLE_DRAW.lod1 * VEHICLE_DRAW.lod1;
 const LOD0_BACK_2 = (VEHICLE_DRAW.lod1 - VEHICLE_DRAW.lodHysteresis) ** 2;
 const FADE_START = VEHICLE_DRAW.fadeStart, FADE_END = VEHICLE_DRAW.fadeEnd;
 const FADE_START_2 = FADE_START * FADE_START, FADE_END_2 = FADE_END * FADE_END;
-/** Radius of the sphere around a vehicle that must touch the view for it to be drawn (longest model: 0.48 tiles). */
-const CULL_RADIUS = 0.3;
+/**
+ * A vehicle is drawn when a sphere of this radius around it touches the view: the longest model is 0.48 tiles and
+ * its shadow (the fixed sun, 0.83 tiles along the ground per tile of height, 0.5 tiles high at most) reaches 0.42 more,
+ * so a car just outside the screen still throws its shadow in.
+ */
+const CULL_RADIUS = 0.8;
 /** Pick tolerance: the box is grown by this much per tile of distance from the eye (about 3 px at 1080p). */
 const PICK_PAD_PER_DIST = 0.003;
 /** A camera that follows a vehicle comes down to at most this distance (tiles). */
@@ -114,8 +117,6 @@ class Pool {
 export interface VehicleLayerOptions {
   /** The camera vehicles are culled and levelled against; its matrices must be current when update() runs. */
   view: PerspectiveCamera;
-  /** The mirror world; the route line reads the road pieces of the remaining path from it. */
-  world?: Pick<World, 'roads'>;
   /** Asks the simulation about one vehicle (showRoute needs its remaining path). */
   inspect?: (id: number) => Promise<VehicleInfo | null>;
 }
@@ -145,6 +146,10 @@ export class VehicleLayer implements RenderLayer {
   private drawnFlag = new Uint8Array(0);
   private readonly one = new Float32Array(S);
   private readonly heights = new Float32Array(MODELS);
+  private readonly rot = new Float32Array(16);
+  /** The view frustum's six planes as (nx, ny, nz, constant) quadruples, for the per-vehicle test. */
+  private readonly planes = new Float64Array(24);
+  private readonly routePos = new Vector3();
 
   private followId: number | null = null;
   private followAt = -1;
@@ -168,7 +173,7 @@ export class VehicleLayer implements RenderLayer {
         this.object.add(pool.mesh);
       }
     }
-    this.route = new RouteLine(opts.world);
+    this.route = new RouteLine();
     this.object.add(this.route.object);
   }
 
@@ -328,9 +333,7 @@ export class VehicleLayer implements RenderLayer {
     }
     return bestId < 0 ? null : bestId;
   }
-  private readonly rot = new Float32Array(16);
-  /** The view frustum's six planes as (nx, ny, nz, constant) quadruples, for the per-vehicle test. */
-  private readonly planes = new Float64Array(24);
+
 
   /** Where vehicle `id` was drawn in the last update (y includes the carriageway offset). False if it was not seen. */
   positionOf(id: number, out: Vector3): boolean {
@@ -401,16 +404,17 @@ export class VehicleLayer implements RenderLayer {
     await this.refreshRoute(id, seq);
   }
 
-  /** Draws the route of `info` (the vehicle's remaining path) now. */
-  setRoute(info: VehicleInfo | null): void {
-    this.route.set(info);
-  }
-
   private async refreshRoute(id: number, seq: number): Promise<void> {
     const inspect = this.opts.inspect;
     if (!inspect) return;
     this.routeTimer = ROUTE_REFRESH_S;
-    const info = await inspect(id);
+    let info: VehicleInfo | null;
+    try {
+      info = await inspect(id);
+    } catch {
+      // The host went away (disposed, stopped) while the question was out: the line just stays as it is.
+      return;
+    }
     if (seq !== this.routeSeq) return; // another vehicle (or none) was selected meanwhile
     if (!info) {
       this.routeId = null;
@@ -433,7 +437,6 @@ export class VehicleLayer implements RenderLayer {
     if (id === null) return null;
     return this.positionOf(id, this.routePos) ? this.routePos : null;
   }
-  private readonly routePos = new Vector3();
 
   dispose(): void {
     for (const p of this.pools) p.mesh.dispose();

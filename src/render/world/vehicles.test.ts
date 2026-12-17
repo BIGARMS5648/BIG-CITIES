@@ -2,7 +2,7 @@
 // Node only: a stand-in asset store and a camera the test positions by hand.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { type InstancedMesh, Matrix4, MeshStandardMaterial, PerspectiveCamera, Ray, Vector3 } from 'three';
+import { type InstancedMesh, type Mesh, Matrix4, MeshStandardMaterial, PerspectiveCamera, Ray, Vector3 } from 'three';
 import { Frustum } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Document } from '@gltf-transform/core';
@@ -11,6 +11,7 @@ import { VEHICLE_DRAW, VEHICLE_FRONT_Z, VEHICLES } from '../../content/vehicles'
 import { CameraRig } from '../camera';
 import { FLAG_TUNNEL, FRAME_STRIDE as S, F_FLAGS, F_HEADING, F_ID, F_MODEL, F_PITCH, F_X } from '../../sim/protocol';
 import type { FrameSnapshot } from '../../sim/protocol';
+import type { VehicleInfo } from '../../sim/traffic/types';
 import { fakeAssets } from './testAssets';
 import { roadSurfaceY } from './roadPlacements';
 import { VehicleLayer, interpolate, vehicleMatrix } from './vehicles';
@@ -45,9 +46,9 @@ function cameraAt(x: number, z: number, dist: number): PerspectiveCamera {
   return cam;
 }
 
-function setup(cam = cameraAt(100, 100, 30), _opts: { rig?: CameraRig } = {}) {
+function setup(cam = cameraAt(100, 100, 30), _opts: { rig?: CameraRig; inspect?: (id: number) => Promise<VehicleInfo | null> } = {}) {
   const assets = fakeAssets();
-  const layer = new VehicleLayer(assets, new MeshStandardMaterial(), { view: cam });
+  const layer = new VehicleLayer(assets, new MeshStandardMaterial(), { view: cam, inspect: _opts.inspect });
   const meshes = layer.object.children.filter((c) => (c as InstancedMesh).isInstancedMesh) as InstancedMesh[];
   const byName = (n: string) => meshes.find((m) => m.name === n)!;
   const counts = () => Object.fromEntries(meshes.filter((m) => m.count > 0).map((m) => [m.name, m.count]));
@@ -329,6 +330,117 @@ describe('after the camera moved', () => {
     layer.update(0.016, 1);
     expect(sedan.count).toBe(1);
     expect(!sedan.frustumCulled || frustumOf(cam).intersectsObject(sedan)).toBe(true);
+  });
+});
+
+describe('vehicles just outside the screen', () => {
+  it('are still drawn within the shadow reach (a long shadow must not pop in at the screen edge), and not far outside', () => {
+    const cam = cameraAt(100, 100, 30);
+    const dir = new Vector3(-1, 0, 0.5).unproject(cam).sub(cam.position).normalize(); // the ray along the left screen edge
+    const edge = cam.position.clone().addScaledVector(dir, -cam.position.y / dir.y); // where it meets the ground
+    for (const [out, drawn] of [[0.55, 1], [3, 0]] as const) {
+      const { layer } = setup(cam);
+      layer.push(frameOf(1, [CAR(1, edge.x - out, edge.z)]));
+      layer.update(0.016, 1);
+      expect(layer.drawn, `${out} tiles outside`).toBe(drawn);
+    }
+  });
+});
+
+describe('route line (showRoute with a host that answers late, never, or not at all)', () => {
+  /** A vehicle on a straight route east along z = 100 from x = 100 to 110. */
+  const infoOf = (id: number, x0 = 100): VehicleInfo => {
+    const route: number[] = [];
+    for (let x = x0; x <= 110; x++) route.push(x, 0, 100);
+    return { id, kind: 'car', model: 0, purpose: 'debug', origin: 0, dest: 0, x: x0, y: 0, z: 100, heading: Math.PI / 2, speed: 1, waiting: false, path: [], route };
+  };
+  const lineOf = (layer: VehicleLayer) => layer.object.getObjectByName('route-line') as Mesh;
+  const deferred = <T,>() => {
+    let resolve!: (v: T) => void, reject!: (e: unknown) => void;
+    const promise = new Promise<T>((a, b) => { resolve = a; reject = b; });
+    return { promise, resolve, reject };
+  };
+  const flush = () => new Promise<void>((r) => setTimeout(r, 0));
+
+  it('draws the route the host answers with, and hides it again for showRoute(null)', async () => {
+    const { layer } = setup(cameraAt(100, 100, 30), { inspect: async (id) => infoOf(id) });
+    await layer.showRoute(1);
+    expect(layer.routeOf).toBe(1);
+    expect(lineOf(layer).visible).toBe(true);
+    await layer.showRoute(null);
+    expect(lineOf(layer).visible).toBe(false);
+    expect(layer.routeOf).toBeNull();
+  });
+
+  it('ignores a reply that comes after another vehicle was chosen (the older question is stale)', async () => {
+    const first = deferred<VehicleInfo | null>(), second = deferred<VehicleInfo | null>();
+    const answers = [first, second];
+    const { layer } = setup(cameraAt(100, 100, 30), { inspect: () => answers.shift()!.promise });
+    const a = layer.showRoute(1), b = layer.showRoute(2);
+    second.resolve(infoOf(2, 104));
+    await b;
+    const geometry = lineOf(layer).geometry;
+    first.resolve(infoOf(1, 100)); // late: must not replace the route of vehicle 2
+    await a;
+    expect(lineOf(layer).geometry).toBe(geometry);
+    expect(layer.routeOf).toBe(2);
+    expect(lineOf(layer).geometry.getAttribute('position').getX(0)).toBeCloseTo(104, 1);
+  });
+
+  it('a null reply (the vehicle is gone) clears the route and the selection', async () => {
+    let answer: VehicleInfo | null = infoOf(1);
+    const { layer } = setup(cameraAt(100, 100, 30), { inspect: async () => answer });
+    await layer.showRoute(1);
+    expect(lineOf(layer).visible).toBe(true);
+    answer = null;
+    layer.update(1.6, 1); // the refresh is due
+    await flush();
+    expect(lineOf(layer).visible).toBe(false);
+    expect(layer.routeOf).toBeNull();
+  });
+
+  it('a rejected question (the host was disposed meanwhile) ends quietly: no throw, no unhandled rejection, the line stays', async () => {
+    let fail = false;
+    const { layer } = setup(cameraAt(100, 100, 30), { inspect: async (id) => { if (fail) throw new Error('Simulation stopped'); return infoOf(id); } });
+    await layer.showRoute(1);
+    fail = true;
+    await expect(layer.showRoute(1)).resolves.toBeUndefined();
+    layer.update(1.6, 1); // the timed refresh rejects too
+    await flush();
+    expect(lineOf(layer).visible).toBe(true);
+  });
+
+  it('asks again after 1.5 s of update time, not before', async () => {
+    let calls = 0;
+    const { layer } = setup(cameraAt(100, 100, 30), { inspect: async (id) => { calls++; return infoOf(id); } });
+    await layer.showRoute(1);
+    expect(calls).toBe(1);
+    layer.update(1.0, 1);
+    layer.update(0.4, 1);
+    expect(calls).toBe(1);
+    layer.update(0.2, 1);
+    expect(calls).toBe(2);
+    await flush();
+    layer.update(1.4, 1);
+    expect(calls).toBe(2);
+    layer.update(0.2, 1);
+    expect(calls).toBe(3);
+  });
+
+  it('the cut follows the vehicle: the part of the line behind it is dropped as it drives', async () => {
+    const { layer } = setup(cameraAt(105, 100, 30), { inspect: async (id) => infoOf(id) });
+    layer.push(frameOf(1, [CAR(1, 100, 100, { h: Math.PI / 2 })]));
+    layer.update(0.016, 1);
+    await layer.showRoute(1);
+    layer.update(0.016, 1);
+    const progress = () => (layer as unknown as { route: { progress: number } }).route.progress;
+    expect(progress()).toBeCloseTo(0, 2);
+    layer.push(frameOf(2, [CAR(1, 103, 100, { h: Math.PI / 2 })]));
+    layer.update(0.016, 1);
+    expect(progress()).toBeCloseTo(3, 1);
+    layer.push(frameOf(3, [CAR(1, 105.5, 100, { h: Math.PI / 2 })]));
+    layer.update(0.016, 1);
+    expect(progress()).toBeCloseTo(5.5, 1);
   });
 });
 

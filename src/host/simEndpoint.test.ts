@@ -90,6 +90,15 @@ describe('sim endpoint', () => {
     expect(of('stats').at(-1)!.stats.tick).toBe(20);
   });
 
+  test('a command posts a frame at once, so vehicles a road edit removed while paused disappear', () => {
+    const { ep, of } = setup();
+    ep.handle({ k: 'init', start: { load: save } });
+    ep.handle({ k: 'cmd', id: 1, cmd: { t: 'speed', speed: 0 } });
+    expect(of('frame')).toHaveLength(2);
+    expect(of('frame')[1].frame.tick).toBe(of('frame')[0].frame.tick); // same tick: shown as is (alpha 1)
+    ep.handle({ k: 'cmd', id: 2, cmd: { t: 'speed', speed: 'bad' as never } }); // a refused command: no frame needed
+  });
+
   test('speed change alters steps per second', () => {
     const rate = (speed: 0 | 1 | 2 | 3) => {
       const { ep, run } = setup();
@@ -111,7 +120,7 @@ describe('sim endpoint', () => {
     expect(ep.sim!.clock.tick).toBe(MAX_STEPS_PER_FRAME + 1);
   });
 
-  test('a command flushes its delta and events, then stats, then the result', () => {
+  test('a command flushes its delta and events, then stats, then a frame, then the result', () => {
     const { ep, out } = setup();
     ep.handle({ k: 'init', start: { load: save } });
     out.length = 0;
@@ -119,7 +128,7 @@ describe('sim endpoint', () => {
     const apply = sim.apply.bind(sim);
     sim.apply = (c) => { sim.rec.setLayer('zone', 7, 1); sim.emit({ t: 'money', delta: -1 }); return apply(c); };
     ep.handle({ k: 'cmd', id: 9, cmd: { t: 'speed', speed: 2 } });
-    expect(out.map((m) => m.k)).toEqual(['delta', 'events', 'stats', 'result']);
+    expect(out.map((m) => m.k)).toEqual(['delta', 'events', 'stats', 'frame', 'result']);
     expect(out.at(-1)).toEqual({ k: 'result', id: 9, value: { ok: true } });
   });
 

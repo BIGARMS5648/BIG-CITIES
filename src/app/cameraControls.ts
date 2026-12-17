@@ -113,6 +113,8 @@ export function attachCameraControls(canvas: HTMLCanvasElement, rig: CameraRig, 
       if (mouse.y - r.top < EDGE_PX) k.forward = true;
       if (r.bottom - mouse.y < EDGE_PX) k.back = true;
     }
+    // Panning with the mouse at the screen edge is the player's input too (held keys tell on key down).
+    if (!held.size && (k.forward || k.back || k.left || k.right)) opts.onUserInput?.();
     const v = keyPanVector(k, rig.yaw, rig.distance, dt);
     rig.pan(v.dx, v.dz);
     rig.rotate(rot * ROTATE_SPEED * dt, tilt * TILT_SPEED * dt);

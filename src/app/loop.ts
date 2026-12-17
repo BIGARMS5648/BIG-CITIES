@@ -65,8 +65,9 @@ export class FrameInterp<F extends { tick: number }> {
   alpha(now: number): number {
     const { prev, cur } = this;
     if (!prev || !cur || !(this.mul > 0)) return 1;
-    if (this.tCur - this.tPrev > SNAP_GAP_MS) return 1;
     const ticks = cur.tick - prev.tick;
+    // A long gap between frames that span several ticks (a stalled tab, a pause) is not worth sliding; one tick is.
+    if (this.tCur - this.tPrev > SNAP_GAP_MS && ticks > 1) return 1;
     if (ticks <= 0) return 1;
     const duration = (ticks * 1000) / (this.hz * this.mul);
     const a = (now - this.tCur) / duration;

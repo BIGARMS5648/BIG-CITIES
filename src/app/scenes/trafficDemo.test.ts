@@ -6,7 +6,7 @@ import { FRAME_STRIDE, F_ID, F_MODEL } from '../../sim/protocol';
 import { roundaboutCentreOf } from '../../sim/roads/network';
 import { Ctrl } from '../../sim/types';
 import { assertNoOverlap, assertSane } from '../../sim/traffic/testSupport';
-import { TRAFFIC_DEMO_POSES, buildTrafficDemo, trafficDemoPose } from './trafficDemo';
+import { TRAFFIC_DEMO_POSES, buildTrafficDemo, demoSpeedMul, trafficDemoPose } from './trafficDemo';
 
 describe('buildTrafficDemo', { timeout: 60_000 }, () => {
   it('has signals, stop signs, a roundabout, an elevated crossing with ramps and one-way streets', () => {
@@ -57,5 +57,12 @@ describe('trafficDemoPose', () => {
     for (const n of ['default', 'close', 'far', 'ramp', 'ring']) expect(TRAFFIC_DEMO_POSES[n]).toBeDefined();
     expect(trafficDemoPose(null)).toBe(TRAFFIC_DEMO_POSES.default);
     expect(() => trafficDemoPose('moon')).toThrow(/unknown pose "moon"/);
+  });
+});
+
+describe('traffic-demo speed', () => {
+  it('?speed=1|2|3 is the game’s x1, x2 and x4, and anything else is refused', () => {
+    expect([1, 2, 3].map(demoSpeedMul)).toEqual([1, 2, 4]);
+    for (const bad of [0, 4, 1.5, Number.NaN]) expect(() => demoSpeedMul(bad)).toThrow(/speed/);
   });
 });

@@ -36,6 +36,11 @@ export interface VehicleInfo {
   waiting: boolean;
   /** Remaining roadKeys, current tile first. */
   path: number[];
+  /**
+   * The line it will drive as x, y, z triples (structural y) from its position to the middle of the last tile,
+   * on the lane curves it is drawn on (the lanes ahead as the simulation knows or expects them).
+   */
+  route: number[];
 }
 
 /** spawn() results other than a vehicle id. */

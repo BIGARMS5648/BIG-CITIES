@@ -133,7 +133,13 @@ export function createSimEndpoint(post: PostFn, now: () => number): SimEndpoint 
     handle(msg) {
       switch (msg.k) {
         case 'init': init(msg.start); break;
-        case 'cmd': request(msg.id, (s) => s.apply(msg.cmd), (s) => post({ k: 'stats', stats: s.stats() })); break;
+        case 'cmd':
+          request(msg.id, (s) => s.apply(msg.cmd), (s) => {
+            post({ k: 'stats', stats: s.stats() });
+            // A command can remove vehicles (a road edit) while no tick runs (paused): show it now.
+            postFrame(s);
+          });
+          break;
         case 'preview': request(msg.id, (s) => s.preview(msg.cmd)); break;
         case 'query': request(msg.id, (s) => s.query(msg.q)); break;
         case 'recycle': pool.give(msg.buf); break;
