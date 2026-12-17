@@ -125,3 +125,14 @@ export const GROUND_LOOK = {
   forest: 0.9,
   perLevel: { value: 0.025, warm: 0.01 },
 };
+
+/**
+ * Road previews (GhostLayer, src/render/world/ghosts.ts): sRGB tint per state — a road that can be
+ * built (white), one that cannot (red), pieces a bulldoze removes (orange) — how much of the tint
+ * glows on its own (keeps previews readable over dark ground and at night) and their opacity.
+ */
+export const GHOST_TINT = { ok: 0xffffff, bad: 0xff3b2f, remove: 0xff8a1f } as const;
+export const GHOST_LOOK = { glow: 0.45, opacity: 0.55 } as const;
+
+/** Lane centre lines of the `roads-demo` scene's `?lanes=1` view (sRGB). */
+export const LANE_DEBUG_COLOR = 0x19e3ff;

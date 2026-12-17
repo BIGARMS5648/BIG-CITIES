@@ -116,6 +116,9 @@ export const ROAD_FURNITURE = {
   fill: { model: `${CK}tile-high`, faces: Dir.N },
 } as const;
 
+/** Flat 1×1 slab the road previews put under a tile (a tile that cannot be built, a bulldoze area). */
+export const GHOST_TILE_MODEL = `${CK}tile-low`;
+
 /** Numbers of the road look (world units: 1 tile = 1). */
 export const ROAD_LOOK = {
   /** Carriageway height above a City Kit road model's origin. */
@@ -162,7 +165,7 @@ export const ROAD_BUILD_ANIM = {
   removeMs: 150,
 } as const;
 
-/** Every model the road layers may draw (tiles, extras, roundabout, furniture), without duplicates. */
+/** Every model the road layers may draw (tiles, extras, roundabout, furniture, preview slab), without duplicates. */
 export function roadTileModels(): string[] {
   const ids = new Set<string>();
   for (const row of Object.values(ROAD_TILES))
@@ -172,5 +175,6 @@ export function roadTileModels(): string[] {
     }
   ids.add(ROUNDABOUT_TILE.model);
   for (const f of Object.values(ROAD_FURNITURE)) ids.add(f.model);
+  ids.add(GHOST_TILE_MODEL);
   return [...ids];
 }
