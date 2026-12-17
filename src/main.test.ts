@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { boot, hasWebGL2, UNSUPPORTED_NOTICE } from './main';
+import { setLocale, t } from './content/i18n';
+import { boot, hasWebGL2 } from './main';
 
 interface FakeEl {
   tag: string;
@@ -10,6 +11,8 @@ interface FakeEl {
   children: FakeEl[];
   getContext: (kind: string) => unknown;
   append: (...kids: FakeEl[]) => void;
+  setAttribute: (k: string, v: string) => void;
+  remove: () => void;
 }
 
 function fakeDoc(webgl2: boolean) {
@@ -18,6 +21,8 @@ function fakeDoc(webgl2: boolean) {
       tag, id: '', className: '', textContent: '', style: { cssText: '' }, children: [],
       getContext: (kind) => (webgl2 && kind === 'webgl2' ? {} : null),
       append: (...kids) => { el.children.push(...kids); },
+      setAttribute: () => {},
+      remove: () => {},
     };
     return el;
   };
@@ -59,11 +64,20 @@ describe('boot', () => {
     expect(probed.length).toBe(1);
     expect(probed[0]).not.toBe(game);
   });
-  it('shows the bilingual notice in #ui when WebGL2 is missing', async () => {
-    const { doc, body } = fakeDoc(false);
-    await boot(doc);
-    const ui = (body.children as FakeEl[])[1]!;
-    const texts = ui.children[0]!.children.map((p) => p.textContent);
-    expect(texts).toEqual([UNSUPPORTED_NOTICE.ko, UNSUPPORTED_NOTICE.en]);
+  it('shows the unsupported notice, through t(), in #ui when WebGL2 is missing', async () => {
+    setLocale('en');
+    try {
+      const { doc, body } = fakeDoc(false);
+      await boot(doc);
+      const ui = (body.children as FakeEl[])[1]!;
+      const box = ui.children[0]!;
+      expect(box.className).toContain('unsupported');
+      const texts: string[] = [];
+      const walk = (el: FakeEl) => { if (el.textContent) texts.push(el.textContent); el.children.forEach(walk); };
+      walk(box);
+      expect(texts).toContain(t('boot.unsupported'));
+    } finally {
+      setLocale('ko');
+    }
   });
 });

@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "npm run typecheck && npm run test",
+    "game:check": "node tools/game-check.mjs",
     "e2e": "node tests/e2e/run.mjs",
     "shot": "node tools/shot.mjs",
     "assets:fetch": "node tools/assets/fetch.mjs",

@@ -1,4 +1,4 @@
-// Real-browser behaviour check of the UI kit against the dev gallery page.
+// Real-browser behaviour check of the UI kit against the gallery route (/?gallery) of the dev server.
 //   npx vite --port 5189 --strictPort &   then   node tools/gallery-check.mjs [http://localhost:5189]
 import { chromium } from 'playwright';
 
@@ -16,7 +16,7 @@ page.on('console', (m) => {
   if (m.type() === 'error' || m.type() === 'warning') problems.push(`${m.type()}: ${m.text()}`);
 });
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
-await page.goto(`${BASE}/gallery.html?lang=en`);
+await page.goto(`${BASE}/?gallery&lang=en`);
 await page.evaluate(() => document.fonts.ready);
 const tip = page.locator('[role=tooltip]');
 

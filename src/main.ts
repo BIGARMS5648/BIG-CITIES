@@ -1,8 +1,9 @@
-// moved to i18n in Task 7
-export const UNSUPPORTED_NOTICE = {
-  ko: '이 브라우저는 WebGL2를 지원하지 않아 게임을 실행할 수 없습니다. 최신 브라우저로 열어 주세요.',
-  en: 'This browser does not support WebGL2, so the game cannot run. Please use an up-to-date browser.',
-} as const;
+// Page entry: picks the route (game, gallery or a development scene), starts it and makes sure the
+// page never ends in a blank screen: every failure turns into a notice with a reload button.
+import { setLocale } from './content/i18n';
+import { parseRoute, type Route } from './app/route';
+import { showNotice } from './app/bootNotice';
+import './ui/kit/kit.css';
 
 /**
  * Returns true when the canvas can create a WebGL2 context. Probe a throwaway canvas: a canvas keeps
@@ -30,39 +31,78 @@ export async function boot(doc: Document = document): Promise<HTMLCanvasElement 
   doc.body.append(canvas, ui);
 
   if (!hasWebGL2(doc.createElement('canvas'))) {
-    const notice = doc.createElement('div');
-    notice.className = 'unsupported';
-    notice.style.cssText =
-      'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;color:#e8ecf2;font:16px/1.5 sans-serif';
-    for (const text of [UNSUPPORTED_NOTICE.ko, UNSUPPORTED_NOTICE.en]) {
-      const p = doc.createElement('p');
-      p.textContent = text;
-      notice.append(p);
-    }
-    ui.append(notice);
+    showNotice(doc, ui, 'unsupported');
     return null;
   }
   return canvas;
 }
 
-/** Temporary routing until the game shell lands: `?scene=<name>` (default terrain-valley) and `?quality=`. */
-export const DEFAULT_SCENE = 'terrain-valley';
+function applyOptions(doc: Document, route: Route): void {
+  if (route.locale) setLocale(route.locale);
+  if (route.uiScale) doc.documentElement.style.setProperty('--ui-scale', String(route.uiScale));
+}
 
-async function startScene(canvas: HTMLCanvasElement, search: string): Promise<void> {
-  const [{ runScene }, { parseQuality }] = await Promise.all([
-    import('./app/scenes'),
-    import('./render/quality'),
-    import('./app/scenes/index'),
-  ]);
-  const params = new URLSearchParams(search);
-  await runScene(params.get('scene') ?? DEFAULT_SCENE, {
-    canvas,
-    params,
-    quality: parseQuality(params.get('quality')),
-    assetsUrl: `${import.meta.env.BASE_URL}assets/`,
-  });
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** The component gallery: no renderer, no simulation; its code is loaded only here. */
+async function startGallery(doc: Document, win: Window): Promise<void> {
+  const [{ mountGallery }] = await Promise.all([import('./ui/Gallery'), import('./ui/gallery.css')]);
+  doc.documentElement.style.overflow = 'auto';
+  doc.body.style.cssText = 'height:auto;overflow:auto;overflow-x:hidden';
+  const root = doc.createElement('div');
+  root.id = 'app';
+  doc.body.append(root);
+  mountGallery(root);
+  await doc.fonts?.ready;
+  win.__stats = { drawCalls: 0, triangles: 0, fps: 0 };
+  win.__ready = true;
+}
+
+/** Starts the page for `search`. Never rejects: failures are shown as notices. */
+export async function startApp(doc: Document = document, win: Window = window): Promise<void> {
+  let route: Route;
+  try {
+    route = parseRoute(win.location.search);
+    applyOptions(doc, route);
+    if (route.kind === 'gallery') {
+      await startGallery(doc, win);
+      return;
+    }
+  } catch (err) {
+    showFailure(doc, err);
+    return;
+  }
+
+  const canvas = await boot(doc);
+  if (!canvas) return;
+  const ui = doc.getElementById('ui') as HTMLElement;
+  const hideLoading = showNotice(doc, ui, 'loading');
+  try {
+    const assetsUrl = `${import.meta.env.BASE_URL}assets/`;
+    const [{ createAssetStore }, { runScene }, { launchGame }] = await Promise.all([
+      import('./assets/store'),
+      import('./app/scenes'),
+      import('./app/scenes/game'),
+    ]);
+    await import('./app/scenes/index'); // registers every scene
+    const ctx = { canvas, ui, quality: route.quality, mode: route.mode, assetsUrl, onFirstFrame: hideLoading };
+    if (route.kind === 'scene') {
+      await runScene(route.name, { ...ctx, params: new URLSearchParams(win.location.search) });
+    } else if (route.kind === 'game') {
+      await launchGame({ ...ctx, params: new URLSearchParams() }, createAssetStore(assetsUrl), route.start);
+    }
+  } catch (err) {
+    hideLoading();
+    showFailure(doc, err);
+  }
+}
+
+function showFailure(doc: Document, err: unknown): void {
+  console.error(err);
+  const ui = doc.getElementById('ui') ?? doc.body.appendChild(Object.assign(doc.createElement('div'), { id: 'ui' }));
+  showNotice(doc, ui as HTMLElement, 'startFailed', { detail: errorText(err) });
 }
 
 if (typeof document !== 'undefined') {
-  void boot().then((canvas) => (canvas ? startScene(canvas, location.search) : undefined));
+  void startApp().catch((err) => showFailure(document, err));
 }

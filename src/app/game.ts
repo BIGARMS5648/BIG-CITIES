@@ -171,9 +171,13 @@ export async function createGame(opts: GameOptions, deps: GameDeps = defaultDeps
 
   // ---- the frame loop ----
   const eye = poseEye(rig.view);
-  const frame = (dt: number) => {
+  let lastNow: number | null = null;
+  const frame = (dt: number, now: number) => {
     try {
-      host.pump(dt * 1000);
+      // The host gets the real time since the last frame, not the clamped `dt`: a slow renderer must
+      // not slow the simulation down (the host's stepper caps catch-up after a long stall by itself).
+      host.pump(lastNow === null ? dt * 1000 : Math.max(0, now - lastNow));
+      lastNow = now;
       const alpha = host.frameAlpha();
       for (const cb of [...frameCbs]) cb(dt, alpha);
       r.update(dt, alpha);
@@ -197,6 +201,7 @@ export async function createGame(opts: GameOptions, deps: GameDeps = defaultDeps
       stopLoop?.();
       stopLoop = null;
     } else if (!stopLoop) {
+      lastNow = null;
       start();
     }
   }));

@@ -1,12 +1,15 @@
 // Scene registry for development and screenshot scenes (`?scene=<name>`), and the frame loop that
 // runs them. A scene builds its World and Renderer; runScene attaches camera input, drives the loop
-// and publishes `window.__ready` (after the first complete frame) and `window.__stats`.
+// and publishes `window.__ready` (after the first complete frame) and `window.__stats`. A scene that
+// runs a whole game (`ownsLoop`) drives its own loop, camera input and globals instead.
 import { createAssetStore, type AssetStore } from '../assets/store';
 import { gradeAssets } from '../render/gradedAssets';
 import type { CameraPose } from '../render/camera';
 import { type QualityId } from '../render/quality';
 import type { Renderer, RenderStats } from '../render/renderer';
+import type { HostMode } from '../host/simHost';
 import { attachCameraControls } from './cameraControls';
+import { startFrameLoop } from './loop';
 import type { Game } from './game';
 
 export interface SceneContext {
@@ -16,12 +19,23 @@ export interface SceneContext {
   params: URLSearchParams;
   /** Base URL of the `assets/` directory. */
   assetsUrl: string;
+  /** Overlay root; game scenes need it. */
+  ui?: HTMLElement;
+  /** Simulation host mode for game scenes. */
+  mode?: HostMode;
+  /** Called once, after the first frame was rendered. */
+  onFirstFrame?(): void;
 }
 
 export interface SceneSetup {
   renderer: Renderer;
   /** Pose for the Home key; defaults to the scene's starting pose. */
   home?: CameraPose;
+  /**
+   * The scene runs its own frame loop, camera input and `window.__*` globals (a game does), so
+   * runScene must not drive it a second time. `dispose` then tears everything down, the renderer included.
+   */
+  ownsLoop?: boolean;
   dispose?(): void;
 }
 
@@ -58,6 +72,9 @@ export async function runScene(name: string, ctx: SceneContext): Promise<Running
   const assets = gradeAssets(createAssetStore(ctx.assetsUrl));
   const setup = await fn(ctx, assets);
   const { renderer } = setup;
+  if (setup.ownsLoop) {
+    return { renderer, stop: () => setup.dispose?.() };
+  }
   // `?res=0.5`: render at half resolution (the 'low' tier's option for weak GPUs).
   const res = Number(ctx.params.get('res'));
   if (res > 0 && res < 1) renderer.setResolutionScale(res);
@@ -69,37 +86,32 @@ export async function runScene(name: string, ctx: SceneContext): Promise<Running
   });
 
   const win = ctx.canvas.ownerDocument.defaultView ?? window;
-  let raf = 0;
-  let last = 0;
   let first = true;
-  const frame = (now: number) => {
-    raf = 0;
-    const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60;
-    last = now;
+  const frame = (dt: number) => {
     renderer.update(dt, 1);
     renderer.render();
     win.__stats = renderer.getStats();
     if (first) {
       first = false;
       win.__ready = true;
+      ctx.onFirstFrame?.();
     }
-    if (!renderer.contextLost) raf = win.requestAnimationFrame(frame);
   };
+  let stopLoop: (() => void) | null = startFrameLoop(win, frame);
   const offContext = renderer.onContextChange((lost) => {
     if (lost) {
-      if (raf) win.cancelAnimationFrame(raf);
-      raf = 0;
-    } else if (!raf) {
-      last = 0;
-      raf = win.requestAnimationFrame(frame);
+      stopLoop?.();
+      stopLoop = null;
+    } else if (!stopLoop) {
+      stopLoop = startFrameLoop(win, frame);
     }
   });
-  raf = win.requestAnimationFrame(frame);
 
   return {
     renderer,
     stop() {
-      if (raf) win.cancelAnimationFrame(raf);
+      stopLoop?.();
+      stopLoop = null;
       offContext();
       detach();
       setup.dispose?.();
