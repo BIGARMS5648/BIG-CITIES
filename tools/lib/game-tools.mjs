@@ -20,10 +20,11 @@ export function tileOnScreen(page, x, z) {
  * Straight runs of `len` tiles (east-west and north-south), judged by the simulation's own roadPlan
  * query, nearest to the screen centre first; every tile of a run is visible and picks as itself.
  * `filter`: 'any' (a new road on dry open ground), 'bridge' (a new road over water), 'refused'.
- * Runs keep 2 tiles away from the ends in `avoid` and from each other.
+ * Runs keep 2 tiles away from the ends in `avoid` and from each other. `mode`: the road's height mode
+ * ('auto', or 'elevated' for a run one level up).
  */
-export async function findRuns(page, { len = 8, type = 'street', count = 1, filter = 'any', within = 30, avoid = [] } = {}) {
-  return page.evaluate(async ({ len, type, count, filter, within, avoid }) => {
+export async function findRuns(page, { len = 8, type = 'street', count = 1, filter = 'any', within = 30, avoid = [], mode = 'auto' } = {}) {
+  return page.evaluate(async ({ len, type, count, filter, within, avoid, mode }) => {
     const g = window.__game, r = g.renderer, w = g.world;
     const canvas = r.gl.domElement, rect = canvas.getBoundingClientRect();
     const centre = r.pickTile(rect.left + rect.width / 2, rect.top + rect.height / 2);
@@ -51,7 +52,7 @@ export async function findRuns(page, { len = 8, type = 'street', count = 1, filt
       let ok = true;
       for (let i = 0; i < len && ok; i++) if (taken(c.x + c.sx * i, c.z + c.sz * i) || !visible(c.x + c.sx * i, c.z + c.sz * i)) ok = false;
       if (!ok) continue;
-      const plan = await g.host.query({ q: 'roadPlan', type, from: c.z * 240 + c.x, to: z1 * 240 + x1, mode: 'auto' });
+      const plan = await g.host.query({ q: 'roadPlan', type, from: c.z * 240 + c.x, to: z1 * 240 + x1, mode });
       // any: a new road on open ground; bridge: one that crosses at least two water tiles; refused: any plan the simulation refuses.
       const wet = plan.tiles.filter((t) => w.water[t.idx] !== 0).length;
       const fresh = plan.tiles.every((t) => t.cost > 0);
@@ -61,7 +62,7 @@ export async function findRuns(page, { len = 8, type = 'street', count = 1, filt
       avoid = [...avoid, [c.x, c.z], [x1, z1]];
     }
     return out;
-  }, { len, type, count, filter, within, avoid });
+  }, { len, type, count, filter, within, avoid, mode });
 }
 
 /** Presses the left button on tile `a`, moves to `b` in `steps` and (unless `release` is false) releases there. */
