@@ -39,6 +39,14 @@ export interface SceneSetup {
    * runScene must not drive it a second time. `dispose` then tears everything down, the renderer included.
    */
   ownsLoop?: boolean;
+  /**
+   * Called every frame before the renderer updates, with the real elapsed seconds; returns the
+   * interpolation factor between the scene's two newest simulation frames (default 1: no
+   * interpolation). A scene with its own simulation steps it here.
+   */
+  frame?(dt: number): number;
+  /** The player moved the camera by hand (a follow camera ends). */
+  onCameraInput?(): void;
   dispose?(): void;
 }
 
@@ -119,12 +127,13 @@ export async function runScene(name: string, ctx: SceneContext): Promise<Running
     pick: (x, y) => renderer.pickPoint(x, y),
     ray: (x, y) => renderer.rayAt(x, y),
     home: setup.home,
+    onUserInput: setup.onCameraInput,
   });
 
   const win = ctx.canvas.ownerDocument.defaultView ?? window;
   let first = true;
   const frame = (dt: number) => {
-    renderer.update(dt, 1);
+    renderer.update(dt, setup.frame?.(dt) ?? 1);
     renderer.render();
     win.__stats = renderer.getStats();
     if (first) {

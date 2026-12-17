@@ -7,6 +7,8 @@ import { InlineHost } from '../host/inlineHost';
 import { poseEye, type CameraPose } from '../render/camera';
 import type { QualityId } from '../render/quality';
 import { RENDERER_KITS, Renderer } from '../render/renderer';
+import { VEHICLE_KITS } from '../content/vehicles';
+import { VehicleLayer } from '../render/world/vehicles';
 import { captureThumb } from '../save/thumb';
 import { openSlotStore, type SlotInfo, type SlotStore } from '../save/slots';
 import type { SaveData } from '../sim/save/format';
@@ -26,6 +28,12 @@ export interface Game {
   readonly renderer: Renderer;
   readonly audio: AudioEngine;
   readonly assets: AssetStore;
+  /**
+   * The vehicles on the road: pick(ray) → id, follow(id | null), showRoute(id | null), positionOf(id).
+   * Fed from the host's frames; null when the game was made without them. Any camera input of the
+   * player ends following.
+   */
+  readonly vehicles: VehicleLayer | null;
   /** What the host really runs in (after a fallback from the worker, this is 'inline'). */
   readonly mode: HostMode;
   /** Forwards to the renderer (every tier can be switched at runtime). */
@@ -69,6 +77,8 @@ export interface GameDeps {
   createRenderer(canvas: HTMLCanvasElement, assets: AssetStore, world: World, quality: QualityId | undefined): Renderer;
   createAudio(baseUrl: string): AudioEngine;
   attachControls: typeof attachCameraControls;
+  /** Makes the vehicle layer (and adds it to the renderer); without it the game draws no vehicles and does not load the car kit. */
+  createVehicles?(renderer: Renderer, host: SimHost, world: World, assets: AssetStore): VehicleLayer;
   /** Puts the camera over the start parcel and returns that pose (the Home key goes back to it). */
   placeCamera(renderer: Renderer, world: World): CameraPose;
   openSlots(): Promise<SlotStore>;
@@ -81,6 +91,15 @@ const defaultDeps: GameDeps = {
   createRenderer: (canvas, assets, world, quality) => new Renderer(canvas, assets, world, { quality }),
   createAudio: (url) => createAudioEngine(url),
   attachControls: attachCameraControls,
+  createVehicles(renderer, host, world) {
+    const layer = new VehicleLayer(renderer.assets, renderer.worldMaterial, {
+      view: renderer.view,
+      world,
+      inspect: (id) => host.query({ q: 'vehicle', id }),
+    });
+    renderer.addLayer(layer);
+    return layer;
+  },
   openSlots: () => openSlotStore(),
   captureThumb,
   placeCamera(renderer, world) {
@@ -194,7 +213,7 @@ export async function createGame(opts: GameOptions, deps: GameDeps = defaultDeps
   });
 
   // The simulation, the model kits and the slot store start together; a failure ends the start.
-  const [sim, kits, slotsResult] = await Promise.allSettled([hostStart, assets.load([...RENDERER_KITS]), deps.openSlots()]);
+  const [sim, kits, slotsResult] = await Promise.allSettled([hostStart, assets.load([...RENDERER_KITS, ...(deps.createVehicles ? VEHICLE_KITS : [])]), deps.openSlots()]);
   if (sim.status === 'rejected') throw sim.reason;
   const rawHost = sim.value.host;
   const { world } = sim.value;
@@ -237,10 +256,13 @@ export async function createGame(opts: GameOptions, deps: GameDeps = defaultDeps
 
     // ---- one-time set-up: camera, audio unlock, host events ----
     const home = deps.placeCamera(r, world);
+    const vehicles = deps.createVehicles?.(r, host, world, assets) ?? null;
+    if (vehicles) cleanups.push(host.on('frame', (f) => vehicles.push(f)));
     cleanups.push(deps.attachControls(canvas, rig, {
       pick: (x, y) => r.pickPoint(x, y),
       ray: (x, y) => r.rayAt(x, y),
       home,
+      onUserInput: () => vehicles?.follow(null),
     }));
 
     const unlock = () => {
@@ -363,6 +385,7 @@ export async function createGame(opts: GameOptions, deps: GameDeps = defaultDeps
       renderer: r,
       audio: a,
       assets,
+      vehicles,
       slots,
       mode: rawHost instanceof InlineHost ? 'inline' : 'worker',
       setQuality: (q) => r.setQuality(q),

@@ -86,6 +86,7 @@ const QUERIES: { [K in QueryName]: (sim: Sim, q: QueryOf<K>) => QueryMap[K]['out
   zonePlan: (sim, { q: _q, ...rect }) => zonePlanQuery(sim, rect),
   placePlan: (sim, { q: _q, ...spec }) => placePlanQuery(sim, spec),
   utilities: (sim) => ({ power: sim.utilities.totals('power'), water: sim.utilities.totals('water') }),
+  vehicle: (sim, q) => sim.traffic.inspect(q.id),
 };
 
 const newFloats = (n: number) => new Float32Array(n);

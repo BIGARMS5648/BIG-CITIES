@@ -320,7 +320,7 @@ export class Traffic extends TrafficCore {
     this.writeOne(i, buf, 0);
     return {
       id, kind: KINDS[st.kind[i]], model: st.model[i], purpose: trip.purpose, origin: trip.origin, dest: trip.dest,
-      x: buf[F_X], y: buf[F_X + 1], z: buf[F_X + 2], speed: st.v[i], waiting: st.v[i] < 0.05,
+      x: buf[F_X], y: buf[F_X + 1], z: buf[F_X + 2], heading: buf[F_HEADING], speed: st.v[i], waiting: st.v[i] < 0.05,
       path: Array.from(st.paths[i].subarray(st.pos[i], st.pathLen[i])),
     };
   }

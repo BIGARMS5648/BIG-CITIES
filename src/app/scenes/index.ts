@@ -4,3 +4,4 @@ import './waterTest';
 import './kitLineup';
 import './game';
 import './roadsDemo';
+import './trafficDemo';

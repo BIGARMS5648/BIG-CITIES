@@ -697,3 +697,49 @@ describe('Game saving', () => {
     expect(s.slots.autosave).not.toHaveBeenCalled();
   });
 });
+
+describe('createGame vehicles', () => {
+  function withVehicles() {
+    const layer = {
+      push: vi.fn(), follow: vi.fn(), dispose: vi.fn(),
+    };
+    const createVehicles = vi.fn(() => layer as never);
+    const s = setup({ createVehicles });
+    return { s, layer, createVehicles };
+  }
+
+  it('loads the car kit too, builds the layer from the renderer, host and world, and exposes it as game.vehicles', async () => {
+    const { s, layer, createVehicles } = withVehicles();
+    const game = await s.make();
+    expect(s.assets.load).toHaveBeenCalledWith(expect.arrayContaining(['car-kit']));
+    expect(createVehicles).toHaveBeenCalledWith(s.renderer, expect.anything(), { tag: 'world' }, s.assets);
+    expect(game.vehicles).toBe(layer);
+  });
+
+  it('passes every frame from the host to the layer, in order, and stops after dispose', async () => {
+    const { s, layer } = withVehicles();
+    const game = await s.make();
+    const f1 = { tick: 1, count: 0, data: new Float32Array(0) }, f2 = { tick: 2, count: 0, data: new Float32Array(0) };
+    s.hostListeners.frame!(f1 as never);
+    s.hostListeners.frame!(f2 as never);
+    expect(layer.push.mock.calls.map((c) => (c[0] as { tick: number }).tick)).toEqual([1, 2]);
+    game.dispose();
+    expect(s.hostListeners.frame).toBeUndefined();
+  });
+
+  it('any camera input of the player ends following', async () => {
+    const { s, layer } = withVehicles();
+    await s.make();
+    const opts = vi.mocked(s.deps.attachControls).mock.calls[0][2] as { onUserInput?: () => void };
+    expect(opts.onUserInput).toBeTypeOf('function');
+    opts.onUserInput!();
+    expect(layer.follow).toHaveBeenCalledWith(null);
+  });
+
+  it('without a vehicle layer (older deps) the game still starts, with game.vehicles null and only the renderer kits', async () => {
+    const s = setup();
+    const game = await s.make();
+    expect(game.vehicles).toBeNull();
+    expect(s.assets.load).toHaveBeenCalledWith(expect.not.arrayContaining(['car-kit']));
+  });
+});

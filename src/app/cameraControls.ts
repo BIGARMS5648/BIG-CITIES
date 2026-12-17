@@ -65,6 +65,11 @@ export interface CameraControlOptions {
   ray?: (clientX: number, clientY: number) => Ray;
   /** Pose for the Home key (the start parcel). */
   home?: CameraPose;
+  /**
+   * The player did something to the camera (a pan, rotate or tilt key, Home, the wheel, a drag that
+   * moves it). A follow camera ends on it. Not called for keys that are not camera keys.
+   */
+  onUserInput?: () => void;
 }
 
 const isTyping = (el: Element | null) =>
@@ -122,6 +127,7 @@ export function attachCameraControls(canvas: HTMLCanvasElement, rig: CameraRig, 
   const onKeyDown = (e: KeyboardEvent) => {
     if (isTyping(doc.activeElement)) return;
     if (e.code === 'Home') {
+      opts.onUserInput?.();
       rig.target.copy(homePose.target);
       rig.distance = homePose.distance;
       rig.yaw = homePose.yaw;
@@ -130,6 +136,7 @@ export function attachCameraControls(canvas: HTMLCanvasElement, rig: CameraRig, 
       return;
     }
     if (!(e.code in KEYS) || e.ctrlKey || e.metaKey || e.altKey) return;
+    opts.onUserInput?.();
     held.add(e.code);
     e.preventDefault();
     kick();
@@ -146,6 +153,7 @@ export function attachCameraControls(canvas: HTMLCanvasElement, rig: CameraRig, 
 
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
+    opts.onUserInput?.();
     const f = wheelZoomFactor(e.deltaY, e.deltaMode, e.ctrlKey);
     const anchor = opts.pick?.(e.clientX, e.clientY);
     if (anchor) rig.zoomAt(anchor, f);
@@ -170,6 +178,7 @@ export function attachCameraControls(canvas: HTMLCanvasElement, rig: CameraRig, 
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     drag.x = e.clientX;
     drag.y = e.clientY;
+    opts.onUserInput?.();
     if (drag.button === 1) {
       rig.rotate(-dx * DRAG_ROTATE, dy * DRAG_TILT);
     } else if (drag.grab && opts.ray) {

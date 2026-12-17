@@ -193,3 +193,10 @@ export const GHOST_LOOK = { glow: 0.45, opacity: 0.55 } as const;
 
 /** Lane centre lines of the `roads-demo` scene's `?lanes=1` view (sRGB). */
 export const LANE_DEBUG_COLOR = 0x19e3ff;
+
+/**
+ * The selected vehicle's route line (data visualisation drawn over the road, src/render/world/routeLine.ts):
+ * sRGB colour, ribbon width in tiles, height above the carriageway, opacity, and how far ahead of the
+ * vehicle's progress mark the line fades in (tiles).
+ */
+export const ROUTE_LINE = { color: 0x19b8ff, width: 0.075, lift: 0.012, opacity: 0.92, fadeIn: 0.6 } as const;

@@ -51,6 +51,23 @@ export const VEHICLES: readonly VehicleDef[] = [
   truck('tractor', 0.3082, 0.1879, 1),
 ];
 
+/**
+ * How vehicles are drawn (src/render/world/vehicles.ts), distances in tiles from the camera eye:
+ * the `@1` model beyond `lod1` (back to the full model inside `lod1 − lodHysteresis`, so a vehicle at
+ * the boundary does not flicker between them), shrinking away between `fadeStart` and `fadeEnd`
+ * and not drawn beyond (a vehicle there is about four pixels long, and shrinking does not pop).
+ */
+export const VEHICLE_DRAW = { lod1: 60, lodHysteresis: 6, fadeStart: 128, fadeEnd: 140 } as const;
+
+/**
+ * Which way a vehicle model faces as authored: +1 = +Z (the baked car kit: tail lights at −Z,
+ * head lamps at +Z; vehicles.test.ts derives it from the model's vertex colours), −1 = −Z.
+ */
+export const VEHICLE_FRONT_Z = 1;
+
+/** The model kits the vehicles are drawn from (loaded with the renderer's kits). */
+export const VEHICLE_KITS: readonly string[] = ['car-kit'];
+
 /** Model index of `id`, or −1. */
 export function vehicleIndex(id: string): number {
   return VEHICLES.findIndex((v) => v.id === id);

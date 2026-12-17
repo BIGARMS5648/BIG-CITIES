@@ -182,3 +182,44 @@ describe('grab-panning with several moves before a frame', () => {
     expect(under.z).toBeCloseTo(grabbed.z, 3);
   });
 });
+
+describe('attachCameraControls onUserInput (anything the player does to the camera)', () => {
+  const setup = () => {
+    const dom = fakeDom();
+    const rig = new CameraRig();
+    rig.target.set(100, 0, 100);
+    rig.snap();
+    let calls = 0;
+    attachCameraControls(dom.canvas as unknown as HTMLCanvasElement, rig, { onUserInput: () => calls++, pick: () => new Vector3(100, 0, 100) });
+    return { ...dom, rig, calls: () => calls };
+  };
+
+  it('is told about every camera key (pan, rotate, tilt) and Home', () => {
+    for (const code of ['KeyW', 'ArrowLeft', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'Home']) {
+      const { win, calls } = setup();
+      win.fire('keydown', { code });
+      expect(calls(), code).toBe(1);
+    }
+  });
+
+  it('is not told about keys that are not camera keys, or about the mouse merely moving', () => {
+    const { win, canvas, calls } = setup();
+    win.fire('keydown', { code: 'KeyZ' });
+    win.fire('keydown', { code: 'KeyW', ctrlKey: true }); // ctrl+W is not a pan
+    canvas.fire('pointermove', { clientX: 10, clientY: 10, buttons: 0 });
+    expect(calls()).toBe(0);
+  });
+
+  it('is told about the wheel and about a drag that moves the camera (not about the button press alone)', () => {
+    const { canvas, calls } = setup();
+    canvas.fire('wheel', { deltaY: 100, deltaMode: 0, clientX: 5, clientY: 5 });
+    expect(calls()).toBe(1);
+    canvas.fire('pointerdown', { button: 2, buttons: 2, clientX: 400, clientY: 300, pointerId: 1 });
+    expect(calls()).toBe(1);
+    canvas.fire('pointermove', { clientX: 410, clientY: 300, buttons: 2 });
+    expect(calls()).toBe(2);
+    canvas.fire('pointerdown', { button: 1, buttons: 4, clientX: 400, clientY: 300, pointerId: 2 });
+    canvas.fire('pointermove', { clientX: 410, clientY: 300, buttons: 4 });
+    expect(calls()).toBe(3);
+  });
+});

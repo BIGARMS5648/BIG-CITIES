@@ -33,6 +33,11 @@ export interface RenderLayer {
   applyDelta?(d: WorldDelta): void;
   /** Called every frame before drawing (alpha = interpolation factor between sim frames). */
   update?(dt: number, alpha: number): void;
+  /**
+   * Called every frame after the camera rig eased toward its goal and before the camera is applied: a
+   * layer may move the rig here (the follow camera of the vehicles puts the view on the vehicle drawn this frame).
+   */
+  updateCamera?(rig: CameraRig, dt: number, alpha: number): void;
   /** GPU resources were lost and are being re-created. */
   onContextRestored?(): void;
   dispose(): void;
@@ -233,6 +238,7 @@ export class Renderer {
     advanceTime(this.shared, dt);
     this.camera.clampTo(this.world);
     this.camera.update(dt);
+    for (const layer of this.layers) layer.updateCamera?.(this.camera, dt, alpha);
     this.terrain.rebuildDirty();
     this.resize();
     this.syncCamera();

@@ -9,6 +9,7 @@ import type { Ctrl, Dir, RoadTypeId, TileIndex, Zone } from './types';
 import type { ZonePlan } from './city/zones';
 import type { PlacePlan } from './services/facilities';
 import type { Totals } from './services/utilities';
+import type { VehicleInfo } from './traffic/types';
 
 /** Simulation ticks per real second at 1x. */
 export const TICK_HZ = 20;
@@ -93,6 +94,8 @@ export interface QueryMap {
   placePlan: { in: { def: string; x: number; z: number; rot: Dir }; out: PlacePlan };
   /** Power and water totals (made, demand, served and cut buildings, facilities, upkeep). */
   utilities: { in: {}; out: { power: Totals; water: Totals } };
+  /** One vehicle (purpose, origin, destination, remaining path, position and heading), or null when there is no such vehicle (any more). For the inspect tool, the follow camera and the route line. */
+  vehicle: { in: { id: number }; out: VehicleInfo | null };
 }
 export type QueryName = keyof QueryMap;
 export type Query = { [K in QueryName]: { q: K } & QueryMap[K]['in'] }[QueryName];

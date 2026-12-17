@@ -28,6 +28,8 @@ export interface VehicleInfo {
   x: number;
   y: number;
   z: number;
+  /** Heading in radians as in the frame (0 = north, clockwise). */
+  heading: number;
   /** tiles/s. */
   speed: number;
   /** Standing still (waiting at a junction or in a queue). */
