@@ -6,7 +6,7 @@
 import { DX, DZ, Dir, tileIdx, type RoadPiece } from '../types';
 import { CONFLICT_DISTANCE, VEHICLES } from '../../content/vehicles';
 import { GRAPH_TYPES } from '../roads/graph';
-import { lanePoint } from './lanes';
+import { lanePoint, shifts } from './lanes';
 import { ringPointInto } from './ringLanes';
 
 /** Movement code inside one road type: (hin × 4 + hout) × 2 + lane. */
@@ -42,9 +42,13 @@ const byKey = new Map<string, number>();
  * Fills table c from the 32 movements' sampled curves (sample(m, k / SAMPLES, p) writes x, z and
  * heading into p[0], p[2], p[3]). Two movements conflict when their curves come closer than `dist`;
  * with `body` > 0, when vehicle bodies (segments `body` long either side of the curve point, along
- * the heading) on them do.
+ * the heading) on them do. With a `base` table, a pair of moves neither of which is `own` gets the
+ * base table's answer (so moves that did not change keep their conflicts with each other).
  */
-function fill(c: number, sample: (m: number, t01: number, p: number[]) => void, dist = CONFLICT_DISTANCE, body = 0): void {
+function fill(
+  c: number, sample: (m: number, t01: number, p: number[]) => void, dist = CONFLICT_DISTANCE, body = 0,
+  base = -1, own: readonly boolean[] | null = null,
+): void {
   const pts: Float64Array[] = [];
   const p = [0, 0, 0, 0];
   for (let m = 0; m < 32; m++) {
@@ -63,6 +67,11 @@ function fill(c: number, sample: (m: number, t01: number, p: number[]) => void, 
       if (codeHin(a) === codeHin(b) && codeLane(a) === codeLane(b)) continue;
       // U-turns never happen in a junction (only on dead ends).
       if (((codeHout(a) - codeHin(a)) & 3) === 2 || ((codeHout(b) - codeHin(b)) & 3) === 2) continue;
+      // Neither move its own here: the pair as in the base table.
+      if (base >= 0 && own && !own[a] && !own[b]) {
+        if ((CT[base * 32 + a] >>> b) & 1) { CT[c * 32 + a] |= 1 << b; CT[c * 32 + b] |= 1 << a; }
+        continue;
+      }
       if ((body > 0 ? bodyDist2(pts[a], pts[b]) : minDist2(pts[a], pts[b])) < lim) {
         CT[c * 32 + a] |= 1 << b;
         CT[c * 32 + b] |= 1 << a;
@@ -108,9 +117,6 @@ GRAPH_TYPES.forEach((type, t) => {
   });
 });
 
-/** Kept for readers of the plain tables: CONFLICTS[type × 32 + m] (the first NT tables). */
-export const CONFLICTS = CT.subarray(0, NT * 32);
-
 /**
  * Index of the conflict table of a junction tile of road type t whose moves leaving with heading d
  * end at offset exitOffs[d] (NaN: they keep their lane), or, with ringOut ≥ 0, of an edge-middle
@@ -118,7 +124,7 @@ export const CONFLICTS = CT.subarray(0, NT * 32);
  * distinct case (a few dozen in any city).
  */
 export function conflictTable(t: number, exitOffs: readonly number[], ringOut: number, offs: readonly number[]): number {
-  const key = `${t}|${ringOut}|${exitOffs.join(',')}`;
+  const key = `${t}|${ringOut}|${exitOffs.join(',')}|${offs.join(',')}`;
   const known = byKey.get(key);
   if (known !== undefined) return known;
   const c = newTable(t);
@@ -132,11 +138,16 @@ export function conflictTable(t: number, exitOffs: readonly number[], ringOut: n
       ringPointInto(p, 0, centre, idx, 0, hin, codeHout(m) as Dir, off, u, from);
     }, RING_WIDTH, RING_BODY);
   } else {
+    // Moves that end in another lane than their own are checked by vehicle bodies (their ends come
+    // closer to the other lanes than the plain spacing the centre-line distance relies on); pairs of
+    // unchanged moves keep the plain table's answer.
     const piece: RoadPiece = { idx: 0, q: 0, type: GRAPH_TYPES[t], conn: 15, exits: 15, ramp: 0, rampDir: Dir.N, ctrl: 0 };
+    const own = Array.from({ length: 32 }, (_, m) =>
+      shifts(codeHin(m) as Dir, codeHout(m) as Dir, offs[codeLane(m)], exitOffs[codeHout(m)]));
     fill(c, (m, u, p) => {
       const q = lanePoint(piece, codeHin(m) as Dir, codeHout(m) as Dir, codeLane(m), u, exitOffs[codeHout(m)]);
       p[0] = q[0]; p[2] = q[2]; p[3] = q[3];
-    });
+    }, RING_WIDTH, RING_BODY, t, own);
   }
   byKey.set(key, c);
   return c;

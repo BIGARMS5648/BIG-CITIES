@@ -2,8 +2,9 @@ import { describe, expect, test } from 'vitest';
 import { GRAPH_TYPES } from '../roads/graph';
 import { Dir } from '../types';
 import { SIGNAL_CYCLE, VEHICLES } from '../../content/vehicles';
-import { conflicts, moveCode, segSegDist2 } from './conflicts';
-import { RC_RING } from './roadCache';
+import { conflictTable, conflicts, moveCode, segSegDist2 } from './conflicts';
+import { lanePoint, shifts } from './lanes';
+import { ALL_OFFSETS, OFFSETS, RC_RING } from './roadCache';
 import { ringPointInto } from './ringLanes';
 import { holdsConflict, signalPhase } from './intersections';
 import { DUAL } from './core';
@@ -83,6 +84,40 @@ describe('conflict table', () => {
     expect(tiles).toBe(4);
     expect(conflicting).toBeGreaterThan(0);
     expect(conflicting).toBeLessThan(pairs);
+  });
+
+  test('tables for moves that end in another lane: those moves by vehicle bodies, the others as on the plain table', () => {
+    // Every road type with one exit at a time ending at each other lane offset.
+    const width = Math.max(...VEHICLES.map((v) => v.width)), body = Math.max(...VEHICLES.map((v) => v.length)) / 2;
+    const piece = (t: number) => ({ idx: 0, q: 0, type: GRAPH_TYPES[t], conn: 15, exits: 15, ramp: 0, rampDir: Dir.N, ctrl: 0 });
+    let checked = 0, bodyPairs = 0;
+    for (let t = 0; t < GRAPH_TYPES.length; t++) {
+      const offs = [OFFSETS[t * 2], OFFSETS[t * 2 + 1]];
+      for (const o of ALL_OFFSETS) for (let d = 0; d < 4; d++) {
+        const ex = [NaN, NaN, NaN, NaN];
+        ex[d] = o;
+        const c = conflictTable(t, ex, -1, offs);
+        const segs = (code: number) => Array.from({ length: 25 }, (_, k) => {
+          const q = lanePoint(piece(t) as never, (code >> 3) as Dir, ((code >> 1) & 3) as Dir, code & 1, k / 24, ex[(code >> 1) & 3]);
+          const bx = body * Math.sin(q[3]), bz = -body * Math.cos(q[3]);
+          return [q[0] - bx, q[2] - bz, q[0] + bx, q[2] + bz];
+        });
+        const own = (code: number) => shifts((code >> 3) as Dir, ((code >> 1) & 3) as Dir, offs[code & 1], ex[(code >> 1) & 3]);
+        for (let a = 0; a < 32; a++) for (let b = a + 1; b < 32; b++) {
+          if (a >> 3 === b >> 3 && (a & 1) === (b & 1)) continue; // one queue
+          if ((((a >> 1) & 3) - (a >> 3) & 3) === 2 || (((b >> 1) & 3) - (b >> 3) & 3) === 2) continue; // U-turns
+          checked++;
+          if (!own(a) && !own(b)) { expect(conflicts(c, a, b)).toBe(conflicts(t, a, b)); continue; }
+          bodyPairs++;
+          const A = segs(a), B = segs(b);
+          let dmin = Infinity;
+          for (const p of A) for (const q of B) dmin = Math.min(dmin, Math.sqrt(segSegDist2(p[0], p[1], p[2], p[3], q[0], q[1], q[2], q[3])));
+          expect(conflicts(c, a, b), `${GRAPH_TYPES[t]} exit ${d} at ${o}: moves ${a}, ${b} bodies ${dmin.toFixed(3)} apart`).toBe(dmin < width);
+        }
+      }
+    }
+    expect(bodyPairs).toBeGreaterThan(100);
+    expect(checked).toBeGreaterThan(bodyPairs);
   });
 
   test('a one-way junction next to a two-way street: moves ending in the street\'s one lane conflict, others keep the lane table', () => {
