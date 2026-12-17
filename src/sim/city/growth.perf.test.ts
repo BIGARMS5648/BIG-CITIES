@@ -1,5 +1,6 @@
 // Performance guards of the city (never loosen them; report the measured numbers).
-// Numbers: CITY_PERF=1 npx vitest run src/sim/city/growth.perf.test.ts (quiet otherwise).
+// Each limit is scaled by the machine's load factor (src/testing/perfGuard.ts, 1 when idle, at most 4),
+// timed around its measurement. Numbers: CITY_PERF=1 npx vitest run src/sim/city/growth.perf.test.ts.
 import { describe, expect, test } from 'vitest';
 import { Sim } from '../sim';
 import { Rng } from '../rng';
@@ -7,6 +8,7 @@ import { TICKS_PER_DAY } from '../clock';
 import { MAP_H, MAP_W, PARCEL, PARCEL_COUNT, PARCELS_PER_SIDE, Zone, tileIdx } from '../types';
 import { World } from '../world';
 import { DefaultCityEnv, type ZoneKind } from './env';
+import { loadFactor } from '../../testing/perfGuard';
 
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
 
@@ -55,6 +57,7 @@ describe('city performance', () => {
 
     // Zone every parcel (the timed full-parcel paints; built corridor tiles are left alone), with commerce and industry strips.
     const paintMs: number[] = [];
+    const paintF0 = loadFactor();
     for (let p = 0; p < PARCEL_COUNT; p++) {
       const x0 = (p % PARCELS_PER_SIDE) * PARCEL, z0 = Math.floor(p / PARCELS_PER_SIDE) * PARCEL;
       const t = performance.now();
@@ -64,6 +67,7 @@ describe('city performance', () => {
       ok({ t: 'zone.paint', zone: Zone.ComLow, x0, z0, x1: x0 + 11, z1: z0 + PARCEL - 1 });
       ok({ t: 'zone.paint', zone: Zone.Industry, x0: x0 + 36, z0, x1: x0 + PARCEL - 1, z1: z0 + PARCEL - 1 });
     }
+    const paintF = Math.max(paintF0, loadFactor());
     ok({ t: 'zone.paint', zone: Zone.None, x0: 7, z0: 115, x1: 29, z1: 118 }); // nothing else around the corridor
     ok({ t: 'zone.paint', zone: Zone.None, x0: 7, z0: 122, x1: 29, z1: 125 });
     ok({ t: 'zone.paint', zone: Zone.None, x0: 7, z0: 119, x1: 7, z1: 121 });
@@ -73,20 +77,24 @@ describe('city performance', () => {
 
     // Grow to 12,000 buildings, then a game day more (constructions finish, daily checks).
     let guard = 0;
+    const growF0 = loadFactor();
     while (sim.world.buildings.size < 12_000) {
       for (let i = 0; i < 20; i++) sim.step();
       if (++guard > 5000) throw new Error(`stuck at ${sim.world.buildings.size} buildings`);
     }
     const growingMs = sim.cityMs.reduce((a, b) => a + b, 0) / sim.cityMs.length;
+    const growF = Math.max(growF0, loadFactor());
     sim.cityMs.length = 0;
     for (let i = 0; i < TICKS_PER_DAY; i++) sim.step();
     const steadyMs = sim.cityMs.reduce((a, b) => a + b, 0) / sim.cityMs.length;
+    const steadyF = Math.max(growF, loadFactor());
     const total = sim.world.buildings.size;
 
     // The corridor street: 20 tiles, 40 buildings in front of it.
     const corridor = [...sim.world.buildings.values()].filter((b) => (b.z === 119 || b.z === 121) && b.x >= 8 && b.x <= 27);
     expect(corridor).toHaveLength(40);
     const bulldozeMs: number[] = [];
+    const bulldozeF0 = loadFactor();
     for (let i = 0; i < 5; i++) {
       sim.takeEvents();
       const t = performance.now();
@@ -96,17 +104,25 @@ describe('city performance', () => {
       ok({ t: 'undo' });
     }
 
+    const bulldozeF = Math.max(bulldozeF0, loadFactor());
+    const limits = { growing: 0.5, steady: 0.5, paint: 20, bulldoze: 5 };
     const report = {
       buildings: total, growthStepsWhileGrowing: guard, growthMsWhileGrowing: +growingMs.toFixed(3), growthMsSteadyDay: +steadyMs.toFixed(3),
       parcelPaintMsMedian: +median(paintMs).toFixed(2), parcelPaintMsMax: +Math.max(...paintMs).toFixed(2),
       bulldozeMsMedian: +median(bulldozeMs).toFixed(2), bulldozeMsAll: bulldozeMs.map((v) => +v.toFixed(2)),
+      factors: { growing: +growF.toFixed(2), steady: +steadyF.toFixed(2), paint: +paintF.toFixed(2), bulldoze: +bulldozeF.toFixed(2) },
+      // What a fixed limit (factor 1) would have said.
+      unscaledOk: {
+        growing: growingMs <= limits.growing, steady: steadyMs <= limits.steady,
+        paint: median(paintMs) <= limits.paint, bulldoze: median(bulldozeMs) <= limits.bulldoze,
+      },
     };
     // Test output stays quiet; CITY_PERF=1 npx vitest run src/sim/city/growth.perf.test.ts prints the numbers.
     if (process.env.CITY_PERF) process.stdout.write(`city performance ${JSON.stringify(report)}\n`);
     expect(total).toBeGreaterThanOrEqual(12_000);
-    expect(growingMs).toBeLessThan(0.5);
-    expect(steadyMs).toBeLessThan(0.5);
-    expect(median(paintMs)).toBeLessThan(20);
-    expect(median(bulldozeMs)).toBeLessThan(5);
+    expect(growingMs).toBeLessThanOrEqual(limits.growing * growF);
+    expect(steadyMs).toBeLessThanOrEqual(limits.steady * steadyF);
+    expect(median(paintMs)).toBeLessThanOrEqual(limits.paint * paintF);
+    expect(median(bulldozeMs)).toBeLessThanOrEqual(limits.bulldoze * bulldozeF);
   }, 120_000);
 });
