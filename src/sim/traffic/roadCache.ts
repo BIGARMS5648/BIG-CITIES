@@ -1,0 +1,138 @@
+// Per graph slot facts the vehicle simulation reads every tick (so the hot loop never touches the
+// world's Map), plus per-move tables (length, speed cap). Rebuilt in full after every road change.
+import type { World } from '../world';
+import type { Dir } from '../types';
+import { ROADS, TURN_SPEED } from '../../content/roads';
+import { STEEP_RAMP_SPEED } from '../../content/vehicles';
+import { GRAPH_TYPES, type RoadGraph } from '../roads/graph';
+import { laneLength } from './lanes';
+import { pieceKind, ringOutward } from '../roads/pieces';
+import { roundaboutCentreOf } from '../roads/network';
+
+export const RC_JUNCTION = 1;
+export const RC_RING = 2;
+export const RC_TUNNEL = 4;
+
+const NT = GRAPH_TYPES.length;
+/** MOVE_LEN[((type × 4 + hin) × 4 + hout) × 2 + lane]. */
+export const MOVE_LEN = new Float64Array(NT * 32);
+/** Speed cap of a move by turn ((hout − hin) & 3): straight none, right, U-turn, left. */
+export const TURN_CAP = [Infinity, TURN_SPEED.right, TURN_SPEED.uturn, TURN_SPEED.left];
+/** Lane offsets by type: OFFSETS[type × 2 + lane] (single-lane types repeat lane 0). */
+export const OFFSETS = new Float64Array(NT * 2);
+export const LANES = new Uint8Array(NT);
+GRAPH_TYPES.forEach((type, t) => {
+  const offs = ROADS[type].laneOffsets;
+  LANES[t] = offs.length;
+  OFFSETS[t * 2] = offs[0];
+  OFFSETS[t * 2 + 1] = offs[offs.length - 1];
+  for (let h = 0; h < 4; h++) for (let d = 0; d < 4; d++) for (let l = 0; l < 2; l++) {
+    MOVE_LEN[((t * 4 + h) * 4 + d) * 2 + l] = laneLength(type, h as Dir, d as Dir, l);
+  }
+});
+export const SPEED = new Float64Array(GRAPH_TYPES.map((t) => ROADS[t].speed));
+
+/** Heading from tile key a to its neighbour b (adjacent tiles). */
+export function stepDir(a: number, b: number): Dir {
+  const d = (b & 0xffff) - (a & 0xffff);
+  return (d === 1 ? 1 : d === -1 ? 3 : d > 0 ? 2 : 0) as Dir;
+}
+
+export class RoadCache {
+  cap = 0;
+  flags = new Uint8Array(0);
+  type = new Uint8Array(0);
+  ramp = new Uint8Array(0);
+  rampDir = new Uint8Array(0);
+  exits = new Uint8Array(0);
+  conn = new Uint8Array(0);
+  ctrl = new Uint8Array(0);
+  /** Outward side of a roundabout edge-middle tile, else −1. */
+  ringOut = new Int8Array(0);
+  /** Signal phase offset in ticks. */
+  sigOff = new Uint16Array(0);
+  /** Speed cap of the piece itself (steep ramps), tiles/s. */
+  cap0 = new Float32Array(0);
+  /** Junction slots in ascending order. */
+  junctions = new Int32Array(0);
+  junctionCount = 0;
+
+  rebuild(w: World, g: RoadGraph, sigCycle: number): void {
+    const n = g.capacity;
+    if (n !== this.cap) {
+      this.cap = n;
+      this.flags = new Uint8Array(n); this.type = new Uint8Array(n); this.ramp = new Uint8Array(n);
+      this.rampDir = new Uint8Array(n); this.exits = new Uint8Array(n); this.conn = new Uint8Array(n);
+      this.ctrl = new Uint8Array(n); this.ringOut = new Int8Array(n); this.sigOff = new Uint16Array(n);
+      this.cap0 = new Float32Array(n);
+      this.junctions = new Int32Array(n);
+    }
+    this.flags.fill(0);
+    this.junctionCount = 0;
+    for (let s = 0; s < g.slotCount; s++) {
+      const key = g.keys[s];
+      if (key < 0) continue;
+      const p = w.roads.get(key)!;
+      this.type[s] = g.typeIx[s];
+      this.ramp[s] = p.ramp;
+      this.rampDir[s] = p.rampDir;
+      this.exits[s] = p.exits;
+      this.conn[s] = p.conn;
+      this.ctrl[s] = p.ctrl;
+      this.cap0[s] = p.ramp === 2 ? STEEP_RAMP_SPEED : Infinity;
+      this.sigOff[s] = (p.idx * 37) % sigCycle;
+      let f = 0;
+      const sides = (p.conn & 1) + ((p.conn >> 1) & 1) + ((p.conn >> 2) & 1) + ((p.conn >> 3) & 1);
+      if (p.ramp === 0 && sides >= 3) {
+        f |= RC_JUNCTION;
+        this.junctions[this.junctionCount++] = s;
+      }
+      let out = -1;
+      const centre = roundaboutCentreOf(w, p.idx);
+      if (centre >= 0 && p.q === 2 * w.height[centre]) {
+        f |= RC_RING;
+        out = ringOutward(w, p.idx);
+      }
+      this.ringOut[s] = out;
+      if (pieceKind(w, p) === 'tunnel') f |= RC_TUNNEL;
+      this.flags[s] = f;
+    }
+  }
+
+  /** Lowest and highest lane a vehicle entering `slot` with heading `hin` may use, packed lo × 2 + hi. */
+  laneRange(slot: number, hin: number): number {
+    const t = this.type[slot];
+    if (LANES[t] === 1) return 0;
+    // Entering a roundabout ring from an arm: either lane of the ring.
+    if (this.ringOut[slot] >= 0 && hin === ((this.ringOut[slot] + 2) & 3)) return 1;
+    // Two lanes only when travelling with a one-way flow (the side we came in through is not an exit).
+    return (this.exits[slot] >> ((hin + 2) & 3)) & 1 ? 3 : 1;
+  }
+
+  /** The allowed lane whose offset is closest to `off` (ties: the right lane). */
+  inheritLane(slot: number, hin: number, off: number): number {
+    const r = this.laneRange(slot, hin), lo = r >> 1, hi = r & 1;
+    if (lo === hi) return lo;
+    const t = this.type[slot];
+    return Math.abs(OFFSETS[t * 2] - off) < Math.abs(OFFSETS[t * 2 + 1] - off) ? 0 : 1;
+  }
+
+  offset(slot: number, lane: number): number {
+    return OFFSETS[this.type[slot] * 2 + lane];
+  }
+
+  moveLen(slot: number, hin: number, hout: number, lane: number): number {
+    return MOVE_LEN[((this.type[slot] * 4 + hin) * 4 + hout) * 2 + lane];
+  }
+
+  /** Free speed cap of a move through `slot` (road speed, turn cap, steep ramp). */
+  moveCap(slot: number, hin: number, hout: number): number {
+    const t = this.type[slot];
+    const c = Math.min(SPEED[t], TURN_CAP[(hout - hin) & 3]);
+    return c < this.cap0[slot] ? c : this.cap0[slot];
+  }
+
+  isJunction(slot: number): boolean {
+    return (this.flags[slot] & RC_JUNCTION) !== 0;
+  }
+}

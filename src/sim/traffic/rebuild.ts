@@ -1,0 +1,55 @@
+// Everything derived from the per-vehicle state — queues and their order, junction holder lists,
+// promised exit room and queue-entry owners — rebuilt from the vehicles alone. Used after a load
+// and after every road change; it reproduces exactly what the incremental bookkeeping keeps.
+import { HOLDS, NO_LANE } from './state';
+import { queueOf } from './queues';
+import { stepDir } from './roadCache';
+import type { TrafficCore } from './core';
+
+export function rebuildIndex(tr: TrafficCore): void {
+  const st = tr.st, rc = tr.rc, qi = tr.qi, g = tr.graph;
+  qi.reset(rc.cap);
+  for (let i = 0; i < st.hwm; i++) { st.queue[i] = -1; st.ahead[i] = -1; st.behind[i] = -1; }
+  const list: number[] = [];
+  for (let i = 0; i < st.hwm; i++) if (st.alive[i]) list.push(i);
+  const qOf = (i: number) => queueOf(st.slot[i], st.hin[i], st.lane[i]);
+  list.sort((a, b) => qOf(a) - qOf(b) || st.s[b] - st.s[a] || a - b);
+  for (const i of list) qi.append(st, qOf(i), i);
+  // Junction holders (holds on tiles that are no longer junctions are dropped).
+  tr.resetHolds();
+  for (let i = 0; i < st.hwm; i++) {
+    if (!st.alive[i]) continue;
+    for (let h = 0; h < HOLDS; h++) {
+      const p = st.holdPos[i * HOLDS + h];
+      if (p < 0) continue;
+      const s = p < st.pathLen[i] ? g.slot(st.paths[i][p]) : -1;
+      if (s < 0 || !rc.isJunction(s) || !tr.addHolder(s, i, st.holdMove[i * HOLDS + h])) st.holdPos[i * HOLDS + h] = -1;
+    }
+    const e = st.exitPos[i];
+    if (e >= 0) {
+      const s = e < st.pathLen[i] ? g.slot(st.paths[i][e]) : -1;
+      if (s < 0) st.exitPos[i] = -1;
+      else qi.pend[queueOf(s, stepDir(st.paths[i][e - 1], st.paths[i][e]), st.exitLane[i])] += st.exitRoom[i];
+    }
+  }
+  // Entry owners, from positions: a rear still behind the border owns its own queue's entry; a
+  // lane change still in its first part owns the lane it left; a front across the border owns the
+  // next plain tile's queue entry.
+  for (let i = 0; i < st.hwm; i++) {
+    if (!st.alive[i]) continue;
+    const me = i + 1, half = st.vlen[i] * 0.5, q = st.queue[i];
+    if (st.s[i] - half < 0 && st.pos[i] > 0 && qi.owner[q] === 0) qi.owner[q] = me;
+    if (!Number.isNaN(st.fromOff[i]) && (st.s[i] - half < 0 || st.s[i] < 0.7 * st.len[i])
+      && Math.abs(rc.offset(st.slot[i], st.lane[i] ^ 1) - st.fromOff[i]) < 0.01 && qi.owner[q ^ 1] === 0) qi.owner[q ^ 1] = me;
+    const k = st.pos[i] + 1;
+    if (k < st.pathLen[i] && st.s[i] + half > st.end[i]) {
+      const ns = g.slot(st.paths[i][k]);
+      if (ns >= 0 && !rc.isJunction(ns)) {
+        const lane = st.nextLane[i] !== NO_LANE ? st.nextLane[i] : rc.inheritLane(ns, st.hout[i], rc.offset(st.slot[i], st.lane[i]));
+        st.nextLane[i] = lane;
+        const nq = queueOf(ns, st.hout[i], lane);
+        if (qi.owner[nq] === 0) qi.owner[nq] = me;
+      }
+    }
+  }
+}
