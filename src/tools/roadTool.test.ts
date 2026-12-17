@@ -193,6 +193,10 @@ describe('road tool: click-click, cancel, modes', () => {
     expect(r.sent[0]).toMatchObject({ t: 'road.build', mode: 'elevated' });
     r.tools.key(keyDown('KeyT'));
     expect(r.tools.hint.value?.textKey).toBe('hint.road.start');
+    // With Ctrl or Alt it is somebody else's shortcut.
+    expect(r.tools.key({ ...keyDown('KeyT'), ctrl: true })).toBe(false);
+    expect(r.tools.key({ ...keyDown('KeyT'), alt: true })).toBe(false);
+    expect(r.tools.hint.value?.textKey).toBe('hint.road.start');
   });
 
   it('holding Shift fixes the corner where the road end is; releasing it lets the corner go', async () => {

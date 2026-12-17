@@ -100,7 +100,7 @@ export class RoadTool implements Tool {
   }
 
   onKey(e: ToolKeyEvent): boolean {
-    if (e.code === TOOL_KEYS.elevate) {
+    if (e.code === TOOL_KEYS.elevate && !e.ctrl && !e.alt) {
       if (e.type !== 'down') return false;
       if (e.repeat) return true;
       this.elevated = !this.elevated;
