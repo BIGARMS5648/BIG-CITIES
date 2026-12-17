@@ -9,7 +9,7 @@ import { World, type WorldSnapshot } from '../world';
 import type { CitySave } from '../city/buildings';
 import type { UtilityMemory } from '../services/utilities';
 import type { TrafficState } from '../traffic/persist';
-import { emptyPopulationSave, type PopulationSave } from '../city/households';
+import { emptyPopulationSave, type PopulationSave } from '../city/populationState';
 import { SAVE_VERSION, type SaveData, type SaveMeta } from './format';
 import { SaveError } from './migrate';
 import { validateSimState } from './validate';

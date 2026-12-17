@@ -2,7 +2,8 @@
 // moving in and out, the demand they drive, saves and determinism.
 import { describe, expect, test } from 'vitest';
 import { TICKS_PER_DAY } from '../clock';
-import { HState, type Population, type PopulationSave } from './households';
+import type { Population } from './households';
+import { HState, type PopulationSave } from './populationState';
 import { Leg, Mode } from './trips';
 import { TownEnv, apply, emptySim, place, recordSpawns, runTo, street, town } from './testTown';
 import { Rng } from '../rng';

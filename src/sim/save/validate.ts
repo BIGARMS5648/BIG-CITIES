@@ -12,7 +12,7 @@ import type { BuildingLife, CitySave } from '../city/buildings';
 import { BUILDING_BY_ID } from '../../content/buildings';
 import { FACILITY_BY_ID, UTILITY_KINDS } from '../../content/facilities';
 import type { UtilityMemory } from '../services/utilities';
-import { populationProblem, tripRefs } from '../city/households';
+import { populationProblem, tripRefs } from './validatePopulation';
 import { ZONE_KINDS } from '../../content/zones';
 import { SaveError } from './migrate';
 
@@ -191,7 +191,7 @@ const UTILITY_MEMORY_FIELDS: Record<keyof UtilityMemory, Pred> = {
 /**
  * Checks the `population` part against the (already checked) world and tick: columns, ranges,
  * homes and jobs within the capacities of active buildings, and every trip the households wait for
- * carried by a saved vehicle (households.ts populationProblem).
+ * carried by a saved vehicle (validatePopulation.ts).
  */
 function validatePopulation(p: unknown, world: { buildings: Building[] }, tick: number, traffic: unknown): void {
   const why = populationProblem(p, world.buildings, tick, tripRefs(traffic));
