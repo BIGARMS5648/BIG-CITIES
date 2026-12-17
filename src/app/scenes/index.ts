@@ -3,3 +3,4 @@ import './terrain';
 import './waterTest';
 import './kitLineup';
 import './game';
+import './roadsDemo';

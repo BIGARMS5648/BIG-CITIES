@@ -1,0 +1,181 @@
+// `roads-demo`: a hand-made world with every kind of road, built with the real road rules (planRoad +
+// commitRoad, planRoundabout + commitRoundabout, the way the sim's commands do) and drawn by RoadLayer.
+// Poses (`?pose=`): default, close (a signalised junction), ramp, bridge, tunnel, roundabout, far.
+// Options: `?ghost=1` previews a valid and an invalid planned road and a bulldoze selection;
+// `?lanes=1` draws the simulation's lane centre lines (lanePoint) as thin lines; `?build=<ms>` builds
+// one street as a delta after start-up and freezes its build animation at that time.
+import { BufferGeometry, Float32BufferAttribute, LineBasicMaterial, LineSegments, MathUtils, Vector3 } from 'three';
+import { LANE_DEBUG_COLOR } from '../../content/palette';
+import { roadTileModels } from '../../content/roadTiles';
+import type { CameraPose } from '../../render/camera';
+import { RENDERER_KITS, Renderer } from '../../render/renderer';
+import { GhostLayer, ghostBulldoze, ghostRoadPlan } from '../../render/world/ghosts';
+import { roadSurfaceY } from '../../render/world/roadPlacements';
+import { RoadLayer } from '../../render/world/roads';
+import { DeltaRecorder } from '../../sim/delta';
+import { commitRoundabout, planBulldoze, planRoundabout } from '../../sim/roads/pieces';
+import { commitRoad, planRoad } from '../../sim/roads/placement';
+import { laneCount, lanePoint } from '../../sim/traffic/lanes';
+import { Ctrl, Dir, MAP_H, Water, opposite, roadKey, tileIdx, type RoadTypeId } from '../../sim/types';
+import { World } from '../../sim/world';
+import { registerScene } from '../scenes';
+import { applyPose } from './terrain';
+
+type XZ = [number, number];
+
+/** Lays a road with the game's rules; throws (naming the road) when they reject it. */
+function lay(w: World, rec: DeltaRecorder, type: RoadTypeId, from: XZ, to: XZ, mode: 'auto' | 'elevated' = 'auto', via?: XZ): void {
+  const plan = planRoad(w, { type, from: tileIdx(...from), to: tileIdx(...to), mode, ...(via ? { via: tileIdx(...via) } : {}) });
+  if (!plan.ok) throw new Error(`roads-demo: ${type} ${from} → ${to}: ${plan.reason}`);
+  commitRoad(w, rec, plan);
+}
+
+function control(w: World, rec: DeltaRecorder, [x, z]: XZ, ctrl: Ctrl): void {
+  const k = roadKey(tileIdx(x, z), 2 * w.height[tileIdx(x, z)]);
+  const p = w.roads.get(k);
+  if (!p) throw new Error(`roads-demo: no junction at ${x},${z}`);
+  rec.setRoad({ ...p, ctrl });
+}
+
+/** The street built as a delta by `?build=`. */
+const BUILD_STREET: [XZ, XZ] = [[100, 116], [112, 116]];
+
+/** The demo world. `withBuildStreet` = false leaves out BUILD_STREET (it is built later as a delta). */
+export function buildRoadsDemoWorld(withBuildStreet = true): World {
+  const w = World.empty();
+  w.owned.fill(1);
+  const rect = (x0: number, z0: number, x1: number, z1: number, f: (i: number) => void) => {
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) f(tileIdx(x, z));
+  };
+  w.height.fill(1);
+  // A terrace east of the grid (level 2) and a higher one beyond it (level 3): one-level steps.
+  rect(130, 96, 160, 112, (i) => (w.height[i] = 2));
+  rect(138, 96, 160, 106, (i) => (w.height[i] = 3));
+  // A river (level 0) running north–south west of the centre.
+  rect(104, 122, 106, MAP_H - 60, (i) => {
+    w.height[i] = 0;
+    w.water[i] = Water.River;
+    w.flow[i] = Dir.S + 1;
+  });
+  // A two-level hill (level 3 on level-1 ground) for the tunnel.
+  rect(134, 130, 140, 140, (i) => (w.height[i] = 3));
+
+  const rec = new DeltaRecorder(w);
+  // Street grid: crossings, tees, bends and dead ends.
+  lay(w, rec, 'street', [100, 100], [124, 100]);
+  lay(w, rec, 'street', [100, 110], [124, 110]);
+  lay(w, rec, 'street', [100, 120], [118, 120]);
+  lay(w, rec, 'street', [100, 100], [100, 120]);
+  lay(w, rec, 'street', [112, 100], [112, 120]);
+  lay(w, rec, 'street', [124, 100], [124, 110]);
+  lay(w, rec, 'street', [106, 110], [106, 114]); // a dead end
+  if (withBuildStreet) lay(w, rec, 'street', ...BUILD_STREET);
+  control(w, rec, [112, 110], Ctrl.Signal);
+  control(w, rec, [112, 100], Ctrl.StopNS);
+  control(w, rec, [100, 110], Ctrl.StopEW);
+  // A one-way pair.
+  lay(w, rec, 'oneway', [116, 100], [116, 110]); // southbound
+  lay(w, rec, 'oneway', [120, 110], [120, 100]); // northbound
+  // Up the terraces: two gentle ramps per step (level 1 → 2 → 3, a two-level climb).
+  lay(w, rec, 'street', [124, 104], [148, 104]);
+  // A cross street right before the step leaves room for one steep ramp only.
+  lay(w, rec, 'street', [128, 106], [128, 110]);
+  lay(w, rec, 'street', [124, 108], [136, 108]);
+  // A highway stretch, bridging the river.
+  lay(w, rec, 'highway', [94, 126], [150, 126]);
+  // A street over the river on a bridge.
+  lay(w, rec, 'street', [96, 134], [114, 134]);
+  // An elevated run over a north–south street.
+  lay(w, rec, 'street', [122, 130], [122, 146]);
+  lay(w, rec, 'street', [114, 138], [130, 138], 'elevated');
+  // A tunnel through the hill.
+  lay(w, rec, 'street', [128, 135], [146, 135]);
+  // A roundabout with four arms.
+  lay(w, rec, 'street', [138, 146], [144, 146]);
+  lay(w, rec, 'street', [148, 146], [154, 146]);
+  lay(w, rec, 'street', [146, 140], [146, 144]);
+  lay(w, rec, 'street', [146, 148], [146, 152]);
+  const ra = planRoundabout(w, tileIdx(146, 146));
+  if (!ra.ok) throw new Error(`roads-demo: roundabout: ${ra.reason}`);
+  commitRoundabout(w, rec, ra);
+  // A dirt road west of the river.
+  lay(w, rec, 'dirt', [94, 140], [101, 150], 'auto', [101, 140]);
+  return w;
+}
+
+const pose = (x: number, z: number, distance: number, yawDeg: number, pitchDeg: number): CameraPose => ({
+  target: new Vector3(x, 0.5, z), distance, yaw: MathUtils.degToRad(yawDeg), pitch: MathUtils.degToRad(pitchDeg),
+});
+
+export const ROADS_DEMO_POSES: Record<string, CameraPose> = {
+  default: pose(123, 124, 78, 20, 48),
+  close: pose(112.5, 110.5, 6, -30, 30),
+  ramp: pose(131, 106, 16, -40, 32),
+  bridge: pose(105.5, 131, 16, 25, 30),
+  tunnel: pose(132, 135.5, 16, -60, 28),
+  roundabout: pose(146.5, 146.5, 13, 20, 42),
+  far: pose(123, 124, 170, 20, 55),
+};
+
+/** The simulation's lane centre lines of every move of every piece, as line segments. */
+function laneLines(w: World): LineSegments {
+  const pos: number[] = [];
+  const STEPS = 10, lift = roadSurfaceY(0) + 0.006;
+  for (const p of w.roads.values()) {
+    for (let e = 0; e < 4; e++) {
+      if (!((p.conn >> e) & 1)) continue;
+      const inDir = opposite(e as Dir);
+      for (let x = 0; x < 4; x++) {
+        if (!((p.exits >> x) & 1) || (x === e && p.conn !== 1 << e)) continue;
+        for (let lane = 0; lane < laneCount(p.type); lane++) {
+          let prev = lanePoint(p, inDir, x as Dir, lane, 0);
+          for (let s = 1; s <= STEPS; s++) {
+            const cur = lanePoint(p, inDir, x as Dir, lane, s / STEPS);
+            pos.push(prev[0], prev[1] + lift, prev[2], cur[0], cur[1] + lift, cur[2]);
+            prev = cur;
+          }
+        }
+      }
+    }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  const lines = new LineSegments(g, new LineBasicMaterial({ color: LANE_DEBUG_COLOR, depthTest: true }));
+  lines.name = 'lanes';
+  return lines;
+}
+
+registerScene('roads-demo', async (ctx, assets) => {
+  const kits = new Set<string>(RENDERER_KITS);
+  for (const id of roadTileModels()) kits.add(id.slice(0, id.indexOf('/')));
+  await assets.load([...kits]);
+  const buildAt = ctx.params.get('build');
+  const world = buildRoadsDemoWorld(buildAt === null);
+  const renderer = new Renderer(ctx.canvas, assets, world, { quality: ctx.quality });
+  const roads = new RoadLayer(world, renderer.assets, renderer.worldMaterial);
+  renderer.addLayer(roads);
+
+  if (buildAt !== null) {
+    const rec = new DeltaRecorder(world);
+    lay(world, rec, 'street', ...BUILD_STREET);
+    renderer.applyDelta(rec.take()!);
+    roads.pauseAt(Number(buildAt) || 0);
+  }
+  if (ctx.params.get('ghost') === '1') {
+    const ghosts = new GhostLayer(renderer.assets);
+    // A street that can be built, a dirt road across the river that cannot, a bulldoze selection.
+    ghostRoadPlan(ghosts, world, planRoad(world, { type: 'street', from: tileIdx(102, 104), to: tileIdx(110, 104), mode: 'auto' }));
+    ghostRoadPlan(ghosts, world, planRoad(world, { type: 'dirt', from: tileIdx(98, 130), to: tileIdx(110, 130), mode: 'auto' }));
+    ghostBulldoze(ghosts, world, planBulldoze(world, 113, 117, 118, 121));
+    ghosts.commit();
+    renderer.addLayer(ghosts);
+  }
+  if (ctx.params.get('lanes') === '1') {
+    const lines = laneLines(world);
+    renderer.addLayer({ object: lines, dispose: () => { lines.geometry.dispose(); (lines.material as LineBasicMaterial).dispose(); } });
+  }
+
+  const home = ROADS_DEMO_POSES.default;
+  applyPose(renderer, world, ROADS_DEMO_POSES[ctx.params.get('pose') ?? 'default'] ?? home);
+  return { renderer, home };
+});
