@@ -131,6 +131,21 @@ describe('road preview looks', () => {
     expect(fail.onTop).toBe(true);
   });
 
+  it('the muted road of a refused plan is neutral (not pink on bridge abutments): the red marks say it is refused', () => {
+    expect(hsl(GHOST_LOOK.bad.tint).s).toBeLessThanOrEqual(0.1);
+  });
+
+  it('a plan refused as a whole (no tile fails: the city cannot pay) is marked red on every tile, lighter than a failing tile', () => {
+    const { deny, fail } = GHOST_LOOK;
+    const h = hue(deny.tint);
+    expect(h > 345 || h < 5).toBe(true);
+    expect(hsl(deny.tint).s).toBeGreaterThanOrEqual(0.9);
+    expect(deny.own).toBe(false);
+    expect(deny.onTop).toBe(true);
+    expect(deny.opacity).toBeLessThan(fail.opacity); // the planned road shows through
+    expect(deny.opacity).toBeGreaterThanOrEqual(0.6); // still red over bright grass, not orange
+  });
+
   it('a bulldoze reads amber; the footprint under a raised road is a dark see-through shadow', () => {
     expect(hue(GHOST_LOOK.remove.tint)).toBeGreaterThan(35);
     expect(hue(GHOST_LOOK.remove.tint)).toBeLessThan(55);

@@ -1,11 +1,12 @@
 // The roundabout tool: the 3×3 roundabout follows the pointer (its centre on the hovered tile),
 // planned with planRoundabout on the mirror world — in the ok preview when it fits and is affordable,
-// muted when the city cannot pay for it, its nine tiles marked refused when it does not fit.
+// muted with its nine tiles marked refused when the city cannot pay for it, and just the nine marked
+// tiles (opaque) when it does not fit.
 // A click sends `place` with ROUNDABOUT_DEF.
 import { ROUNDABOUT_DEF } from '../content/roads';
 import { TOOL_CURSORS, TOOL_SFX, cursorCss } from '../content/tools';
-import type { GhostLayer } from '../render/world/ghosts';
-import { planPlacements, roadSurfaceY } from '../render/world/roadPlacements';
+import { markY, type GhostLayer } from '../render/world/ghosts';
+import { planPlacements } from '../render/world/roadPlacements';
 import { planRoundabout, type RoundaboutPlan } from '../sim/roads/pieces';
 import { Dir, MAP_H, MAP_W, tileIdx } from '../sim/types';
 import type { ToolHint } from '../ui/model';
@@ -68,18 +69,21 @@ export class RoundaboutTool implements Tool {
   drawGhost(g: GhostLayer): void {
     const { hover: h, plan } = this;
     if (!h || !plan) return;
-    if (plan.ok) {
-      const tint = plan.cost > this.ctx.funds() ? 'bad' : 'ok';
-      for (const { placements } of planPlacements(this.ctx.world, plan.pieces, { roundaboutCentre: plan.centre }))
-        for (const p of placements) g.add(p, tint);
-      return;
-    }
-    // Refused: the 3×3 it would take, marked, on the ground of each tile.
     const w = this.ctx.world;
+    const dear = plan.ok && plan.cost > this.ctx.funds();
+    if (plan.ok)
+      for (const { placements } of planPlacements(w, plan.pieces, { roundaboutCentre: plan.centre }))
+        for (const p of placements) g.add(p, dear ? 'bad' : 'ok');
+    if (plan.ok && !dear) return;
+    // Refused, or too dear: the 3×3 it would take, marked on each tile at its ground (a ring that fits
+    // lies on it) or over a road above: 'fail' where it does not fit, the lighter 'deny' over the muted
+    // ring when the city cannot pay for it.
     for (let dz = -1; dz <= 1; dz++)
       for (let dx = -1; dx <= 1; dx++) {
         const x = h.x + dx, z = h.z + dz;
-        if (x >= 0 && z >= 0 && x < MAP_W && z < MAP_H) g.addTile(x, z, roadSurfaceY(2 * w.height[tileIdx(x, z)]), 'fail');
+        if (x < 0 || z < 0 || x >= MAP_W || z >= MAP_H) continue;
+        const idx = tileIdx(x, z);
+        g.addTile(x, z, markY(w, idx, 2 * w.height[idx]), plan.ok ? 'deny' : 'fail');
       }
   }
 

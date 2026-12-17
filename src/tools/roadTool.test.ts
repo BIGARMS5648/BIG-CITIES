@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GhostLayer, ghostRoadPlan } from '../render/world/ghosts';
+import { GhostLayer, ghostRoadPlan, type GhostTint } from '../render/world/ghosts';
 import { planPlacements } from '../render/world/roadPlacements';
 import { fakeAssets } from '../render/world/testAssets';
 import { planRoad } from '../sim/roads/placement';
@@ -9,7 +9,7 @@ import { abort, down, drag, hover, keyDown, keyUp, leave, toolRig, up } from './
 
 const flat = () => testWorld('..........\n..........\n..........\n..........');
 /** Shown previews per style: none, then the given ones. */
-const shows = (n: Partial<Record<'ok' | 'bad' | 'fail' | 'remove' | 'under', number>>) => ({ ok: 0, bad: 0, fail: 0, remove: 0, under: 0, ...n });
+const shows = (n: Partial<Record<GhostTint, number>>) => ({ ok: 0, bad: 0, fail: 0, deny: 0, remove: 0, under: 0, ...n });
 
 describe('road tool: hover and drag', () => {
   it('hovering highlights the tile under the pointer and says how to start', () => {
@@ -105,7 +105,7 @@ describe('road tool: hover and drag', () => {
     expect(r.tools.hint.value?.textKey).toBe('hint.road.start');
   });
 
-  it('a plan that costs more than the balance is muted with err.noMoney and its cost, and is not sent', () => {
+  it('a plan that costs more than the balance is muted and marked red on every tile, with err.noMoney and its cost, and is not sent', () => {
     const m = flat();
     const r = toolRig(m, { money: 100 });
     r.tools.select('road.street');
@@ -113,7 +113,8 @@ describe('road tool: hover and drag', () => {
     r.tools.pointer(drag(r.at(5, 0)));
     r.tools.update();
     expect(r.tools.hint.value).toEqual({ textKey: 'err.noMoney', cost: 180, ok: false });
-    expect(r.ghosts.counts()).toMatchObject({ ok: 0, fail: 0 }); // every tile could be built: no marker
+    // Every tile could be built, so none is a failing tile; the plan as a whole is refused: red on all six.
+    expect(r.ghosts.counts()).toMatchObject({ ok: 0, fail: 0, deny: 6 });
     expect(r.ghosts.counts().bad).toBeGreaterThan(0);
     r.tools.pointer(up(r.at(5, 0)));
     expect(r.sent).toEqual([]);

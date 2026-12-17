@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { ROUNDABOUT_DEF } from '../content/roads';
 import { controlPlacements, planPlacements, roadPlacements, type RoadPlacement } from '../render/world/roadPlacements';
+import type { GhostTint } from '../render/world/ghosts';
 import { RESERVED_ROUNDABOUT } from '../sim/roads/network';
 import { planRoundabout } from '../sim/roads/pieces';
 import { testWorld, type TestMap } from '../sim/roads/testWorld';
@@ -11,7 +12,7 @@ import { down, drag, hover, leave, toolRig, up, type ToolRig } from './testTools
 
 const flat = () => testWorld('.........\n.........\n.........\n.........\n.........');
 /** Shown previews per style: none, then the given ones. */
-const shows = (n: Partial<Record<'ok' | 'bad' | 'fail' | 'remove' | 'under', number>>) => ({ ok: 0, bad: 0, fail: 0, remove: 0, under: 0, ...n });
+const shows = (n: Partial<Record<GhostTint, number>>) => ({ ok: 0, bad: 0, fail: 0, deny: 0, remove: 0, under: 0, ...n });
 const placements = (m: TestMap, pieces: RoadPiece[], centre?: number) =>
   planPlacements(m.w, pieces, centre === undefined ? {} : { roundaboutCentre: centre }).reduce((n, p) => n + p.placements.length, 0);
 const click = (r: ToolRig, x: number, z: number) => {
@@ -181,7 +182,7 @@ describe('roundabout tool', () => {
     expect(r.sounds).toEqual(['build.denied']);
   });
 
-  it('a roundabout the city cannot pay for is muted with err.noMoney and its cost', () => {
+  it('a roundabout the city cannot pay for is muted and marked red on its nine tiles, with err.noMoney and its cost', () => {
     const m = flat();
     const r = toolRig(m, { money: 50 });
     r.tools.select('road.roundabout');
@@ -189,7 +190,10 @@ describe('roundabout tool', () => {
     r.tools.update();
     const plan = planRoundabout(m.w, m.idx(4, 2));
     expect(r.tools.hint.value).toEqual({ textKey: 'err.noMoney', cost: plan.cost, ok: false });
-    expect(r.ghosts.counts()).toEqual(shows({ bad: placements(m, plan.pieces, plan.centre) }));
+    expect(r.ghosts.counts()).toEqual(shows({ bad: placements(m, plan.pieces, plan.centre), deny: 9 }));
+    expect(r.ghosts.shown('deny').map((p) => [p.x - 0.5 - m.x0, p.z - 0.5 - m.z0])).toEqual([
+      [3, 1], [4, 1], [5, 1], [3, 2], [4, 2], [5, 2], [3, 3], [4, 3], [5, 3],
+    ]);
   });
 });
 

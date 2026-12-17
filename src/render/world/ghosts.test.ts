@@ -36,9 +36,10 @@ describe('GhostLayer', () => {
       expect(m.emissiveIntensity).toBe(look.glow);
       expect(m.vertexColors).toBe(look.own); // the models' own colours (lane lines, kerbs, dirt) show through
     }
-    // The failing-tile markers draw after (over) every other preview.
+    // The refusal marks (a failing tile, a plan refused as a whole) draw after (over) every other preview.
     const order = (t: GhostTint) => batches(g).find((b) => b.name === `road-ghost-${t}`)!.renderOrder;
-    for (const t of TINTS) if (t !== 'fail') expect(order('fail')).toBeGreaterThan(order(t));
+    for (const mark of ['fail', 'deny'] as const)
+      for (const t of TINTS) if (t !== 'fail' && t !== 'deny') expect(order(mark)).toBeGreaterThan(order(t));
     g.dispose();
   });
 
@@ -50,11 +51,11 @@ describe('GhostLayer', () => {
     g.addTile(4, 5, 0.5, 'remove');
     expect(count(g, 'ok')).toBe(0); // nothing shows before commit
     g.commit();
-    expect(g.counts()).toEqual({ ok: 1, bad: 1, fail: 0, remove: 1, under: 0 });
+    expect(g.counts()).toEqual({ ok: 1, bad: 1, fail: 0, deny: 0, remove: 1, under: 0 });
     expect(g.shown('remove')).toEqual([{ id: GHOST_TILE_MODEL, x: 4.5, y: 0.5 - ROAD_LOOK.surface, z: 5.5, rotY: 0, scale: 1 }]);
     g.add(p, 'ok');
     g.commit(); // replaces, does not accumulate
-    expect(g.counts()).toEqual({ ok: 1, bad: 0, fail: 0, remove: 0, under: 0 });
+    expect(g.counts()).toEqual({ ok: 1, bad: 0, fail: 0, deny: 0, remove: 0, under: 0 });
     expect(g.shown('ok')).toEqual([p]);
     g.clear();
     g.commit();
@@ -73,7 +74,7 @@ describe('ghostRoadPlan / ghostBulldoze', () => {
     g.commit();
     const want = planPlacements(m.w, plan.pieces).flatMap((x) => x.placements);
     expect(g.shown('ok')).toEqual(want);
-    expect(g.counts()).toMatchObject({ bad: 0, fail: 0, under: 0 });
+    expect(g.counts()).toMatchObject({ bad: 0, fail: 0, deny: 0, under: 0 });
     g.dispose();
   });
 
@@ -133,8 +134,31 @@ describe('ghostRoadPlan / ghostBulldoze', () => {
     expect(count(g, 'ok')).toBe(0);
     expect(count(g, 'bad')).toBe(count(usual, 'ok') + count(usual, 'bad'));
     expect(g.shown('fail')).toEqual(usual.shown('fail'));
+    expect(count(g, 'deny')).toBe(0); // its failing tiles say where it fails: no whole-plan mark
     g.dispose();
     usual.dispose();
+  });
+
+  test('a plan that will not be built though no tile fails (the city cannot pay) is marked red on every tile', () => {
+    const m = testWorld('..........');
+    const plan = planRoad(m.w, { type: 'street', from: m.idx(0, 0), to: m.idx(9, 0), mode: 'elevated' });
+    expect(plan.ok && plan.tiles.every((t) => t.valid)).toBe(true);
+    const g = new GhostLayer(fakeAssets());
+    ghostRoadPlan(g, m.w, plan, 'bad'); // as the road tool draws a plan the city cannot pay for
+    g.commit();
+    expect(count(g, 'ok')).toBe(0);
+    expect(count(g, 'bad')).toBe(planPlacements(m.w, plan.pieces).flatMap((x) => x.placements).length);
+    expect(count(g, 'fail')).toBe(0);
+    const deny = g.shown('deny');
+    expect(deny.map((p) => [p.x - 0.5, p.z - 0.5])).toEqual(plan.pieces.map((p) => [p.idx % 240, Math.floor(p.idx / 240)]));
+    deny.forEach((p, i) => expect(slabY(p)).toBeCloseTo(failMarkY(m.w, plan.pieces[i]), 9)); // on a ramp's top, on a raised deck
+    // The same plan when it can be built carries none.
+    const ok = new GhostLayer(fakeAssets());
+    ghostRoadPlan(ok, m.w, plan);
+    ok.commit();
+    expect(count(ok, 'deny')).toBe(0);
+    g.dispose();
+    ok.dispose();
   });
 
   test('a failing-tile marker sits on the highest road surface of its tile: the planned piece or one already there', () => {

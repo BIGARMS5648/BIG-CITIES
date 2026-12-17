@@ -18,7 +18,7 @@ import { PlacementBatch } from './placementBatch';
 import { roadGeometry } from './roadModels';
 import { planPlacements, roadPlacements, roadSurfaceY, type RoadPlacement } from './roadPlacements';
 
-/** Preview styles (GHOST_LOOK): ok, bad (will not be built), fail (a failing tile), remove (bulldoze), under (footprint). */
+/** Preview styles (GHOST_LOOK): ok, bad (will not be built), fail (a failing tile), deny (refused as a whole), remove (bulldoze), under (footprint). */
 export type GhostTint = keyof typeof GHOST_LOOK;
 const TINTS = Object.keys(GHOST_LOOK) as GhostTint[];
 
@@ -161,15 +161,18 @@ function floorY(w: World, idx: number): number {
  * 'fail' marker on them, and under every raised piece its footprint ('under') on the ground or the
  * water, so the height reads as the gap. The road tool passes 'bad' for a plan that will not be built
  * (refused, or too dear): all of it is muted, and the markers stand out on the tiles that make it fail.
+ * A plan muted that way with no failing tile (the city cannot pay for it) is refused as a whole: every
+ * tile gets the lighter 'deny' mark, so it never reads as a plain faint road.
  */
 export function ghostRoadPlan(g: GhostLayer, w: World, plan: RoadPlan, rest: GhostTint = 'ok'): void {
   const valid = new Map(plan.tiles.map((t) => [roadKey(t.idx, t.q), t.valid]));
+  const whole = rest === 'bad' && plan.tiles.every((t) => t.valid);
   for (const { piece, placements } of planPlacements(w, plannedPieces(w, plan))) {
     const ok = valid.get(roadKey(piece.idx, piece.q)) ?? true;
     for (const p of placements) g.add(p, ok ? rest : 'bad');
     const x = tileX(piece.idx), z = tileZ(piece.idx);
     if (pieceKind(w, piece) === 'bridge') g.addTile(x, z, floorY(w, piece.idx), 'under');
-    if (!ok) g.addTile(x, z, failMarkY(w, piece), 'fail');
+    if (!ok || whole) g.addTile(x, z, failMarkY(w, piece), ok ? 'deny' : 'fail');
   }
 }
 

@@ -222,17 +222,22 @@ export const GROUND_LOOK = {
  *   type reads as it will once built (street and highway differ on screen about as much as the built
  *   roads do: fix round 1 of task 12B), its glow a small fraction of the bloom threshold (a white glow
  *   bloomed into a blob).
- * - bad: a road that will not be built (refused, or too dear): its own colours, muted and faint.
+ * - bad: the road of a plan that will not be built (refused, or too dear): its own colours, muted,
+ *   faint and neutral (the red marks below say it is refused; a pink tint showed on bridge fill).
  * - fail: the tiles that make a plan fail, and single refused tiles: an opaque red slab over all
  *   previews (red, because it no longer blends with the ground; see the look rounds of task 12B).
+ * - deny: a plan refused as a whole though none of its tiles fails (the city cannot pay for it): the
+ *   same red on every tile, see-through enough for the planned road to show (fix round 2 of task 12B:
+ *   a muted plan alone read as no refusal at all).
  * - remove: what a bulldoze removes, a flat amber.
  * - under: the footprint on the ground or the water under the raised pieces of a plan (its height
  *   reads as the gap): a dark, see-through shadow.
  */
 export const GHOST_LOOK = {
   ok: { tint: 0xe0ebff, glow: 0.05, opacity: 0.9, own: true, onTop: false },
-  bad: { tint: 0xf2b8b8, glow: 0.02, opacity: 0.42, own: true, onTop: false },
+  bad: { tint: 0xd6d6d6, glow: 0.02, opacity: 0.42, own: true, onTop: false },
   fail: { tint: 0xe8001c, glow: 0.35, opacity: 1, own: false, onTop: true },
+  deny: { tint: 0xe8001c, glow: 0.35, opacity: 0.75, own: false, onTop: true },
   remove: { tint: 0xffc030, glow: 0.3, opacity: 0.6, own: false, onTop: false },
   under: { tint: 0x0d141c, glow: 0, opacity: 0.38, own: false, onTop: false },
 } as const;
