@@ -10,6 +10,7 @@ import { ACTION_IDS, AUTOSAVE_CHOICES, BUSES, CAMERA_KEYS, DEFAULT_KEYS, QUALITI
 import { bindingOf, findConflict, keyCaps, keyLabel, rebind, type Conflict } from '../keys';
 import { useUi } from '../state';
 import { Segmented, SettingRow } from './Fields';
+import { useScrollEdges } from '../hud/scroll';
 
 export type SettingsTab = 'graphics' | 'sound' | 'game' | 'controls';
 type Tab = SettingsTab;
@@ -177,13 +178,14 @@ function Controls() {
 
 /** Settings dialog: graphics, sound (five buses), game, controls (rebinding with conflict checks). */
 export function SettingsModal({ onClose }: { onClose: () => void }) {
+  const scroll = useScrollEdges();
   const { game, ui } = useUi();
   const tab = ui.settingsTab.value;
   const setTab = (v: Tab) => (ui.settingsTab.value = v);
   return (
     <Modal open title={t('set.title')} onClose={onClose} class="hud-modal hud-modal--settings">
       <Segmented class="hud-modal__tabs" label={t('set.title')} value={tab} onChange={setTab} choices={TABS.map((x) => ({ value: x.id, label: t(x.label) }))} />
-      <div class="hud-modal__scroll hud-settings" data-scroll="settings">
+      <div class="hud-modal__scroll hud-scroll hud-settings" data-scroll="settings" ref={scroll}>
         {tab === 'graphics' ? <Graphics /> : tab === 'sound' ? <Sound /> : tab === 'game' ? <GameTab /> : <Controls />}
       </div>
       {tab === 'controls' && (

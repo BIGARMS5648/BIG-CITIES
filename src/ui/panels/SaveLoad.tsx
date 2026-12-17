@@ -9,6 +9,7 @@ import { previewUrl } from '../screens/mapPreview';
 import { say, useUi } from '../state';
 import { realTimeLabel, saveErrorKey } from '../view';
 import { Segmented, TextField } from './Fields';
+import { useScrollEdges } from '../hud/scroll';
 
 /** The save's picture: its own thumbnail, else its map preview, else an icon tile. */
 function SaveThumb({ s }: { s: SaveSlotView }) {
@@ -30,6 +31,7 @@ type Confirm = { slot: string; what: 'delete' | 'overwrite' } | null;
 
 /** Save and load dialog. While playing it opens on "save"; from the main menu only "load" exists. */
 export function SaveLoadModal({ onClose }: { onClose: () => void }) {
+  const scroll = useScrollEdges();
   const { game, ui } = useUi();
   const playing = game.phase.value === 'playing';
   const mode = playing ? ui.savesMode.value : 'load';
@@ -131,7 +133,7 @@ export function SaveLoadModal({ onClose }: { onClose: () => void }) {
           </Button>
         </form>
       )}
-      <div class="hud-modal__scroll" data-scroll="saves">
+      <div class="hud-modal__scroll hud-scroll" data-scroll="saves" ref={scroll}>
         {saves === null ? null : saves.length === 0 ? <p class="hud-note hud-empty">{t('save.empty')}</p> : <ul class="hud-saves">{saves.map(row)}</ul>}
       </div>
       <div class="hud-modal__foot">

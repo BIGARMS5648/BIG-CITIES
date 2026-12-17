@@ -1,6 +1,7 @@
 import credits from '../../../assets-src/credits.json';
 import { t } from '../../content/i18n';
 import { Modal } from '../kit/Modal';
+import { useScrollEdges } from '../hud/scroll';
 
 interface Entry { id: string; title: string; author: string; source: string; license: string }
 interface Group { author: string; license: string; entries: Entry[] }
@@ -20,10 +21,11 @@ const GROUPS = creditGroups((credits as { entries: Entry[] }).entries);
 
 /** Who made the art, sound and fonts, from assets-src/credits.json (the same ledger as CREDITS.md). */
 export function CreditsModal({ onClose }: { onClose: () => void }) {
+  const scroll = useScrollEdges();
   return (
     <Modal open title={t('credits.title')} onClose={onClose} class="hud-modal hud-modal--credits">
       <p class="hud-note">{t('credits.intro')}</p>
-      <div class="hud-modal__scroll" data-scroll="credits">
+      <div class="hud-modal__scroll hud-scroll" data-scroll="credits" ref={scroll}>
         <ul class="hud-credits">
           {GROUPS.map((g) => (
             <li key={`${g.author}|${g.license}`} class="hud-credit">

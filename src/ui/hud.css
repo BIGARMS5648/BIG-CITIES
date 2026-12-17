@@ -279,3 +279,37 @@
   left: 50%;
   transform: translateX(-50%);
 }
+
+/* ---------- scrolling regions (see hud/scroll.ts) ---------- */
+/* A thin scrollbar while the region can scroll, and a soft fade on each edge that has more content.
+   The fade spares the scrollbar strip on the right. */
+.hud-scroll {
+  --fade: calc(28 * var(--u));
+  --bar: 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(38 43 58 / 0.4) transparent;
+}
+.hud-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.hud-scroll::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: rgb(38 43 58 / 0.4);
+}
+.hud-scroll[data-more='end'] {
+  --mask: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
+}
+.hud-scroll[data-more='start'] {
+  --mask: linear-gradient(to top, #000 calc(100% - var(--fade)), transparent);
+}
+.hud-scroll[data-more='both'] {
+  --mask: linear-gradient(to bottom, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent);
+}
+.hud-scroll[data-more='end'],
+.hud-scroll[data-more='start'],
+.hud-scroll[data-more='both'] {
+  mask:
+    var(--mask) left top / calc(100% - var(--bar)) 100% no-repeat,
+    linear-gradient(#000, #000) right top / var(--bar) 100% no-repeat;
+}

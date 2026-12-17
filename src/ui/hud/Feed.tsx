@@ -6,6 +6,7 @@ import type { FeedLevel } from '../model';
 import { useUi } from '../state';
 import { clockLabel, groupFeed } from '../view';
 import { Icon } from './Icon';
+import { useScrollEdges } from './scroll';
 
 /** Rows the feed keeps on screen; older news scrolls. */
 export const FEED_ROWS = 8;
@@ -19,6 +20,7 @@ const LEVEL_ICON: Record<FeedLevel, string> = {
 
 /** Notifications, newest first; repeats fold into one row with a count; rows about a place jump there. */
 export function Feed() {
+  const scroll = useScrollEdges();
   const { game } = useUi();
   const groups = groupFeed(game.feed.value, FEED_ROWS);
   return (
@@ -27,7 +29,7 @@ export function Feed() {
       {groups.length === 0 ? (
         <p class="hud-feed__empty">{t('hud.feed.empty')}</p>
       ) : (
-        <ol class="hud-feed__list" data-scroll="feed" aria-live="polite">
+        <ol class="hud-feed__list hud-scroll" data-scroll="feed" ref={scroll} aria-live="polite">
           {groups.map(({ item, count }) => (
             <li key={item.id} class={cx('hud-feed__item', `is-${item.level}`)}>
               <span class={`hud-badge hud-badge--${item.level}`} aria-hidden="true">
