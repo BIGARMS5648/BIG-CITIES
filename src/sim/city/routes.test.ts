@@ -1,6 +1,7 @@
 // The route memo (routes.ts) must be a pure memo: whatever it returns equals a fresh free-flow search
 // on the current graph, after any sequence of road edits (17A ruling, Q2). The property test mixes
-// several edits between reads, reads only some entries in between, and checks every live entry.
+// several edits between reads, reads only some entries in between (each answer checked), and checks
+// every live entry.
 import { describe, expect, test } from 'vitest';
 import { DeltaRecorder } from '../delta';
 import { Rng } from '../rng';
@@ -12,6 +13,7 @@ import { blockGrid, emptyWorld } from '../traffic/testScenarios';
 import { roadKey, tileIdx, type RoadTypeId } from '../types';
 import type { World } from '../world';
 import { RouteCache } from './routes';
+import { ROUTES } from '../../content/population';
 
 const X0 = 100, Z0 = 100, SPAN = 36;
 
@@ -119,6 +121,54 @@ describe('route memo', () => {
     expect(cache.searches).toBe(2);
   });
 
+  test('the dropped area reaches the last column of the searched area (the changed tiles\' box is clipped to it)', () => {
+    const w = emptyWorld();
+    const lay = (x0: number, z0: number, x1: number, z1: number) => {
+      const plan = planRoad(w, { type: 'street', from: tileIdx(x0, z0), to: tileIdx(x1, z1), mode: 'auto' }, { ignoreOwnership: true, free: true });
+      expect(plan.ok).toBe(true);
+      return plan;
+    };
+    commitRoad(w, new DeltaRecorder(w), lay(X0, Z0, X0 + 12, Z0));
+    const g = new RoadGraph(w);
+    const cache = new RouteCache(g);
+    const a = roadKey(tileIdx(X0, Z0), 0), b = roadKey(tileIdx(X0 + 12, Z0), 0);
+    cache.get(a, b);
+    // A street on the next row starting two columns past the end: kept.
+    cache.roadsChanged(edit(w, g, (rec) => commitRoad(w, rec, lay(X0 + 14, Z0 + 1, X0 + 18, Z0 + 1))));
+    cache.get(a, b);
+    expect(cache.searches).toBe(1);
+    // Extended to the column diagonally beside the end (not joined to it): its box covers the end tile.
+    cache.roadsChanged(edit(w, g, (rec) => commitRoad(w, rec, lay(X0 + 13, Z0 + 1, X0 + 14, Z0 + 1))));
+    cache.get(a, b);
+    expect(cache.searches).toBe(2);
+  });
+
+  test('more changes than the log holds between asks: the full check keeps and drops the same entries', () => {
+    const w = emptyWorld();
+    blockGrid(w, X0, Z0, 6, 6);
+    blockGrid(w, X0, Z0 + 60, 2, 6);
+    const g = new RoadGraph(w);
+    const cache = new RouteCache(g);
+    const k = (x: number, z: number) => roadKey(tileIdx(X0 + x, Z0 + z), 0);
+    const near: [number, number] = [k(0, 1), k(6, 5)], cut: [number, number] = [k(24, 1), k(30, 5)];
+    cache.get(...near);
+    cache.get(...cut);
+    // Plain tiles of the far grid, bulldozed one per change.
+    const far: [number, number][] = [];
+    for (const z of [60, 66, 72]) for (let x = 1; x <= 11; x++) if (x !== 6) far.push([x, z]);
+    for (const x of [0, 6, 12]) for (let z = 61; z <= 71; z++) if (z !== 66) far.push([x, z]);
+    const n = ROUTES.changeLogMax + 8;
+    expect(far.length).toBeGreaterThanOrEqual(n);
+    for (let i = 0; i < n; i++) {
+      // One change in the middle cuts the second route's street.
+      const [x, z] = i === 17 ? [24, 3] : far[i];
+      cache.roadsChanged(edit(w, g, (rec) => bulldozeRect(w, rec, X0 + x, Z0 + z, X0 + x, Z0 + z)));
+    }
+    for (const [a, b] of [near, cut]) expect(Array.from(cache.get(a, b)!.path)).toEqual(findPath(g, a, b, { vehicle: 'car' }));
+    expect(cache.searches).toBe(3); // the near route kept, the cut one searched again
+    expect(cache.dropped).toBe(1);
+  });
+
   test('a graph rebuilt behind its back (version moved) clears the memo', () => {
     const w = emptyWorld();
     blockGrid(w, X0, Z0, 2, 6);
@@ -166,11 +216,13 @@ describe('route memo', () => {
         const p: [number, number] = [keys[rng.int(keys.length)], keys[rng.int(keys.length)]];
         if (p[0] !== p[1]) pairs.push(p);
       }
+      // What the memo answers (checked against the changes since it was last asked) equals a fresh search.
       for (const [a, b] of pairs) {
         if (rng.next() < 0.5) continue;
-        cache.get(a, b);
+        const r = cache.get(a, b);
+        expect(r === null ? null : Array.from(r.path), `round ${round}: asked ${a} → ${b}`).toEqual(findPath(g, a, b, { vehicle: 'car' }));
       }
-      // Every live entry equals a fresh search now.
+      // Every live entry equals a fresh search now (after checking the whole memo).
       for (const [from, to, path] of cache.entries()) {
         const fresh = findPath(g, from, to, { vehicle: 'car' });
         expect(path === null ? null : Array.from(path), `round ${round}: ${from} → ${to}`).toEqual(fresh);
