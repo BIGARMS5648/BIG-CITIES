@@ -5,7 +5,7 @@ import type { Rng } from '../sim/rng';
 
 export type VehicleKind = 'car' | 'truck' | 'service';
 /** Why a trip is made (set by the trip system; the vehicle simulation only carries it). */
-export const TRIP_PURPOSES = ['work', 'home', 'shop', 'school', 'leisure', 'freight', 'service', 'visit', 'debug'] as const;
+export const TRIP_PURPOSES = ['work', 'home', 'shop', 'school', 'leisure', 'freight', 'service', 'visit', 'debug', 'move-in', 'move-out'] as const;
 export type TripPurpose = (typeof TRIP_PURPOSES)[number];
 
 export interface VehicleDef {

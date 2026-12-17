@@ -15,7 +15,12 @@ export interface TripSpec {
   origin: number;
   dest: number;
   /** Optional precomputed route (roadKeys from `from` to `to`); used when still legal, else searched again. */
-  path?: readonly number[];
+  path?: ArrayLike<number>;
+  /**
+   * The trip system's handle (a trip id, ≥ 0), carried unchanged to the arrival, failure or removal
+   * and saved with the vehicle. Absent for trips nobody waits for.
+   */
+  ref?: number;
 }
 
 export interface VehicleInfo {

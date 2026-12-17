@@ -75,8 +75,11 @@ function checkTrip(t: unknown): TripSpec {
   const int = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v);
   if (!int(r.from) || !int(r.to) || !int(r.model) || !int(r.origin) || !int(r.dest)) bad('trip');
   if (typeof r.kind !== 'string' || !Object.hasOwn(KIND_INDEX, r.kind) || !(TRIP_PURPOSES as readonly unknown[]).includes(r.purpose)) bad('trip');
-  return { from: r.from as number, to: r.to as number, kind: r.kind as TripSpec['kind'], model: r.model as number,
+  if (r.ref !== undefined && (!int(r.ref) || (r.ref as number) < 0)) bad('trip');
+  const out: TripSpec = { from: r.from as number, to: r.to as number, kind: r.kind as TripSpec['kind'], model: r.model as number,
     purpose: r.purpose as TripSpec['purpose'], origin: r.origin as number, dest: r.dest as number };
+  if (r.ref !== undefined) out.ref = r.ref as number;
+  return out;
 }
 
 /** Restores a saveTraffic() state (null/undefined: no vehicles). Throws on malformed data. */
@@ -187,6 +190,7 @@ class Fnv {
   }
   trip(t: TripSpec): void {
     this.num(t.from); this.num(t.to); this.str(t.kind); this.num(t.model); this.str(t.purpose); this.num(t.origin); this.num(t.dest);
+    this.num(t.ref ?? -1);
   }
   trips(ts: readonly TripSpec[]): void {
     this.num(ts.length);

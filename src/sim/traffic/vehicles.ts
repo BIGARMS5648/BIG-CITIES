@@ -63,7 +63,7 @@ export class Traffic extends TrafficCore {
     if (g.slot(trip.from) < 0 || g.slot(trip.to) < 0) return SPAWN_NO_ROUTE;
     if (trip.from === trip.to) { this.pendingArrived.push(trip); return SPAWN_ARRIVED; }
     const opts = { vehicle: trip.kind, congestion: this.cong.values };
-    let path: readonly number[] | null = null;
+    let path: ArrayLike<number> | null = null;
     const p = trip.path;
     if (p && p.length >= 2 && p[0] === trip.from && p[p.length - 1] === trip.to && pathCost(g, p, opts) !== Infinity) path = p;
     if (!path) {
