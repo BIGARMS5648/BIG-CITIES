@@ -17,6 +17,8 @@ export interface GradeBand {
 }
 
 const WATER_BAND: GradeBand = { hue: [194, 232], fade: 10, shift: 4, sat: 2.0, val: 0.78 };
+/** road-block-kit's olive grass (the verges of the dirt paths, hue ≈ 79) → the terrain's grass green. */
+const VERGE_BAND: GradeBand = { hue: [72, 86], fade: 8, shift: 29, sat: 1.12, val: 0.92 };
 
 export const PALETTE_GRADE: Partial<Record<string, readonly GradeBand[]>> = {
   'nature-kit': [
@@ -26,8 +28,8 @@ export const PALETTE_GRADE: Partial<Record<string, readonly GradeBand[]>> = {
     { hue: [8, 32], fade: 8, shift: 6, sat: 0.62, val: 0.8 },
     WATER_BAND,
   ],
-  // Only its water tile (and the water strips of the coast pieces) fall in a band here.
-  'road-block-kit': [WATER_BAND],
+  // Its water tile (and the water strips of the coast pieces), and its grass (the dirt-path verges).
+  'road-block-kit': [WATER_BAND, VERGE_BAND],
 };
 
 /**

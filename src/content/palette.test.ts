@@ -51,6 +51,19 @@ describe('gradeColor', () => {
   });
 });
 
+describe('road-block-kit verge band', () => {
+  const lin = (c: number) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : Math.pow((c / 255 + 0.055) / 1.055, 2.4));
+  const srgb = (c: number) => Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055));
+  const grade = (rgb: number[]) => gradeColor('road-block-kit', lin(rgb[0]), lin(rgb[1]), lin(rgb[2])).map(srgb);
+  it('turns the olive grass of the dirt paths into the terrain grass green (rgb(112,178,92) ± 14)', () => {
+    const out = grade([169, 195, 111]);
+    [112, 178, 92].forEach((t, k) => expect(Math.abs(out[k] - t), `channel ${k}: ${out}`).toBeLessThanOrEqual(14));
+  });
+  it('leaves the kit\'s other colours alone: path dirt, coast sand, bridge stone', () => {
+    for (const c of [[195, 132, 106], [243, 226, 175], [212, 196, 179]]) expect(grade(c)).toEqual(c);
+  });
+});
+
 describe('gradeLinearArray', () => {
   it('grades an RGB array in place, like gradeColor', () => {
     const a = new Float32Array([0.025, 0.687, 0.479, 0.4, 0.4, 0.4]);
