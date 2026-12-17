@@ -252,6 +252,7 @@ export class Renderer {
     this.view.updateProjectionMatrix();
     this.camera.apply(this.view);
     this.lighting.update(this.camera.view, this.view);
+    this.nature.update(this.view.position);
   }
 
   render(): void {

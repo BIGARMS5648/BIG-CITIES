@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GROUND_LOOK } from '../../content/palette';
 import { Feature, Ground, LEVEL_H, MAP_W } from '../../sim/types';
 import { World } from '../../sim/world';
-import { featurePlacement } from './nature';
+import { featurePlacement, lodWeight, NATURE_LOD, natureLod } from './nature';
 
 describe('featurePlacement', () => {
   it('stands the model on the ground by its lowest point', () => {
@@ -41,5 +41,35 @@ describe('featurePlacement', () => {
     const g = World.empty();
     g.feature[5] = Feature.Rock;
     expect(featurePlacement(g, 5)).not.toBeNull();
+  });
+});
+
+describe('nature distance thinning', () => {
+  it('keeps all, then half (×1.2), then a quarter (×1.45) of the props', () => {
+    expect(natureLod(0)).toEqual({ keep: 1, grow: 1 });
+    expect(natureLod(NATURE_LOD.full)).toEqual({ keep: 1, grow: 1 });
+    expect(natureLod(NATURE_LOD.half).keep).toBeCloseTo(0.5, 6);
+    expect(natureLod(NATURE_LOD.half).grow).toBeCloseTo(1.2, 6);
+    expect(natureLod(NATURE_LOD.quarter).keep).toBeCloseTo(0.25, 6);
+    expect(natureLod(1e4).grow).toBeCloseTo(1.45, 6);
+  });
+
+  it('changes smoothly with distance, so no prop pops in or out while zooming', () => {
+    const ranks = Array.from({ length: 400 }, (_, k) => (k + 0.5) / 400);
+    let prev = ranks.map(() => 1);
+    for (let d = 0; d <= 260; d += 0.5) {
+      const { keep, grow } = natureLod(d);
+      const size = ranks.map((r) => lodWeight(r, keep) * grow);
+      // Half a unit of zoom never changes any prop's size by more than a few percent of a tree.
+      for (let k = 0; k < ranks.length; k++) expect(Math.abs(size[k] - prev[k])).toBeLessThan(0.06);
+      prev = size;
+    }
+  });
+
+  it('nests the kept sets: a prop kept at a share is kept at every larger share', () => {
+    for (const r of [0.1, 0.2, 0.3, 0.45, 0.6, 0.9])
+      for (const keep of [0.25, 0.3, 0.5, 0.7, 1])
+        if (lodWeight(r, keep) > 0) for (const more of [keep * 1.1, keep * 1.5, 1]) expect(lodWeight(r, Math.min(1, more))).toBeGreaterThan(0);
+    expect(lodWeight(0.99, 1)).toBe(1); // nothing shrinks at full density
   });
 });

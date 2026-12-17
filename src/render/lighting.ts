@@ -36,6 +36,13 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+/** Fog start (world units from the eye) at a camera distance. */
+export function fogStart(distance: number): number {
+  return distance * 1.6 + 20;
+}
+/** Shadow range: how far from the eye things still cast shadows (and get shadow-pass work). */
+export const SHADOW_RANGE = 160;
+
 export class Lighting {
   readonly sun = new DirectionalLight(new Color(1.0, 0.94, 0.84), 3.4);
   readonly hemi = new HemisphereLight(new Color(0.78, 0.88, 1.0), new Color(0.55, 0.5, 0.4), 0.9);
@@ -81,7 +88,7 @@ export class Lighting {
   update(view: CameraPose, camera: PerspectiveCamera): void {
     this.sky.position.copy(camera.position);
     this.sky.scale.setScalar(camera.far * 0.9);
-    this.fog.near = view.distance * 1.6 + 20;
+    this.fog.near = fogStart(view.distance);
     this.fog.far = view.distance * 6 + 160;
     if (this.sun.castShadow) this.fitShadow(view, camera);
   }
@@ -89,7 +96,9 @@ export class Lighting {
   private fitShadow(view: CameraPose, camera: PerspectiveCamera): void {
     // What is on screen: where the four corner rays of the view meet the ground (capped at a few
     // camera distances), from the ground up to the tallest things that cast shadows, plus the eye.
-    const reach = view.distance * 3 + 20;
+    // Capped at the shadow range: nothing beyond it casts (the shadow camera culls those terrain
+    // chunks and props, so the shadow pass does no work for them).
+    const reach = Math.min(SHADOW_RANGE, view.distance * 3 + 20);
     const ground = view.target.y - 1;
     const tanY = Math.tan((camera.fov * Math.PI) / 360);
     const tanX = tanY * camera.aspect;

@@ -44,6 +44,8 @@ export class ModelBatch {
   private readonly m = new Matrix4();
   private readonly q = new Quaternion();
   private readonly up = new Vector3(0, 1, 0);
+  private readonly pos = new Vector3();
+  private readonly scl = new Vector3();
 
   /** `models` lists every model id that may be placed; capacity grows when needed. */
   constructor(private readonly assets: AssetStore, models: Iterable<string>, material: Material, capacity: number) {
@@ -68,11 +70,20 @@ export class ModelBatch {
     if (this.mesh.instanceCount >= this.mesh.maxInstanceCount)
       this.mesh.setInstanceCount(Math.ceil(this.mesh.maxInstanceCount * 1.5));
     const id = this.mesh.addInstance(gid);
+    this.place(id, p);
+    return id;
+  }
+
+  /** Moves an instance to a placement (position, turn, scale). */
+  place(instanceId: number, p: ModelPlacement): void {
     const s = p.scale ?? 1;
     this.q.setFromAxisAngle(this.up, p.rotY ?? 0);
-    this.m.compose(new Vector3(p.x, p.y, p.z), this.q, new Vector3(s, s, s));
-    this.mesh.setMatrixAt(id, this.m);
-    return id;
+    this.m.compose(this.pos.set(p.x, p.y, p.z), this.q, this.scl.set(s, s, s));
+    this.mesh.setMatrixAt(instanceId, this.m);
+  }
+
+  setVisible(instanceId: number, visible: boolean): void {
+    if (this.mesh.getVisibleAt(instanceId) !== visible) this.mesh.setVisibleAt(instanceId, visible);
   }
 
   remove(instanceId: number): void {
@@ -118,14 +129,61 @@ export function featurePlacement(world: World, i: number, minY: (id: string) => 
   };
 }
 
+/**
+ * Distance thinning of the nature props, per 16-tile chunk by its distance to the eye. Each prop has
+ * a fixed rank in 0..1; a chunk keeps the props whose rank is below its kept share (so the sets are
+ * nested: the quarter is part of the half), and the survivors grow so the canopy keeps its cover.
+ * Kept share and growth change smoothly with distance and a prop just above the share shrinks to
+ * nothing over a band of ranks (`fade`), so zooming never pops a tree in or out.
+ */
+export const NATURE_LOD = {
+  chunk: 16,
+  /** Eye distances (world units): all props up to `full`, half at `half`, a quarter from `quarter` on. */
+  full: 95,
+  half: 140,
+  quarter: 190,
+  /** Survivor scale at half and at a quarter. */
+  grow: [1.2, 1.45] as const,
+  /** Rank band (share of the kept share) over which a prop above the share shrinks away. */
+  fade: 0.3,
+} as const;
+
+/** Kept share (1, ½, ¼ and between) and survivor scale at an eye distance. */
+export function natureLod(distance: number): { keep: number; grow: number } {
+  const L = NATURE_LOD;
+  const t = distance <= L.full ? 0
+    : distance <= L.half ? (distance - L.full) / (L.half - L.full)
+    : 1 + Math.min(1, (distance - L.half) / (L.quarter - L.half));
+  const grow = t <= 1 ? 1 + (L.grow[0] - 1) * t : L.grow[0] + (L.grow[1] - L.grow[0]) * (t - 1);
+  return { keep: 2 ** -t, grow };
+}
+
+/** Size factor 0..1 of a prop of the given rank when a chunk keeps `keep`: 1 at or below the share. */
+export function lodWeight(rank: number, keep: number): number {
+  return Math.max(0, Math.min(1, 1 - (rank - keep) / (NATURE_LOD.fade * keep)));
+}
+
+interface Placed {
+  inst: number;
+  p: ModelPlacement;
+  /** Model's lowest point (local y), to keep it standing on the ground while it scales. */
+  minY: number;
+  rank: number;
+}
+
 export class NatureLayer {
   readonly batch: ModelBatch;
   get object(): BatchedMesh {
     return this.batch.mesh;
   }
-  private readonly instanceAt = new Map<number, number>();
-
+  private readonly placed = new Map<number, Placed>();
   private readonly minY: (id: string) => number;
+  /** Tiles with a prop, per LOD chunk, and the kept share each chunk was last drawn at. */
+  private readonly chunkTiles: Set<number>[];
+  private readonly chunkKeep: Float32Array;
+  private readonly chunkGrow: Float32Array;
+  private readonly chunksX = Math.ceil(W / NATURE_LOD.chunk);
+  private readonly tmp: ModelPlacement = { id: '', x: 0, y: 0, z: 0 };
 
   constructor(private readonly world: World, assets: AssetStore, material: Material) {
     this.minY = (id) => assets.info(id).min[1];
@@ -135,7 +193,46 @@ export class NatureLayer {
     for (let i = 0; i < world.feature.length; i++) if (world.feature[i]) count++;
     this.batch = new ModelBatch(assets, ids, material, count + 256);
     this.batch.mesh.name = 'nature';
+    const n = this.chunksX * Math.ceil(world.feature.length / W / NATURE_LOD.chunk);
+    this.chunkTiles = Array.from({ length: n }, () => new Set<number>());
+    this.chunkKeep = new Float32Array(n).fill(1);
+    this.chunkGrow = new Float32Array(n).fill(1);
     for (let i = 0; i < world.feature.length; i++) this.refreshTile(i);
+  }
+
+  private chunkOf(i: number): number {
+    const x = i % W, z = (i - x) / W;
+    return Math.floor(z / NATURE_LOD.chunk) * this.chunksX + Math.floor(x / NATURE_LOD.chunk);
+  }
+
+  /** Thins the props by chunk distance to the eye (NATURE_LOD); cheap when the view barely moved. */
+  update(eye: { x: number; y: number; z: number }): void {
+    const C = NATURE_LOD.chunk;
+    for (let c = 0; c < this.chunkTiles.length; c++) {
+      const tiles = this.chunkTiles[c];
+      if (!tiles.size) continue;
+      const cx = (c % this.chunksX + 0.5) * C, cz = (Math.floor(c / this.chunksX) + 0.5) * C;
+      const lod = natureLod(Math.hypot(cx - eye.x, eye.y, cz - eye.z));
+      // Skip chunks whose share moved less than 1 % (log steps keep the work rare while zooming).
+      if (Math.abs(Math.log(lod.keep / this.chunkKeep[c])) < 0.01) continue;
+      this.chunkKeep[c] = lod.keep;
+      this.chunkGrow[c] = lod.grow;
+      for (const i of tiles) this.applyLod(this.placed.get(i)!, lod.keep, lod.grow);
+    }
+  }
+
+  private applyLod(e: Placed, keep: number, grow: number): void {
+    const w = lodWeight(e.rank, keep);
+    this.batch.setVisible(e.inst, w > 0);
+    if (w <= 0) return;
+    const s = (e.p.scale ?? 1) * grow * w;
+    const t = this.tmp;
+    t.x = e.p.x;
+    t.z = e.p.z;
+    t.y = e.p.y + e.minY * (e.p.scale ?? 1) - e.minY * s;
+    t.rotY = e.p.rotY;
+    t.scale = s;
+    this.batch.place(e.inst, t);
   }
 
   /** Re-places the props of the given tiles (feature, height or water changed). */
@@ -144,13 +241,20 @@ export class NatureLayer {
   }
 
   private refreshTile(i: number): void {
-    const old = this.instanceAt.get(i);
+    const c = this.chunkOf(i);
+    const old = this.placed.get(i);
     if (old !== undefined) {
-      this.batch.remove(old);
-      this.instanceAt.delete(i);
+      this.batch.remove(old.inst);
+      this.placed.delete(i);
+      this.chunkTiles[c].delete(i);
     }
     const p = featurePlacement(this.world, i, this.minY);
-    if (p) this.instanceAt.set(i, this.batch.add(p));
+    if (!p) return;
+    const e: Placed = { inst: this.batch.add(p), p, minY: this.minY(p.id), rank: hash01(i * 7 + 11) };
+    this.placed.set(i, e);
+    this.chunkTiles[c].add(i);
+    const keep = this.chunkKeep[c];
+    if (keep < 1) this.applyLod(e, keep, this.chunkGrow[c]);
   }
 
   dispose(): void {
