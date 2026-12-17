@@ -7,8 +7,9 @@
 // `?lanes=1` draws the simulation's lane centre lines (lanePoint) as thin lines; `?build=<ms>` builds
 // one street as a delta after start-up and freezes its build animation at that time; `?cam=x,z,d,yaw,pitch`
 // frames any spot. Measurement: `?network=<spacing>` draws the test grid network of that spacing over the
-// whole map instead (with `?roads=0` leaving the road layer out, to count its draw calls).
-import { BufferGeometry, Float32BufferAttribute, LineBasicMaterial, LineSegments, MathUtils, Vector3 } from 'three';
+// whole map instead (with `?roads=0` leaving the road layer out, to count its draw calls; `?bench=<n>` times
+// the CPU side of n frames into window.__bench; `?sort=1` turns three's depth sort of the road batches back on).
+import { type BatchedMesh, BufferGeometry, Float32BufferAttribute, LineBasicMaterial, LineSegments, MathUtils, Vector3 } from 'three';
 import { LANE_DEBUG_COLOR } from '../../content/palette';
 import { GHOST_TILE_MODEL, ROAD_BUILD_ANIM, roadTileModels } from '../../content/roadTiles';
 import type { CameraPose } from '../../render/camera';
@@ -169,8 +170,15 @@ registerScene('roads-demo', async (ctx, assets) => {
   const world = network ? gridNetwork(spacing).w : buildRoadsDemoWorld(buildAt === null, !late);
   const renderer = new Renderer(ctx.canvas, assets, world, { quality: ctx.quality });
   if (network) {
-    if (ctx.params.get('roads') !== '0') renderer.addLayer(new RoadLayer(world, renderer.assets, renderer.worldMaterial));
+    if (ctx.params.get('roads') !== '0') {
+      const layer = new RoadLayer(world, renderer.assets, renderer.worldMaterial);
+      // Measurement knob: `?sort=1` puts back three's per-frame depth sort of the opaque batches.
+      if (ctx.params.get('sort') === '1') for (const o of layer.object.children as BatchedMesh[]) o.sortObjects = true;
+      renderer.addLayer(layer);
+    }
     applyPose(renderer, world, ROADS_DEMO_POSES.far);
+    const bench = Number(ctx.params.get('bench'));
+    if (bench > 0) benchFrames(renderer, bench);
     return { renderer, home: ROADS_DEMO_POSES.far };
   }
   if (ctx.params.get('late') === '1') return lateProof(renderer, world);
@@ -204,6 +212,30 @@ registerScene('roads-demo', async (ctx, assets) => {
   applyPose(renderer, world, free ?? demoPose(ctx.params.get('pose')));
   return { renderer, home };
 });
+
+/**
+ * `?bench=<n>` (network mode): times the CPU side of the next n rendered frames (renderer.render as the
+ * scene loop calls it: culling, sorting, command submission; the GPU runs asynchronously) after a
+ * warm-up, and publishes `window.__bench = { median, p90 }` in ms.
+ */
+function benchFrames(renderer: Renderer, n: number): void {
+  const win = window as unknown as { __bench?: unknown };
+  const render = renderer.render.bind(renderer);
+  const t: number[] = [];
+  let warm = 5;
+  renderer.render = () => {
+    const s = performance.now();
+    render();
+    if (warm > 0) warm--;
+    else if (t.length < n) {
+      t.push(performance.now() - s);
+      if (t.length === n) {
+        const sorted = [...t].sort((a, b) => a - b);
+        win.__bench = { median: +sorted[n >> 1].toFixed(2), p90: +sorted[Math.floor(n * 0.9)].toFixed(2) };
+      }
+    }
+  };
+}
 
 /** The pose named by `?pose=` (default when absent); an unknown name is an error, not a silent default. */
 function demoPose(name: string | null): CameraPose {
