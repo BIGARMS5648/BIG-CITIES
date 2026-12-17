@@ -133,10 +133,14 @@
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: calc(var(--hud-side) * var(--u)) minmax(0, 1fr) calc(var(--hud-side) * var(--u));
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: var(--hud-gap) var(--hud-pad);
   padding: var(--hud-pad);
+}
+/* Narrow: the right column is only as wide as its panel, and the bottom block is centred right of the left column. */
+.hud-grid.is-narrow {
+  grid-template-columns: calc(var(--hud-side) * var(--u)) minmax(0, 1fr) auto;
 }
 
 .hud-top {

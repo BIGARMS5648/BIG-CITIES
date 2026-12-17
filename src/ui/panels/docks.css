@@ -29,11 +29,9 @@
   justify-content: flex-end;
   margin-top: calc(16 * var(--u));
 }
-.hud-budget {
-  width: calc(464 * var(--u));
-}
+.hud-budget,
 .hud-goals {
-  width: calc(400 * var(--u));
+  width: calc(var(--hud-side) * var(--u));
 }
 .hud-inspector {
   width: calc(336 * var(--u));

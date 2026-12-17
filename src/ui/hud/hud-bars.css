@@ -4,7 +4,7 @@
 
 .hud-left,
 .hud-right {
-  grid-row: 2;
+  grid-row: 2 / 4;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -16,6 +16,9 @@
 .hud-right {
   grid-column: 3;
   align-items: flex-end;
+}
+.is-narrow > .hud-right {
+  grid-row: 2;
 }
 .hud-centre {
   grid-row: 2;
@@ -176,13 +179,17 @@
 /* ---------- bottom: tool row + build bar ---------- */
 
 .hud-bottom {
-  grid-column: 1 / -1;
+  grid-column: 2;
   grid-row: 3;
   justify-self: center;
   display: flex;
   flex-direction: column;
   gap: var(--hud-gap);
+  width: calc(var(--hud-bar) * var(--u));
   max-width: 100%;
+}
+.is-narrow > .hud-bottom {
+  grid-column: 2 / 4;
 }
 .hud-tools {
   display: grid;
@@ -253,7 +260,7 @@
   justify-items: center;
   align-content: start;
   gap: calc(4 * var(--u));
-  width: calc(104 * var(--u));
+  width: calc(100 * var(--u));
   padding: calc(8 * var(--u)) calc(4 * var(--u)) calc(12 * var(--u) + var(--bc-lip));
   border: 0;
   background: none;
