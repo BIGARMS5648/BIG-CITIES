@@ -11,6 +11,9 @@ export interface WorldDelta {
   owned?: number[];
 }
 
+/** An undo/redo step fitted to the world (DeltaRecorder.fit). */
+export interface FittedStep { write: WorldDelta; check: WorldDelta; skipped: number }
+
 /** Previous values of everything written while a capture is open (null = the entry did not exist). */
 interface Capture {
   layers: Map<LayerName, Map<number, number>>;
@@ -117,11 +120,13 @@ export class DeltaRecorder {
   }
 
   /**
-   * Whether writing `d` now keeps the world consistent with what grew outside the undo history
-   * (undo/redo refuse the entry as stale otherwise). The base recorder knows of nothing such.
+   * What an undo/redo step writes (`write`) and checks against the world (`check`, see
+   * `matches`) once fitted to what grew outside the undo history since the entry was made, or
+   * null when the entry no longer fits (undo/redo then refuse it as stale). `skipped` counts the
+   * tiles left as they are. The base recorder knows of nothing such and takes the entry whole.
    */
-  fits(_d: WorldDelta): boolean {
-    return true;
+  fit(write: WorldDelta, check: WorldDelta): FittedStep | null {
+    return { write, check, skipped: 0 };
   }
 
   /** Whether the world currently holds every value `d` would write. */

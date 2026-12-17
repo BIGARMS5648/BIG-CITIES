@@ -8,7 +8,7 @@
 // - City: runs a growth step every CITY_INTERVAL ticks (construction, the daily checks spread over
 //   the day, new buildings per zone kind) and `flush()`es edits: frontier update, timer sync and
 //   the road-access hook (CityHost.onRoadsChanged) after any road change.
-import { DeltaRecorder, type WorldDelta } from '../delta';
+import { DeltaRecorder, type FittedStep, type WorldDelta } from '../delta';
 import type { SimEvent } from '../protocol';
 import type { Clock } from '../clock';
 import type { World } from '../world';
@@ -34,6 +34,12 @@ export { CITY_INTERVAL, STEPS_PER_DAY };
 const LOT_LAYERS: ReadonlySet<LayerName> = new Set(['height', 'water', 'zone', 'reserved', 'buildingAt']);
 /** Layers a lot rule reads on every lot tile (an undo may not change them under a building). */
 const LOT_RULE_LAYERS: ReadonlySet<LayerName> = new Set(['height', 'water', 'zone', 'reserved']);
+
+/** Whether `d` writes zones and nothing else (a zone paint or its inverse). */
+function zoneOnly(d: WorldDelta): boolean {
+  if (d.roadsSet?.length || d.roadsDel?.length || d.buildingsSet?.length || d.buildingsDel?.length || d.owned) return false;
+  return !!d.layers?.length && d.layers.every((l) => l.name === 'zone');
+}
 
 /** What a batch of writes touched. Tile lists are unique; road tiles are also in `tiles`. */
 export interface CityChanges { tiles: TileIndex[]; roadTiles: TileIndex[]; buildings: number[]; parcels: number[] }
@@ -86,12 +92,37 @@ export class CityRecorder extends DeltaRecorder {
   }
 
   /**
-   * Buildings grow outside the undo history, so an undo/redo entry may write onto a tile that
-   * now holds a lot it did not write itself. It does not fit when it would put there a road
-   * piece, another height, water, reservation or zone, or take the tile's parcel out of
-   * ownership: anything the lot rules forbid on a lot tile.
+   * Buildings grow outside the undo history, so an undo/redo step may meet a building on a tile
+   * it writes. A zone paint (an entry that writes nothing but zones) leaves those tiles as they
+   * are and changes the rest; it does not fit only when no tile is left. Any other entry fits
+   * whole or not at all (see `fits`).
    */
-  override fits(d: WorldDelta): boolean {
+  override fit(write: WorldDelta, check: WorldDelta): FittedStep | null {
+    if (!zoneOnly(write) || !zoneOnly(check)) return this.fits(write) ? { write, check, skipped: 0 } : null;
+    const w = this.world;
+    let skipped = 0, left = 0;
+    const trim = (d: WorldDelta, count: boolean): WorldDelta => ({
+      layers: d.layers!.map((l) => {
+        const keep: number[] = [];
+        for (let k = 0; k < l.idx.length; k++) {
+          const i = l.idx[k];
+          if (w.buildingAt[i] === 0) keep.push(k);
+          else if (count && w.zone[i] !== l.val[k]) skipped++;
+        }
+        if (count) left += keep.length;
+        return { name: l.name, idx: Uint32Array.from(keep, (k) => l.idx[k]), val: Int32Array.from(keep, (k) => l.val[k]) };
+      }),
+    });
+    const fittedWrite = trim(write, true), fittedCheck = trim(check, false);
+    return left ? { write: fittedWrite, check: fittedCheck, skipped } : null;
+  }
+
+  /**
+   * Whether an entry may write `d` whole: not when it would put a road piece, another height,
+   * water, reservation or zone onto a tile holding a building whose `buildingAt` it does not
+   * write itself, or take that tile's parcel out of ownership (anything the lot rules forbid).
+   */
+  fits(d: WorldDelta): boolean {
     const w = this.world;
     const own = new Set<number>(); // tiles whose buildingAt the entry writes itself
     for (const l of d.layers ?? []) if (l.name === 'buildingAt') for (const i of l.idx) own.add(i);

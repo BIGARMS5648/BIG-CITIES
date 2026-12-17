@@ -10,6 +10,7 @@ import { DefaultCityEnv, type ZoneKind } from './env';
 import { Frontier } from './growth';
 import { accessValid, hasRoadAt, lotTiles } from './lots';
 import { ZONE_ERROR_KEYS } from './zones';
+import { testWorld } from '../roads/testWorld';
 
 const N = MAP_W * MAP_H;
 
@@ -301,4 +302,94 @@ describe('property: random edits, undo/redo and growth', () => {
     abandoned += sim.takeEvents().filter((e) => e.t === 'building.abandoned').length;
     expect(abandoned + states.filter((s) => s === 'abandoned').length).toBeGreaterThan(0);
   }, 60_000);
+});
+
+describe('undo and redo of a zone paint after growth are partial', () => {
+  /** A street on row 1 of a 12×4 drawing; residential demand the test can switch off. */
+  function town(rows = Array.from({ length: 4 }, () => '.'.repeat(12))) {
+    const m = testWorld(rows.join('\n'), { x0: 96 });
+    const sim = new Sim({ seed: 1, preset: 'plains', sandbox: true }, { world: m.w, tick: 0, rng: new Rng(7), speed: 1, money: 0 });
+    const env = new (class extends DefaultCityEnv { res = 0.6; override demand(k: ZoneKind) { return k === 'res' ? this.res : 0; } })();
+    sim.env = env;
+    expect(sim.apply({ t: 'road.build', type: 'street', from: m.idx(0, 1), to: m.idx(11, 1), mode: 'auto' }).ok).toBe(true);
+    sim.history.clear();
+    return { sim, m, env };
+  }
+  /** Grows until `done()` and then stops residential growth. */
+  function growUntil(sim: Sim, env: { res: number }, done: () => boolean) {
+    for (let i = 0; i < 3000 && !done(); i++) sim.step();
+    expect(done()).toBe(true);
+    env.res = 0;
+  }
+  const lives = (sim: Sim) => JSON.stringify([...sim.city.state.lives.values()]);
+
+  test('undo leaves built tiles, their buildings and timers alone and clears the rest; redo re-paints them', () => {
+    const { sim, m, env } = town();
+    expect(sim.apply({ t: 'zone.paint', zone: Zone.ResLow, x0: m.x0, z0: m.z0 + 2, x1: m.x0 + 11, z1: m.z0 + 3 }).ok).toBe(true);
+    growUntil(sim, env, () => sim.world.buildings.size >= 2);
+    const painted = Array.from({ length: 24 }, (_, k) => m.idx(k % 12, 2 + Math.floor(k / 12)));
+    const built = painted.filter((i) => m.w.buildingAt[i] !== 0);
+    expect(built.length).toBeGreaterThan(0);
+    expect(built.length).toBeLessThan(painted.length);
+    const buildings = JSON.stringify([...m.w.buildings.values()]), timers = lives(sim), before = sim.hash();
+
+    expect(sim.preview({ t: 'undo' })).toEqual({ ok: true, cost: 0, skipped: built.length });
+    expect(sim.apply({ t: 'undo' })).toEqual({ ok: true, cost: 0, skipped: built.length });
+    checkInvariants(sim, 'after the partial undo');
+    for (const i of painted) expect(m.w.zone[i], `${i}`).toBe(m.w.buildingAt[i] ? Zone.ResLow : Zone.None);
+    expect(JSON.stringify([...m.w.buildings.values()])).toBe(buildings);
+    expect(lives(sim)).toBe(timers);
+
+    expect(sim.apply({ t: 'redo' })).toEqual({ ok: true, cost: 0 });
+    checkInvariants(sim, 'after the redo');
+    for (const i of painted) expect(m.w.zone[i]).toBe(Zone.ResLow);
+    expect(sim.hash()).toBe(before); // nothing grew in between
+  });
+
+  test('a redo after more growth leaves the new buildings alone too (they are not compared with the entry)', () => {
+    const { sim, m, env } = town();
+    expect(sim.apply({ t: 'zone.paint', zone: Zone.ResLow, x0: m.x0, z0: m.z0 + 2, x1: m.x0 + 11, z1: m.z0 + 3 }).ok).toBe(true);
+    growUntil(sim, env, () => sim.world.buildings.size >= 1);
+    expect(sim.apply({ t: 'undo' }).ok).toBe(true);
+    // Zone the free tiles again outside the history, let one more building grow there, then redo.
+    const free = Array.from({ length: 24 }, (_, k) => m.idx(k % 12, 2 + Math.floor(k / 12))).filter((i) => m.w.buildingAt[i] === 0);
+    for (const i of free) sim.rec.setLayer('zone', i, Zone.ResLow);
+    sim.city.flush();
+    const n = sim.world.buildings.size;
+    env.res = 0.6;
+    growUntil(sim, env, () => sim.world.buildings.size > n);
+    for (const i of free) if (m.w.buildingAt[i] === 0) sim.rec.setLayer('zone', i, Zone.None);
+    sim.city.flush();
+    const r = sim.apply({ t: 'redo' });
+    expect(r.ok).toBe(true);
+    checkInvariants(sim, 'after the redo');
+  });
+
+  test('stale when every tile of the paint now holds a building', () => {
+    const { sim, m, env } = town();
+    expect(sim.apply({ t: 'zone.paint', zone: Zone.ResLow, x0: m.x0 + 4, z0: m.z0 + 2, x1: m.x0 + 4, z1: m.z0 + 2 }).ok).toBe(true);
+    growUntil(sim, env, () => m.w.buildingAt[m.idx(4, 2)] !== 0);
+    const before = sim.hash();
+    expect(sim.apply({ t: 'undo' })).toEqual({ ok: false, reason: 'err.undo.stale' });
+    expect(sim.hash()).toBe(before);
+  });
+
+  test('the reviewer sequence with a wider paint: the paint undoes partly, the bulldoze undo is still refused', () => {
+    // Row 0 is a step up: paintable from the street, but no lot fits there, so it stays free.
+    const { sim, m, env } = town(['111111111111', '............', '............', '............']);
+    const X = m.idx(3, 1);
+    expect(sim.apply({ t: 'bulldoze', x0: m.x0 + 3, z0: m.z0 + 1, x1: m.x0 + 3, z1: m.z0 + 1 }).ok).toBe(true);
+    expect(sim.apply({ t: 'zone.paint', zone: Zone.ResLow, x0: m.x0, z0: m.z0, x1: m.x0 + 11, z1: m.z0 + 1 }).ok).toBe(true);
+    growUntil(sim, env, () => m.w.buildingAt[X] !== 0);
+    const id = m.w.buildingAt[X];
+    const r = sim.apply({ t: 'undo' });
+    expect(r.ok).toBe(true);
+    expect(r.skipped).toBeGreaterThan(0);
+    checkInvariants(sim, 'after the paint undo');
+    expect(m.w.zone[m.idx(0, 0)]).toBe(Zone.None); // the free part of the paint is undone
+    expect(sim.apply({ t: 'undo' })).toEqual({ ok: false, reason: 'err.undo.stale' });
+    checkInvariants(sim, 'after the refused bulldoze undo');
+    expect(m.w.buildingAt[X]).toBe(id);
+    expect(hasRoadAt(m.w, X)).toBe(false);
+  });
 });

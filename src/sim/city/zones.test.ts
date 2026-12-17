@@ -116,12 +116,12 @@ describe('zone.paint', () => {
     for (const x of built) expect(m.w.zone[m.idx(x, 0)]).toBe(Zone.ResLow);
   });
 
-  test('undoing a paint after buildings grew on it is refused as stale: the zone stays everywhere', () => {
+  test('undoing a paint once buildings stand on every tile of it is refused as stale (partial undo: growth.test.ts)', () => {
     const { sim, m } = streetSim(blank(6, 3), 1, 6);
     sim.history.clear();
     paint(sim, m, Zone.ResLow, 0, 0, 5, 2);
     for (let i = 0; i < 100; i++) sim.step();
-    expect(m.w.buildings.size).toBeGreaterThan(0);
+    for (let x = 0; x < 6; x++) for (const z of [0, 2]) expect(m.w.buildingAt[m.idx(x, z)], `${x},${z}`).not.toBe(0);
     const before = sim.hash();
     expect(sim.apply({ t: 'undo' })).toEqual({ ok: false, reason: 'err.undo.stale' });
     expect(sim.hash()).toBe(before);

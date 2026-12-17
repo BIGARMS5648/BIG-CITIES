@@ -6,9 +6,11 @@
 // the recorder (so the main-thread mirror receives an ordinary delta) and refunds; redo re-applies
 // and charges again (neither touches money in a sandbox game). An entry whose forward state is no longer in the world (something else
 // changed those cells or pieces since) is stale: undoing it is refused and the history dropped.
-// So is one whose writes would no longer fit the world (DeltaRecorder.fits: e.g. a road onto a
-// building that grew after the edit); nothing outside the entry is changed to make it fit.
-import type { DeltaRecorder, WorldDelta } from '../delta';
+// So is one whose writes would no longer fit the world (DeltaRecorder.fit: e.g. a road onto a
+// building that grew after the edit); nothing outside the entry is changed to make it fit. A
+// zone paint is the exception: its tiles that now hold a building are left as they are and the
+// rest is undone (result `skipped`); it is stale only when no tile is left to change.
+import type { DeltaRecorder, FittedStep, WorldDelta } from '../delta';
 import type { Command, CommandResult, SimEvent } from '../protocol';
 import type { World } from '../world';
 import { tileX, tileZ, type TileIndex } from '../types';
@@ -64,15 +66,25 @@ export class UndoStack {
     this.undone.length = 0;
   }
 
-  /** What `undo`/`redo` would do now (cost: money taken, negative for a refund). Changes nothing. */
+  /**
+   * What `undo`/`redo` would do now (cost: money taken, negative for a refund; skipped: tiles of a
+   * zone paint left as they are). Changes nothing.
+   */
   status(kind: 'undo' | 'redo', host: UndoHost): CommandResult {
+    return this.plan(kind, host).result;
+  }
+
+  private plan(kind: 'undo' | 'redo', host: UndoHost): { result: CommandResult; step?: FittedStep } {
     const e = (kind === 'undo' ? this.done : this.undone).at(-1);
-    if (!e) return { ok: false, reason: `err.${kind}.empty` };
-    if (!host.rec.matches(kind === 'undo' ? e.forward : e.inverse)) return { ok: false, reason: 'err.undo.stale' };
-    // Stale too when what it writes no longer fits what grew meanwhile (a road onto a building).
-    if (!host.rec.fits(kind === 'undo' ? e.inverse : e.forward)) return { ok: false, reason: 'err.undo.stale' };
-    if (kind === 'redo' && !host.sandbox && e.cost > host.money) return { ok: false, reason: 'err.noMoney', cost: e.cost };
-    return { ok: true, cost: kind === 'undo' && e.cost !== 0 ? -e.cost : e.cost };
+    if (!e) return { result: { ok: false, reason: `err.${kind}.empty` } };
+    const [write, check] = kind === 'undo' ? [e.inverse, e.forward] : [e.forward, e.inverse];
+    // Stale when the world moved on from the entry, or what it writes no longer fits what grew meanwhile.
+    const step = host.rec.fit(write, check);
+    if (!step || !host.rec.matches(step.check)) return { result: { ok: false, reason: 'err.undo.stale' } };
+    if (kind === 'redo' && !host.sandbox && e.cost > host.money) return { result: { ok: false, reason: 'err.noMoney', cost: e.cost } };
+    const result: CommandResult = { ok: true, cost: kind === 'undo' && e.cost !== 0 ? -e.cost : e.cost };
+    if (step.skipped) result.skipped = step.skipped;
+    return { result, step };
   }
 
   undo(host: UndoHost): boolean {
@@ -84,15 +96,15 @@ export class UndoStack {
   }
 
   private step(kind: 'undo' | 'redo', host: UndoHost): boolean {
-    const r = this.status(kind, host);
-    if (!r.ok) {
+    const { result: r, step } = this.plan(kind, host);
+    if (!r.ok || !step) {
       if (r.reason === 'err.undo.stale') this.clear();
       return false;
     }
     const [from, to] = kind === 'undo' ? [this.done, this.undone] : [this.undone, this.done];
     const e = from.pop()!;
     to.push(e);
-    const delta = kind === 'undo' ? e.inverse : e.forward;
+    const delta = step.write;
     host.rec.apply(delta);
     const money = kind === 'undo' ? e.cost : -e.cost;
     if (!host.sandbox && money !== 0) { // a sandbox game pays nothing

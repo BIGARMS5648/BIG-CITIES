@@ -425,11 +425,11 @@ describe('undo and redo against buildings that grew since', () => {
     expect(roadAt(sim, X)).toBe(false);
   });
 
-  test('undo of a zone paint is stale once a building grew on it; the zone and the buildings stay', () => {
+  test('undo of a zone paint is stale once buildings stand on every tile of it; the zone and the buildings stay', () => {
     const { sim, m } = street();
     expect(sim.apply({ t: 'zone.paint', zone: Zone.ResLow, x0: m.x0, z0: m.z0 + 2, x1: m.x0 + 6, z1: m.z0 + 3 }).ok).toBe(true);
     for (let i = 0; i < 100; i++) sim.step();
-    expect(sim.world.buildings.size).toBeGreaterThan(0);
+    for (let x = 0; x < 7; x++) for (const z of [2, 3]) expect(sim.world.buildingAt[m.idx(x, z)], `${x},${z}`).not.toBe(0);
     const before = sim.hash();
     expect(sim.apply({ t: 'undo' })).toEqual({ ok: false, reason: 'err.undo.stale' });
     expect(sim.hash()).toBe(before);

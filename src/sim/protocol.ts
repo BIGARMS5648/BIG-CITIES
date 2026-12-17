@@ -29,8 +29,11 @@ export type Command =
 
 export type CommandType = Command['t'];
 
-/** `reason` is an i18n key (e.g. 'err.notImplemented'). `count`: tiles changed (zone.paint). */
-export interface CommandResult { ok: boolean; reason?: string; cost?: number; count?: number }
+/**
+ * `reason` is an i18n key (e.g. 'err.notImplemented'). `count`: tiles changed (zone.paint).
+ * `skipped`: tiles of a zone paint that an undo/redo left as they are because a building now stands there.
+ */
+export interface CommandResult { ok: boolean; reason?: string; cost?: number; count?: number; skipped?: number }
 
 /**
  * Building events: `building.added` = construction started, `building.done` = construction finished,
