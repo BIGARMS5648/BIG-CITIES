@@ -6,7 +6,8 @@ import type { Dir } from '../types';
 import { ROADS, TURN_SPEED } from '../../content/roads';
 import { STEEP_RAMP_SPEED } from '../../content/vehicles';
 import { GRAPH_TYPES, type RoadGraph } from '../roads/graph';
-import { laneLength } from './lanes';
+import { laneLength, shiftedLength } from './lanes';
+import { conflictTable } from './conflicts';
 import { ringMoveLength } from './ringLanes';
 import { pieceKind, ringOutward, ringTiles } from '../roads/pieces';
 import { MAP_H, MAP_W, MAX_Q, roadKey, tileIdx, tileX, tileZ } from '../types';
@@ -34,6 +35,16 @@ GRAPH_TYPES.forEach((type, t) => {
   }
 });
 export const SPEED = new Float64Array(GRAPH_TYPES.map((t) => ROADS[t].speed));
+/** Every lane offset of the graph types (a move's exit offset is one of them). */
+export const ALL_OFFSETS = [...new Set(Array.from(OFFSETS))].sort((a, b) => a - b);
+const NO = ALL_OFFSETS.length;
+/** Index in ALL_OFFSETS of OFFSETS[type × 2 + lane]. */
+const OFF_IX = Uint8Array.from(OFFSETS, (o) => ALL_OFFSETS.indexOf(o));
+/** SHIFT_LEN[((inIx × NO + outIx) × 4 + hin) × 4 + hout]: length of a move from one offset to another (lanes.ts). */
+const SHIFT_LEN = new Float64Array(NO * NO * 16);
+for (let a = 0; a < NO; a++) for (let b = 0; b < NO; b++) for (let h = 0; h < 4; h++) for (let d = 0; d < 4; d++) {
+  SHIFT_LEN[((a * NO + b) * 4 + h) * 4 + d] = shiftedLength(h as Dir, d as Dir, ALL_OFFSETS[a], ALL_OFFSETS[b]);
+}
 
 /** Heading from tile key a to its neighbour b (adjacent tiles). */
 export function stepDir(a: number, b: number): Dir {
@@ -52,6 +63,15 @@ export class RoadCache {
   ctrl = new Uint8Array(0);
   /** Outward side of a roundabout edge-middle tile, else −1. */
   ringOut = new Int8Array(0);
+  /**
+   * exitIx[slot × 4 + heading]: index in ALL_OFFSETS of the one lane the next tile has for a vehicle
+   * leaving a junction tile with that heading, where a move ends (a left turn from a one-way's left
+   * lane into a two-way street ends in the street's lane); −1 where the next tile has two lanes for
+   * it or none, and on other tiles.
+   */
+  exitIx = new Int8Array(0);
+  /** Conflict table of each slot (conflicts.ts): its road type's, or one made for its exits or ring. */
+  ctab = new Uint16Array(0);
   /** Signal phase offset in ticks. */
   sigOff = new Uint16Array(0);
   /** Speed cap of the piece itself (steep ramps), tiles/s. */
@@ -83,11 +103,14 @@ export class RoadCache {
       this.cap0 = new Float32Array(n); this.ringBase = new Int32Array(n);
       this.junctions = new Int32Array(n);
       this.keyAt = new Int32Array(n); this.centre = new Int32Array(n); this.dirty = new Uint8Array(n);
+      this.exitIx = new Int8Array(n * 4);
+      this.ctab = new Uint16Array(n);
     }
     this.keyAt.fill(-1);
     this.flags.fill(0);
     this.ringLen.clear();
     for (let s = 0; s < g.slotCount; s++) this.read(w, g, s, sigCycle);
+    for (let s = 0; s < g.slotCount; s++) this.readExits(g, s);
     this.relist(g);
   }
 
@@ -115,11 +138,51 @@ export class RoadCache {
     }
     for (let s = 0; s < g.slotCount; s++) {
       if (!dirty[s]) continue;
-      dirty[s] = 0;
       if (g.keys[s] < 0) { this.keyAt[s] = -1; this.flags[s] = 0; this.ringOut[s] = -1; this.centre[s] = -1; this.ringLen.delete(s); }
       else this.read(w, g, s, sigCycle);
     }
+    // Exit offsets read the neighbours' facts (a piece's neighbours lie within the dirty area).
+    for (let s = 0; s < g.slotCount; s++) {
+      if (!dirty[s]) continue;
+      dirty[s] = 0;
+      this.readExits(g, s);
+    }
     this.relist(g);
+  }
+
+  /**
+   * exitIx of slot s, from its neighbours' lanes (after they are read). Junction tiles only: there
+   * the moves that end in the same lane are reserved against each other (conflicts.ts). Elsewhere
+   * two lanes running into one merge on the next tile, in its one queue.
+   */
+  private readExits(g: RoadGraph, s: number): void {
+    for (let d = 0; d < 4; d++) {
+      let ix = -1;
+      const ns = g.keys[s] >= 0 && (this.flags[s] & (RC_RING | RC_JUNCTION)) === RC_JUNCTION ? g.next[s * 4 + d] : -1;
+      if (ns >= 0) {
+        const r = this.laneRange(ns, d);
+        if ((r >> 1) === (r & 1)) ix = OFF_IX[this.type[ns] * 2 + (r & 1)];
+      }
+      this.exitIx[s * 4 + d] = ix;
+    }
+    const t = this.type[s];
+    let c = t;
+    if (g.keys[s] >= 0 && (this.flags[s] & RC_JUNCTION)) {
+      const offs = [OFFSETS[t * 2], OFFSETS[t * 2 + 1]];
+      if (this.flags[s] & RC_RING) c = conflictTable(t, [NaN, NaN, NaN, NaN], this.ringOut[s], offs);
+      else {
+        const ex = [NaN, NaN, NaN, NaN];
+        let shifted = false;
+        for (let d = 0; d < 4; d++) {
+          const x = this.exitIx[s * 4 + d];
+          if (x < 0) continue;
+          ex[d] = ALL_OFFSETS[x];
+          if (ex[d] !== offs[0] || ex[d] !== offs[1]) shifted = true;
+        }
+        if (shifted) c = conflictTable(t, ex, -1, offs);
+      }
+    }
+    this.ctab[s] = c;
   }
 
   /** Reads slot s's piece. */
@@ -207,8 +270,26 @@ export class RoadCache {
     return OFFSETS[this.type[slot] * 2 + lane];
   }
 
+  /** Offset a move leaving `slot` with heading `hout` in `lane` ends at (the next tile's lane, a ring exit's arm lane). */
+  endOffset(slot: number, hout: number, lane: number): number {
+    if (this.flags[slot] & RC_RING) {
+      const o = OFFSETS[this.type[slot] * 2 + lane];
+      return hout === this.ringOut[slot] ? Math.abs(o) : o;
+    }
+    const x = this.exitIx[slot * 4 + hout];
+    return x >= 0 ? ALL_OFFSETS[x] : OFFSETS[this.type[slot] * 2 + lane];
+  }
+
+  /** Exit offset for drawing a move (lanes.ts exitOff): NaN where the move keeps its lane. */
+  exitOffset(slot: number, hout: number): number {
+    const x = this.exitIx[slot * 4 + hout];
+    return x >= 0 ? ALL_OFFSETS[x] : Number.NaN;
+  }
+
   moveLen(slot: number, hin: number, hout: number, lane: number): number {
     if (this.flags[slot] & RC_RING) return this.ringLen.get(slot)![(hin * 4 + hout) * 2 + lane];
+    const x = this.exitIx[slot * 4 + hout];
+    if (x >= 0) return SHIFT_LEN[((OFF_IX[this.type[slot] * 2 + lane] * NO + x) * 4 + hin) * 4 + hout];
     return MOVE_LEN[((this.type[slot] * 4 + hin) * 4 + hout) * 2 + lane];
   }
 

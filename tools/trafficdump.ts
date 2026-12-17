@@ -80,7 +80,7 @@ function svgOf(sc: Scenario): string {
           const ring = (t.rc.flags[s] & RC_RING) !== 0, q4 = [0, 0, 0, 0];
           for (let k = 0; k <= 8; k++) {
             if (ring) ringPointInto(q4, 0, t.rc.centre[s], p.idx, 0, hin as Dir, hout as Dir, t.rc.offset(s, lane), k / 8);
-            const q = ring ? q4 : lanePoint(p, hin as Dir, hout as Dir, lane, k / 8);
+            const q = ring ? q4 : lanePoint(p, hin as Dir, hout as Dir, lane, k / 8, t.rc.exitOffset(s, hout));
             pts.push(`${X(q[0])},${Z(q[2])}`);
           }
           parts.push(`<polyline points="${pts.join(' ')}" fill="none" stroke="#d8d8c8" stroke-width="0.6" stroke-dasharray="2 2"/>`);

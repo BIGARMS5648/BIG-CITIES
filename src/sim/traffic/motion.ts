@@ -16,7 +16,6 @@ import * as CF from './conflicts';
 import * as CG from './congestion';
 import * as I from './intersections';
 import * as Q from './queues';
-import * as R from './roadCache';
 import * as S from './state';
 // Imported names copied into module constants: in tsx/vitest builds an imported binding is a
 // getter call, which costs ~20 % in the per-vehicle loops.
@@ -27,7 +26,6 @@ const { codeLane } = CF;
 const { noteTraversal } = CG;
 const { noteStop } = I;
 const { queueOf } = Q;
-const { RC_RING } = R;
 const { F_BRAKING, F_STOPPED, HOLDS, NO_LANE } = S;
 
 const DT = 1 / TICK_HZ;
@@ -212,9 +210,9 @@ function track(tr: TrafficCore, i: number, moved: number, v: number): void {
 function enterNext(tr: TrafficCore, i: number, over: number): number {
   const st = tr.st, rc = tr.rc, qi = tr.qi, g = tr.graph;
   const oldSlot = st.slot[i], h = st.hout[i];
-  // A ring exit ends in the arm's outgoing lane, right of the heading, from either ring lane (ringLanes.ts).
-  const ringExit = (rc.flags[oldSlot] & RC_RING) !== 0 && h === rc.ringOut[oldSlot];
-  const oldOff = ringExit ? Math.abs(rc.offset(oldSlot, st.lane[i])) : rc.offset(oldSlot, st.lane[i]);
+  // Where the move just driven ended: the next tile's lane where it has one (lanes.ts exitOff), the
+  // arm's lane after a ring exit (ringLanes.ts), else the lane's own offset.
+  const oldOff = rc.endOffset(oldSlot, h, st.lane[i]);
   const k = st.pos[i] + 1;
   const ns = tr.pathSlot(i, k);
   if (ns < 0 || g.next[oldSlot * 4 + h] !== ns) return GONE_FAILED;

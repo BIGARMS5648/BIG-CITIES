@@ -34,6 +34,8 @@ export const EMPTY_ROOM = 1;
 export const ROOM_MARGIN = 0.3;
 /** Room a lane change needs in the lane being left (its first part is still in it). */
 export const OLD_LANE_ROOM = 0.75;
+/** Tiles ahead a vehicle looks when it chooses its lane (time to change lanes before a turn). */
+export const LANE_LOOKAHEAD = 6;
 
 export class TrafficCore {
   readonly world: World;
@@ -57,6 +59,8 @@ export class TrafficCore {
   /** Per vehicle during a road change: lane offset and piece type before it (−1 none). */
   oldOff = new Float64Array(0);
   oldType = new Int16Array(0);
+  /** Each slot's conflict table before a road change (a junction whose moves changed shape). */
+  oldCtab = new Uint16Array(0);
   readonly cong = new Congestion();
   /** Scratch for closing a congestion window (capacity × 4). */
   waited = new Uint8Array(0);
@@ -178,10 +182,10 @@ export class TrafficCore {
 
   /**
    * The lane to use on element k of `path` (slot `ks`, entered with heading `hin`) coming from
-   * lane offset `off`, looking up to three tiles ahead: a single-lane tile after one of them lines
-   * the vehicle up with that lane; else the first turn decides (right turn → right lane, left →
-   * left; on a roundabout ring the inner lane unless leaving within three tiles); else the lane
-   * with more free room; else the closest lane.
+   * lane offset `off`, looking up to LANE_LOOKAHEAD tiles ahead: the first turn decides (right turn
+   * → right lane, left → left: a left turn into a two-way street ends in its lane, lanes.ts; on a
+   * roundabout ring the inner lane unless leaving within three tiles); straight on, the lane with
+   * fewer vehicles queued in it up to the next junction; on a tie the closest lane.
    */
   chooseLaneOn(path: ArrayLike<number>, n: number, k: number, ks: number, hin: number, off: number): number {
     const rc = this.rc, range = rc.laneRange(ks, hin);
@@ -189,32 +193,43 @@ export class TrafficCore {
     const inherit = rc.inheritLane(ks, hin, off);
     const ring = (rc.flags[ks] & RC_RING) !== 0;
     let h = hin;
-    for (let j = k; j < n && j < k + 3; j++) {
+    for (let j = k; j < n && j < k + LANE_LOOKAHEAD; j++) {
       const hout = this.outDirOn(path, n, j);
       const turn = (hout - h) & 3;
       const sj = j === k ? ks : this.graph.slot(path[j]);
       if (sj < 0) break;
       if ((rc.flags[sj] & RC_RING) !== 0) {
+        if (j >= k + 3) break;
         // On the ring only leaving counts (a right turn out through the arm side).
         if (turn === 1 && hout === rc.ringOut[sj]) return 1;
         h = hout;
         continue;
-      }
-      // A single-lane tile next (e.g. a two-way street): line up with its lane, so the move ends on
-      // the right side of the road (a left turn from the left lane of a one-way would not).
-      const sn = j + 1 < n ? this.graph.slot(path[j + 1]) : -1;
-      if (sn >= 0) {
-        const r2 = rc.laneRange(sn, hout);
-        if ((r2 >> 1) === (r2 & 1)) return rc.inheritLane(ks, hin, rc.offset(sn, r2 & 1));
       }
       if (turn === 1 || turn === 2) return 1;
       if (turn === 3) return 0;
       h = hout;
     }
     if (ring) return 0;
-    const f0 = this.freeAt(queueOf(ks, hin, 0)), f1 = this.freeAt(queueOf(ks, hin, 1));
-    if (Math.abs(f0 - f1) < 0.3) return inherit;
-    return f0 > f1 ? 0 : 1;
+    // Straight on: the shorter queue up to the next junction.
+    let n0 = 0, n1 = 0;
+    h = hin;
+    for (let j = k; j < n && j < k + LANE_LOOKAHEAD; j++) {
+      const sj = j === k ? ks : this.graph.slot(path[j]);
+      if (sj < 0 || rc.isJunction(sj)) break;
+      const r = rc.laneRange(sj, h);
+      if ((r >> 1) === (r & 1)) break;
+      n0 += this.queueLength(queueOf(sj, h, 0));
+      n1 += this.queueLength(queueOf(sj, h, 1));
+      h = this.outDirOn(path, n, j);
+    }
+    return n0 < n1 ? 0 : n1 < n0 ? 1 : inherit;
+  }
+
+  /** Vehicles in lane queue q. */
+  private queueLength(q: number): number {
+    let c = 0;
+    for (let v = this.qi.head[q]; v >= 0; v = this.st.behind[v]) c++;
+    return c;
   }
 
   /** Lane of vehicle i on path element k as far as known now (decided, held, or inherited). */

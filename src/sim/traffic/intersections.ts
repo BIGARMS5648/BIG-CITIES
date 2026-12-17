@@ -31,7 +31,7 @@ import * as Q from './queues';
 const { Ctrl } = T;
 const { SIGNAL_CYCLE, SIGNAL_GREEN, SIGNAL_CLEAR, STOP_TICKS, YIELD_DISTANCE, YIELD_PATIENCE } = CV;
 const { DUAL, JH, ROOM_MARGIN, TYPE_SHIFT } = C;
-const { conflicts, moveCode } = CF;
+const { conflicts, moveCode, tableType } = CF;
 const { F_STOPPED, HOLDS, NO_LANE } = S;
 const { LANES, RC_RING, stepDir } = R;
 const { queueOf } = Q;
@@ -54,13 +54,13 @@ export function signalPhase(tick: number, sigOff: number): number {
   return 2;
 }
 
-/** Whether two hold codes (with the DUAL bit) conflict on road type t. */
+/** Whether two hold codes (with the DUAL bit) conflict under conflict table t (RoadCache.ctab). */
 export function holdsConflict(t: number, a: number, b: number): boolean {
   const am = a & 31, bm = b & 31;
   if (conflicts(t, am, bm)) return true;
   // Shifting across a one-lane junction (coming off a one-way's other lane): its sweep is not in
   // the table, so it shares the junction with nobody.
-  if ((a | b) & DUAL && LANES[t] === 1) return true;
+  if ((a | b) & DUAL && LANES[tableType(t)] === 1) return true;
   // Same approach and lane is one queue — unless one of them changes into that lane here.
   if ((a | b) & DUAL && (am >> 3) === (bm >> 3) && (am & 1) === (bm & 1)) return true;
   if (a & DUAL) {
@@ -176,7 +176,7 @@ function before(tr: TrafficCore, j: number, x: number, y: number, m: number): bo
 
 /** Whether a request from the arm on x's right conflicts with x's movement at junction j. */
 function rightConflict(tr: TrafficCore, j: number, x: number, m: number): boolean {
-  const hx = approachHeading(tr, x), right = (hx + 3) & 3, t = tr.rc.type[j];
+  const hx = approachHeading(tr, x), right = (hx + 3) & 3, t = tr.rc.ctab[j];
   const mx = firstCode(tr, x);
   for (let k = 0; k < m; k++) {
     const y = order[k];
@@ -265,12 +265,12 @@ function tryGrant(tr: TrafficCore, j: number, i: number): boolean {
   // (b) conflicts with holders and with this tick's claims.
   let blocked = false;
   for (let q = 0; q < c && !blocked; q++) {
-    const s = chainSlot[q], t = rc.type[s], b = s * JH;
+    const s = chainSlot[q], t = rc.ctab[s], b = s * JH;
     for (let h = 0; h < tr.jhN[s]; h++) {
       if (tr.jhV[b + h] !== i && holdsConflict(t, tr.jhM[b + h], chainCode[q])) { blocked = true; break; }
     }
   }
-  if (!blocked) for (let h = 0; h < nClaims; h++) if (holdsConflict(rc.type[j], claims[h], code0)) { blocked = true; break; }
+  if (!blocked) for (let h = 0; h < nClaims; h++) if (holdsConflict(rc.ctab[j], claims[h], code0)) { blocked = true; break; }
   if (blocked) {
     if (grp === 0 && nClaims < claims.length) claims[nClaims++] = code0;
     return false;
@@ -338,7 +338,7 @@ function ringLoad(tr: TrafficCore, j: number): number {
  * front is within YIELD_DISTANCE of junction j (vehicles inside are holders, checked before).
  */
 function gapClear(tr: TrafficCore, j: number, i: number, code: number): boolean {
-  const rc = tr.rc, st = tr.st, g = tr.graph, t = rc.type[j];
+  const rc = tr.rc, st = tr.st, g = tr.graph, t = rc.ctab[j];
   const key = g.keys[j];
   const myHin = (code >> 3) & 3;
   const ctrl = rc.ctrl[j], ring = (rc.flags[j] & RC_RING) !== 0;

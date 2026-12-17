@@ -1,12 +1,14 @@
 import { describe, expect, test } from 'vitest';
 import { GRAPH_TYPES } from '../roads/graph';
 import { Dir } from '../types';
-import { SIGNAL_CYCLE } from '../../content/vehicles';
-import { conflicts, moveCode } from './conflicts';
+import { SIGNAL_CYCLE, VEHICLES } from '../../content/vehicles';
+import { conflicts, moveCode, segSegDist2 } from './conflicts';
+import { RC_RING } from './roadCache';
+import { ringPointInto } from './ringLanes';
 import { holdsConflict, signalPhase } from './intersections';
 import { DUAL } from './core';
 import { assertNoOverlap, assertSane } from './testSupport';
-import { SCENARIOS, buildScenario, ringFill, type ScenarioName } from './testScenarios';
+import { SCENARIOS, buildScenario, k0, ringFill, type ScenarioName } from './testScenarios';
 import type { Traffic } from './vehicles';
 
 const STREET = GRAPH_TYPES.indexOf('street');
@@ -38,6 +40,61 @@ describe('conflict table', () => {
     expect(holdsConflict(ONEWAY, change, straight1)).toBe(true);
     expect(holdsConflict(ONEWAY, change, m(Dir.E, Dir.E, 0))).toBe(true);
     expect(holdsConflict(ONEWAY, m(Dir.E, Dir.E, 0), straight1)).toBe(false);
+  });
+
+  test('ring tiles: two moves conflict exactly when vehicle bodies on their curves can touch', () => {
+    const t = buildScenario('roundabout', 1).h.traffic, rc = t.rc, g = t.graph;
+    let tiles = 0, pairs = 0, conflicting = 0;
+    const body = Math.max(...VEHICLES.map((v) => v.length)) / 2, width = Math.max(...VEHICLES.map((v) => v.width));
+    for (let s = 0; s < g.slotCount; s++) {
+      if (g.keys[s] < 0 || !(rc.flags[s] & RC_RING) || !rc.isJunction(s)) continue;
+      tiles++;
+      const entry = (rc.ringOut[s] + 2) & 3;
+      const moves: { code: number; seg: number[][] }[] = [];
+      for (let hin = 0; hin < 4; hin++) {
+        const behind = g.link[s * 4 + ((hin + 2) & 3)];
+        if (behind < 0 || g.next[behind * 4 + hin] !== s) continue;
+        for (let hout = 0; hout < 4; hout++) {
+          if (!g.canMove(s, hin as Dir, hout as Dir)) continue;
+          const r = rc.laneRange(s, hin);
+          for (let lane = r >> 1; lane <= (r & 1); lane++) {
+            const off = rc.offset(s, lane), seg: number[][] = [];
+            for (let k = 0; k <= 24; k++) {
+              const p = [0, 0, 0, 0];
+              ringPointInto(p, 0, rc.centre[s], g.keys[s] & 0xffff, 0, hin as Dir, hout as Dir, off, k / 24, hin === entry ? Math.abs(off) : NaN);
+              const bx = body * Math.sin(p[3]), bz = -body * Math.cos(p[3]);
+              seg.push([p[0] - bx, p[2] - bz, p[0] + bx, p[2] + bz]);
+            }
+            moves.push({ code: m(hin as Dir, hout as Dir, lane), seg });
+          }
+        }
+      }
+      for (let a = 0; a < moves.length; a++) for (let b = a + 1; b < moves.length; b++) {
+        const A = moves[a], B = moves[b];
+        if (A.code >> 3 === B.code >> 3 && (A.code & 1) === (B.code & 1)) continue; // one queue
+        let d = Infinity;
+        for (const p of A.seg) for (const q of B.seg) d = Math.min(d, Math.sqrt(segSegDist2(p[0], p[1], p[2], p[3], q[0], q[1], q[2], q[3])));
+        const geo = d < width;
+        pairs++;
+        if (geo) conflicting++;
+        expect(conflicts(rc.ctab[s], A.code, B.code), `slot ${s} moves ${A.code} and ${B.code}: bodies ${d.toFixed(3)} apart`).toBe(geo);
+      }
+    }
+    expect(tiles).toBe(4);
+    expect(conflicting).toBeGreaterThan(0);
+    expect(conflicting).toBeLessThan(pairs);
+  });
+
+  test('a one-way junction next to a two-way street: moves ending in the street\'s one lane conflict, others keep the lane table', () => {
+    const sc = buildScenario('oneway-pair', 1), rc = sc.h.traffic.rc, g = sc.h.traffic.graph;
+    const s = g.slot(k0(115, 120)); // northbound one-way × street
+    expect(rc.ctab[s]).not.toBe(ONEWAY);
+    // Left turn (to the west) from either lane ends in the street's lane.
+    expect(conflicts(rc.ctab[s], m(Dir.N, Dir.W, 0), m(Dir.N, Dir.W, 1))).toBe(true);
+    // Straight on along the one-way: the two lanes stay apart.
+    expect(conflicts(rc.ctab[s], m(Dir.N, Dir.N, 0), m(Dir.N, Dir.N, 1))).toBe(false);
+    expect(rc.exitOffset(s, Dir.W)).toBeCloseTo(0.155, 6);
+    expect(Number.isNaN(rc.exitOffset(s, Dir.N))).toBe(true);
   });
 
   test('signal phases: N–S green, clearance, E–W green, clearance', () => {

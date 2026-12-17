@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { DeltaRecorder } from '../delta';
-import { Dir, Q_H, leftOf, opposite, rightOf, roadKey, tileX, tileZ, type RoadPiece, type RoadTypeId } from '../types';
+import { Dir, Q_H, leftOf, tileIdx, opposite, rightOf, roadKey, tileX, tileZ, type RoadPiece, type RoadTypeId } from '../types';
 import { ROADS } from '../../content/roads';
 import { commitRoad, planRoad } from '../roads/placement';
 import { testWorld, type TestMap } from '../roads/testWorld';
-import { laneCount, laneLength, lanePitch, lanePoint, lanePointInto } from './lanes';
+import { laneCount, laneLength, lanePitch, lanePoint, lanePointInto, shiftedLength } from './lanes';
 
 type XZ = [number, number];
 const TYPES: RoadTypeId[] = ['dirt', 'street', 'oneway', 'highway'];
@@ -174,5 +174,46 @@ describe('lanePoint on ramps', () => {
     if (p.ramp !== 2) throw new Error(`expected a steep ramp, got ${JSON.stringify(p)}`);
     expect(lanePoint(p, Dir.E, Dir.E, 0, 0.5)[1]).toBeCloseTo(Q_H, 12);
     expect(lanePitch(p, Dir.E)).toBeCloseTo(Math.atan(2 * Q_H), 12);
+  });
+});
+
+describe('moves that end in another lane (exitOff)', () => {
+  const piece: RoadPiece = { idx: tileIdx(10, 10), q: 0, type: 'oneway', conn: 15, exits: 15, ramp: 0, rampDir: Dir.N, ctrl: 0 };
+  const cases: [Dir, Dir, number, number][] = [];
+  for (const d of [Dir.N, Dir.E, Dir.S, Dir.W]) {
+    cases.push([d, d, 0, 0.155], [d, leftOf(d), 0, 0.155], [d, rightOf(d), 0, 0.14], [d, leftOf(d), 1, 0.14]);
+  }
+  test.each(cases)('heading %i → %i, lane %i, ending at offset %f: starts in its lane, ends in the other, arc-length steps', (hin, hout, lane, exitOff) => {
+    const oIn = ROADS.oneway.laneOffsets[lane];
+    const a = lanePoint(piece, hin, hout, lane, 0, exitOff), b = lanePoint(piece, hin, hout, lane, 1, exitOff);
+    const cx = 10.5, cz = 10.5;
+    const fx = [0, 1, 0, -1], fz = [-1, 0, 1, 0];
+    // Entry edge centre − forward × 0.5, plus offset × right (right of (fx, fz) is (−fz, fx)).
+    expect(a[0]).toBeCloseTo(cx - 0.5 * fx[hin] - oIn * fz[hin], 6);
+    expect(a[2]).toBeCloseTo(cz - 0.5 * fz[hin] + oIn * fx[hin], 6);
+    expect(b[0]).toBeCloseTo(cx + 0.5 * fx[hout] - exitOff * fz[hout], 6);
+    expect(b[2]).toBeCloseTo(cz + 0.5 * fz[hout] + exitOff * fx[hout], 6);
+    const head = (d: Dir) => Math.atan2(fx[d], -fz[d]);
+    expect(Math.abs(Math.sin((a[3] - head(hin)) / 2))).toBeLessThan(1e-6);
+    expect(Math.abs(Math.sin((b[3] - head(hout)) / 2))).toBeLessThan(1e-6);
+    // Equal steps of t01 are (nearly) equal distances, and add up to the length.
+    const n = 40;
+    let total = 0, min = Infinity, max = 0, prev = a;
+    for (let k = 1; k <= n; k++) {
+      const p = lanePoint(piece, hin, hout, lane, k / n, exitOff), d = Math.hypot(p[0] - prev[0], p[2] - prev[2]);
+      total += d; min = Math.min(min, d); max = Math.max(max, d); prev = p;
+    }
+    expect(max / min).toBeLessThan(1.1);
+    expect(shiftedLength(hin, hout, oIn, exitOff)).toBeCloseTo(total, 2);
+  });
+
+  test('without an exit offset, or with the lane\'s own, a move is the plain one', () => {
+    for (const lane of [0, 1]) {
+      const own = ROADS.oneway.laneOffsets[lane];
+      for (const t of [0, 0.3, 1]) {
+        expect(lanePoint(piece, Dir.N, Dir.W, lane, t, own)).toEqual(lanePoint(piece, Dir.N, Dir.W, lane, t));
+      }
+      expect(shiftedLength(Dir.N, Dir.W, own, own)).toBeCloseTo(laneLength('oneway', Dir.N, Dir.W, lane), 9);
+    }
   });
 });

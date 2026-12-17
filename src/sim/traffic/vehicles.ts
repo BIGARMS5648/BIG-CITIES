@@ -260,7 +260,7 @@ export class Traffic extends TrafficCore {
     if (ring) {
       // The ring's own curves carry the lane change (ringLanes.ts).
       ringPointInto(pt, 0, rc.centre[slot], st.key[i] & 0xffff, (st.key[i] >> 16) * QH, st.hin[i] as Dir, st.hout[i] as Dir, rc.offset(slot, st.lane[i]), t, from);
-    } else lanePointInto(pt, 0, this.world, st.key[i], st.hin[i] as Dir, st.hout[i] as Dir, st.lane[i], t);
+    } else lanePointInto(pt, 0, this.world, st.key[i], st.hin[i] as Dir, st.hout[i] as Dir, st.lane[i], t, rc.exitOffset(slot, st.hout[i]));
     let x = pt[0], z = pt[2], heading = pt[3];
     if (!ring && !Number.isNaN(from)) {
       // Lateral blend from the old lane offset (smoothstep over the tile), along the heading's right.
@@ -342,6 +342,7 @@ export class Traffic extends TrafficCore {
       this.oldOff[i] = ok ? drawnOffset(this, i) : 0;
       this.oldType[i] = ok ? this.rc.type[s] : -1;
     }
+    this.oldCtab = this.rc.ctab.slice();
     this.syncRoads(keys);
     const st = this.st, g = this.graph, changed = new Set(keys), merged: number[] = [];
     for (let i = 0; i < st.hwm; i++) {

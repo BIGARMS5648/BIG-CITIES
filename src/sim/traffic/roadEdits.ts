@@ -36,13 +36,19 @@ export function crowded(tr: TrafficCore, i: number): boolean {
   return false;
 }
 
+/** Whether slot s's conflict table changed in the road change being applied. */
+const ctabChanged = (tr: TrafficCore, s: number): boolean => s < tr.oldCtab.length && tr.oldCtab[s] !== tr.rc.ctab[s];
+
 /**
  * After its piece (or the next) changed: lane within the piece's lanes now, move length, next
- * lane. False when the vehicle is inside a junction that was re-typed or lost its lane (its
- * reservation no longer describes its path).
+ * lane. False when the vehicle is inside a junction that was re-typed, lost its lane or whose
+ * moves changed shape (its reservation no longer describes its path).
  */
 export function fitLanes(tr: TrafficCore, i: number, merged: number[]): boolean {
   const st = tr.st, rc = tr.rc, s = st.slot[i], pos = st.pos[i], n = st.pathLen[i];
+  // A junction whose moves changed shape (an exit now ends in another lane): the reservation no
+  // longer describes the path drawn through it.
+  if (rc.isJunction(s) && ctabChanged(tr, s)) return false;
   if (rc.type[s] !== tr.oldType[i]) {
     // Re-typed under the vehicle: in a junction its reservation no longer fits; elsewhere it keeps
     // its place across the road (the closest lane now).
@@ -73,7 +79,7 @@ export function fitLanes(tr: TrafficCore, i: number, merged: number[]): boolean 
 /**
  * Reservations ahead that touch a changed piece are given up (with the promised exit room) and
  * asked for again under the new rules — unless the vehicle's front is already in the junction.
- * False when that junction was re-typed under its front (the vehicle has to go).
+ * False when that junction was re-typed or its moves changed shape under its front (the vehicle has to go).
  */
 export function dropChangedHolds(tr: TrafficCore, i: number, changed: ReadonlySet<number>): boolean {
   const st = tr.st, b = i * HOLDS, pos = st.pos[i], path = st.paths[i], n = st.pathLen[i];
@@ -85,7 +91,7 @@ export function dropChangedHolds(tr: TrafficCore, i: number, changed: ReadonlySe
     if (frontIn && p === pos + 1) {
       // Its front is in that junction already: it goes on, unless the junction was re-typed.
       const js = tr.graph.slot(path[p]);
-      if (js < 0 || st.holdMove[b + h] >> TYPE_SHIFT !== tr.rc.type[js]) return false;
+      if (js < 0 || st.holdMove[b + h] >> TYPE_SHIFT !== tr.rc.type[js] || ctabChanged(tr, js)) return false;
       continue;
     }
     if (changed.has(path[p]) || (p + 1 < n && changed.has(path[p + 1]))) touched = true;
