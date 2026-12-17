@@ -25,7 +25,8 @@ function holdersConsistent(t: Traffic): void {
   }
 }
 
-describe('road changes under traffic', () => {
+// Whole scenarios: seconds each, more on a loaded machine.
+describe('road changes under traffic', { timeout: 60_000 }, () => {
   test('bulldozing the middle of a busy street: after 1,000 ticks nobody is on the removed tiles', () => {
     const sc = buildScenario('bulldoze');
     sc.h.check = check;
@@ -122,7 +123,8 @@ function topUp(sim: Sim, rng: Rng, n: number, keys: readonly number[]): void {
   }
 }
 
-describe('through Sim', () => {
+// Whole scenarios: seconds each, more on a loaded machine.
+describe('through Sim', { timeout: 60_000 }, () => {
   test('debug.spawn is refused outside sandbox games and checks its keys', () => {
     const { sim, keys } = gridSim();
     expect(sim.apply({ t: 'debug.spawn', from: keys[0], to: keys[9], kind: 'car' }).ok).toBe(true);

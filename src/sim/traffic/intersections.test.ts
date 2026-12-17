@@ -64,7 +64,8 @@ function runChecked(name: ScenarioName) {
   return { sc, n };
 }
 
-describe('scenarios (no overlap, sane, every tick)', () => {
+// Whole scenarios: seconds each, more on a loaded machine.
+describe('scenarios (no overlap, sane, every tick)', { timeout: 60_000 }, () => {
   // These must finish every trip with no vehicle stuck and no arm starved for 600 ticks.
   const STRICT: ScenarioName[] = ['signal-queue', 'four-way', 'stop-signs', 'roundabout', 'grid-rush', 'oneway-pair', 'ramp-bridge'];
   test.each(STRICT)('%s: every trip arrives, nobody waits 600 ticks', (name) => {

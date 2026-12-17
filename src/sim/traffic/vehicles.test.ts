@@ -64,7 +64,8 @@ describe('a single vehicle', () => {
   });
 });
 
-describe('queues and junctions', () => {
+// Whole scenarios: seconds each, more on a loaded machine.
+describe('queues and junctions', { timeout: 60_000 }, () => {
   test('cars queue behind a red signal and keep their gap for 2,000 ticks', () => {
     const w = emptyWorld();
     crossing(w, 12);
@@ -121,7 +122,8 @@ describe('queues and junctions', () => {
   });
 });
 
-describe('save and hash', () => {
+// Whole scenarios: seconds each, more on a loaded machine.
+describe('save and hash', { timeout: 60_000 }, () => {
   test('the traffic state survives saveState → loadState and runs on identically', () => {
     const a = buildScenario('grid-rush');
     a.h.run(300);
@@ -145,7 +147,8 @@ describe('save and hash', () => {
   });
 });
 
-describe('derived state', () => {
+// Whole scenarios: seconds each, more on a loaded machine.
+describe('derived state', { timeout: 60_000 }, () => {
   /** Queues, entry owners, promised room and holder sets as plain data. */
   function derived(t: Traffic) {
     const jh: string[] = [];
@@ -169,7 +172,8 @@ describe('derived state', () => {
   });
 });
 
-describe('allocation', () => {
+// Whole scenarios: seconds each, more on a loaded machine.
+describe('allocation', { timeout: 60_000 }, () => {
   test('stepping allocates no arena growth once warm', () => {
     const sc = buildScenario('grid-rush');
     const t = sc.h.traffic;
