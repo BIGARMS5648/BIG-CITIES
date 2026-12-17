@@ -20,8 +20,20 @@ import { BUILDING_BY_ID } from '../../content/buildings';
 import { FACILITY_BY_ID, UTILITY_DEMAND, UTILITY_KINDS, type UtilityKind } from '../../content/facilities';
 import { KIND_OF_ZONE } from '../../content/zones';
 import { CityRecorder } from '../city/growth';
+import { currentAccess, reoccupiedDefId } from '../city/buildings';
 import { roadNeighbour } from '../roads/network';
 import { facilityOutput } from './facilities';
+
+/**
+ * What the shortage notification remembers between hourly checks (part of a save, so a loaded game
+ * notifies on the same tick as the game it was saved from). Per kind in UTILITY_KINDS order.
+ */
+export interface UtilityMemory {
+  /** `cut` at the last hourly check. */
+  lastCut: number[];
+  /** Game day of the last notification, −1 for none. */
+  lastNotifyDay: number[];
+}
 
 export interface Totals {
   /** Output of the facilities with road access (factor included). */
@@ -71,14 +83,21 @@ export class Utilities {
   recomputes = 0;
   private result: Result | null = null;
   private readonly factor: number[] = [1, 1];
-  /**
-   * Per kind: `cut` at the last shortage check and the day of the last notification. Not saved: a
-   * loaded game that is short already notifies once at its first check.
-   */
+  /** Per kind: `cut` at the last shortage check and the day of the last notification (saved: see UtilityMemory). */
   private lastCut: number[] = [0, 0];
   private lastNotifyDay: number[] = [-1, -1];
 
-  constructor(private readonly world: World) {}
+  constructor(private readonly world: World, memory?: UtilityMemory) {
+    if (memory) {
+      this.lastCut = [...memory.lastCut];
+      this.lastNotifyDay = [...memory.lastNotifyDay];
+    }
+  }
+
+  /** The shortage-notification memory, for a save. */
+  memory(): UtilityMemory {
+    return { lastCut: [...this.lastCut], lastNotifyDay: [...this.lastNotifyDay] };
+  }
 
   /** Forgets the cached result (the next read recomputes). */
   invalidate(): void {
@@ -106,14 +125,14 @@ export class Utilities {
   }
 
   /**
-   * The shortage notification, run from the city step (never from a read): when `cut` of a kind
-   * goes from 0 to more, `notify.<kind>.short` (params { n }, at the first cut building), at most
-   * once per game day per kind. It looks only at a result some read already computed and never
-   * recomputes itself (no per-tick work): with a stale cache it waits for the next check.
+   * The shortage notification, run once per game hour by the Sim (Sim.stepUtilities; never from a
+   * read): when `cut` of a kind went from 0 at the previous check to more now,
+   * `notify.<kind>.short` (params { n }, at the first cut building), at most once per game day per
+   * kind. It may recompute (at most once per game hour), so its result and the tick it fires on
+   * depend only on the simulation, never on what the host reads in between.
    */
   checkShortage(day: number, emit: (e: SimEvent) => void): void {
-    const r = this.result;
-    if (!r) return;
+    const r = this.current();
     UTILITY_KINDS.forEach((kind, k) => {
       const cut = r.totals[k].cut, before = this.lastCut[k];
       this.lastCut[k] = cut;
@@ -131,8 +150,10 @@ export class Utilities {
     if (!demand) return false; // a facility
     const r = this.current();
     if (b.state === 'active') return r.served[k].has(id);
-    const n = r.graph.netOf(b.access);
-    return n >= 0 && r.spare[k][n] >= demand[k];
+    // No demand now (under construction, abandoned): could its network serve it as the city would
+    // bring it back, with the access the city would use and the def it would get (level 1)?
+    const n = r.graph.netOf(currentAccess(this.world, b));
+    return n >= 0 && r.spare[k][n] >= DEF_DEMAND.get(reoccupiedDefId(b))![k];
   }
 
   private current(): Result {

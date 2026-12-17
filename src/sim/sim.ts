@@ -17,7 +17,7 @@ import { CITY_INTERVAL, City, CityRecorder } from './city/growth';
 import type { CitySave } from './city/buildings';
 import type { CityEnv } from './city/env';
 import { SimEnv } from './simEnv';
-import { UtilityRecorder, Utilities } from './services/utilities';
+import { UtilityRecorder, Utilities, type UtilityMemory } from './services/utilities';
 import { zonePaintCommand, zonePlanQuery } from './city/zones';
 import { hashWorld } from './hash';
 import {
@@ -44,7 +44,7 @@ export { CITY_INTERVAL };
 export const START_SPEED: SpeedIndex = 1;
 
 /** State a restored Sim starts from (see save/serialize.ts). */
-export interface SimRestore { world: World; tick: number; rng: Rng; speed: SpeedIndex; money: number; city?: CitySave }
+export interface SimRestore { world: World; tick: number; rng: Rng; speed: SpeedIndex; money: number; city?: CitySave; utilities?: UtilityMemory }
 
 type CommandHandler<K extends CommandType> = (sim: Sim, cmd: Extract<Command, { t: K }>, commit: boolean) => CommandResult;
 
@@ -138,7 +138,7 @@ export class Sim {
       this.speed = START_SPEED;
       this.money = STARTING_MONEY;
     }
-    this.utilities = new Utilities(this.world);
+    this.utilities = new Utilities(this.world, restore?.utilities);
     this.rec = new UtilityRecorder(this.world, this.utilities);
     if (!restore) {
       layEntryHighway(this.world, this.rec);
@@ -190,6 +190,7 @@ export class Sim {
     if (this.clock.isNewHour()) {
       this.stepEconomy();
       this.stepFields();
+      this.stepUtilities();
     }
   }
 
@@ -200,12 +201,15 @@ export class Sim {
   /** Every CITY_INTERVAL ticks: buildings and demand. */
   protected stepCity(): void {
     this.city.step();
-    this.utilities.checkShortage(this.clock.day, (e) => this.emit(e));
   }
   /** Every game hour: budget. */
   protected stepEconomy(): void {}
   /** Every game hour: land value, pollution, happiness (part of the map each time). */
   protected stepFields(): void {}
+  /** Every game hour: power and water shortage notifications (may recompute the supply once). */
+  protected stepUtilities(): void {
+    this.utilities.checkShortage(this.clock.day, (e) => this.emit(e));
+  }
 
   /** Vehicle positions; `alloc(n)` supplies the n-float buffer (the worker passes a pool). */
   frame(alloc: (floats: number) => Float32Array = newFloats): FrameSnapshot {

@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'vitest';
 import { Rng } from '../rng';
 import { Sim } from '../sim';
-import { TICKS_PER_DAY } from '../clock';
+import { TICKS_PER_DAY, TICKS_PER_HOUR } from '../clock';
 import type { Command, SimEvent } from '../protocol';
 import { Dir, Zone, roadKey, tileIdx, type Building } from '../types';
 import { testWorld, type TestMap } from '../roads/testWorld';
@@ -170,19 +170,51 @@ describe('supply over road networks', () => {
     street(sim, m, [0, 1], [7, 1]);
     const wind = facility(sim, m, 'power.wind', 0, 0); // 40
     const big = house(sim, m, 'res.high.1x1.3', 1, 2, Dir.N, [1, 1]); // 9 → 31 spare
-    const site = house(sim, m, 'res.high.2x2.1', 2, 2, Dir.N, [2, 1], 'building'); // would need 18
-    const ruin = house(sim, m, 'res.high.2x2.2', 4, 2, Dir.N, [4, 1], 'abandoned'); // would need 30
+    const site = house(sim, m, 'res.high.1x2.1', 2, 2, Dir.N, [2, 1], 'building'); // will need 8
+    const ruin = house(sim, m, 'res.high.2x2.2', 4, 2, Dir.N, [4, 1], 'abandoned'); // re-occupied at level 1: 18
     const remote = house(sim, m, 'res.low.1x1.1', 7, 3, Dir.N, null, 'building');
     expect(sim.utilities.totals('power')).toMatchObject({ demand: 9, cut: 0 }); // no demand while not active
     expect(sim.utilities.powered(site.id)).toBe(true);
     expect(sim.utilities.powered(ruin.id)).toBe(true);
     expect(sim.utilities.powered(remote.id)).toBe(false);
-    house(sim, m, 'res.high.1x1.3', 6, 2, Dir.N, [6, 1]); // 18 used, 22 spare: the ruin (30) no longer fits
+    for (const x of [6, 7]) house(sim, m, 'res.high.1x1.3', x, 2, Dir.N, [x, 1]); // 27 used, 13 spare: the ruin (18) no longer fits
     expect(sim.utilities.powered(site.id)).toBe(true);
     expect(sim.utilities.powered(ruin.id)).toBe(false);
     expect(sim.utilities.powered(wind.id)).toBe(false);
     expect(sim.utilities.powered(9999)).toBe(false);
     expect(sim.utilities.powered(big.id)).toBe(true);
+  });
+
+  test('a building without demand asks for the level-1 demand it would have on re-occupation', () => {
+    const m = testWorld(blank(8, 4));
+    const sim = simOn(m);
+    street(sim, m, [0, 1], [7, 1]);
+    facility(sim, m, 'power.wind', 0, 0); // 40
+    for (const x of [1, 2, 3, 4]) house(sim, m, 'res.high.1x1.3', x, 2, Dir.N, [x, 1]); // 36: 4 spare
+    const ruin = house(sim, m, 'res.high.1x1.3', 5, 2, Dir.N, [5, 1], 'abandoned'); // 9 at level 3, 4 at level 1
+    expect(sim.utilities.powered(ruin.id)).toBe(true);
+    house(sim, m, 'res.low.1x1.1', 6, 2, Dir.N, [6, 1]); // 1 more: 3 spare
+    expect(sim.utilities.powered(ruin.id)).toBe(false);
+  });
+
+  test('an abandoned building is served through the road the city would re-link it to, and is re-occupied', () => {
+    const m = testWorld(blank(6, 3));
+    const sim = simOn(m);
+    street(sim, m, [0, 1], [5, 1]);
+    facility(sim, m, 'power.wind', 4, 0);
+    facility(sim, m, 'water.tower', 5, 0);
+    const home = house(sim, m, 'res.low.2x1.1', 0, 0, Dir.S, [0, 1]); // front row (0,0)–(1,0), fed by (0,1)
+    ok(sim, { t: 'bulldoze', x0: m.x0, z0: m.z0 + 1, x1: m.x0 + 1, z1: m.z0 + 1 });
+    expect(sim.world.buildings.get(home.id)).toMatchObject({ state: 'abandoned', access: roadKey(m.idx(0, 1), 0) });
+    street(sim, m, [1, 1], [2, 1]); // a road in front of the second front tile only
+    expect(sim.world.roads.has(roadKey(m.idx(0, 1), 0))).toBe(false);
+    expect(sim.utilities.powered(home.id)).toBe(true);
+    expect(sim.utilities.watered(home.id)).toBe(true);
+    for (let day = 0; day < 9 && sim.world.buildings.get(home.id)?.state !== 'active'; day++) {
+      for (let i = 0; i < TICKS_PER_DAY; i++) sim.step();
+    }
+    expect(sim.world.buildings.get(home.id)).toMatchObject({ state: 'active', def: 'res.low.2x1.1', access: roadKey(m.idx(1, 1), 0) });
+    expect(sim.utilities.powered(home.id)).toBe(true);
   });
 
   test('the service-budget factor scales output', () => {
@@ -229,54 +261,118 @@ describe('the cache', () => {
 });
 
 describe('shortage notifications', () => {
-  test('when cut goes from 0 to more, once per game day per kind, from the city step (reads never emit)', () => {
+  test('checked once per game hour: when cut goes from 0 to more, once per game day per kind; reads never emit', () => {
     const m = testWorld(blank(8, 4));
     const sim = simOn(m);
     street(sim, m, [0, 1], [7, 1]);
     facility(sim, m, 'power.wind', 0, 0);
     facility(sim, m, 'water.tower', 7, 0);
-    const homes = [1, 2, 3, 4].map((x) => house(sim, m, 'res.high.1x1.3', x, 2, Dir.N, [x, 1])); // 36
-    const events: SimEvent[] = [];
-    const run = (ticks: number) => { for (let i = 0; i < ticks; i++) { sim.step(); events.push(...sim.takeEvents()); } };
-    const shorts = () => events.filter((e) => e.t === 'notify' && e.key.endsWith('.short'));
-    run(40);
+    for (const x of [1, 2, 3, 4]) house(sim, m, 'res.high.1x1.3', x, 2, Dir.N, [x, 1]); // 36 of 40
+    const events: { tick: number; e: SimEvent }[] = [];
+    const run = (ticks: number) => { for (let i = 0; i < ticks; i++) { sim.step(); for (const e of sim.takeEvents()) events.push({ tick: sim.clock.tick, e }); } };
+    const toHour = () => run(TICKS_PER_HOUR - (sim.clock.tick % TICKS_PER_HOUR));
+    const shorts = () => events.filter(({ e }) => e.t === 'notify' && e.key.endsWith('.short'));
+    toHour();
     expect(shorts()).toEqual([]);
     const extra = house(sim, m, 'res.high.1x1.3', 5, 2, Dir.N, [5, 1]); // 45 > 40: the farthest is cut
-    sim.utilities.totals('power');
+    expect(sim.utilities.totals('power').cut).toBe(1);
     expect(sim.takeEvents()).toEqual([]); // a read never emits
-    run(20);
-    expect(shorts()).toEqual([{ t: 'notify', key: 'notify.power.short', params: { n: 1 }, level: 'warn', x: extra.x, z: extra.z }]);
-    // Back to 0 and short again on the same day: no second notification.
+    run(TICKS_PER_HOUR - 1);
+    expect(shorts()).toEqual([]); // not before the hour
+    run(1);
+    expect(shorts()).toEqual([{ tick: sim.clock.tick, e: { t: 'notify', key: 'notify.power.short', params: { n: 1 }, level: 'warn', x: extra.x, z: extra.z } }]);
+    expect(sim.clock.tick % TICKS_PER_HOUR).toBe(0);
+    // Back to 0 at one check and short again at the next, the same day: no second notification.
     sim.utilities.setFactor('power', 2);
-    run(20);
+    run(TICKS_PER_HOUR);
     sim.utilities.setFactor('power', 1);
-    run(20);
+    run(TICKS_PER_HOUR);
     expect(shorts()).toHaveLength(1);
-    // The next day it may notify again.
+    // A cut that comes and goes between two checks is not seen.
     sim.utilities.setFactor('power', 2);
     run(TICKS_PER_DAY);
     sim.utilities.setFactor('power', 1);
-    run(20);
+    run(TICKS_PER_HOUR / 2);
+    sim.utilities.setFactor('power', 2);
+    run(TICKS_PER_HOUR);
+    expect(shorts()).toHaveLength(1);
+    // The next day it may notify again.
+    sim.utilities.setFactor('power', 1);
+    run(TICKS_PER_HOUR);
     expect(shorts()).toHaveLength(2);
-    void homes;
   });
 });
 
-describe('saves', () => {
-  /** A small town that grows under the default environment, with a turbine too weak for all of it. */
-  function town(): Sim {
-    const m = testWorld(blank(16, 6));
-    const sim = simOn(m);
-    street(sim, m, [0, 2], [15, 2]);
-    ok(sim, { t: 'zone.paint', zone: Zone.ResLow, x0: m.x0 + 1, z0: m.z0, x1: m.x0 + 15, z1: m.z0 + 1 });
-    ok(sim, { t: 'zone.paint', zone: Zone.ComLow, x0: m.x0 + 1, z0: m.z0 + 3, x1: m.x0 + 15, z1: m.z0 + 4 });
-    facility(sim, m, 'power.wind', 0, 1);
-    facility(sim, m, 'water.tower', 0, 3);
-    return sim;
-  }
+/**
+ * A town on an 20×6 drawing: a street on row 2, low-density homes on rows 0–1 and shops on rows 3–4
+ * (columns 1–15), a turbine too weak for all of it and a water tower. Columns 16–19 stay free.
+ */
+function town(): { sim: Sim; m: TestMap } {
+  const m = testWorld(blank(20, 6));
+  const sim = simOn(m);
+  street(sim, m, [0, 2], [19, 2]);
+  ok(sim, { t: 'zone.paint', zone: Zone.ResLow, x0: m.x0 + 1, z0: m.z0, x1: m.x0 + 15, z1: m.z0 + 1 });
+  ok(sim, { t: 'zone.paint', zone: Zone.ComLow, x0: m.x0 + 1, z0: m.z0 + 3, x1: m.x0 + 15, z1: m.z0 + 4 });
+  facility(sim, m, 'power.wind', 0, 1);
+  facility(sim, m, 'water.tower', 0, 3);
+  return { sim, m };
+}
 
+describe('notifications are part of the deterministic output', () => {
+  /** A sim driven in lockstep: its events stamped with their tick, optionally reading stats() after every tick. */
+  interface Actor { sim: Sim; events: string[]; readStats: boolean }
+  function drive(actors: Actor[], plan: ReadonlyMap<number, Command>, until: number, onTick?: (tick: number) => void): void {
+    const lead = actors[0].sim;
+    while (lead.clock.tick < until) {
+      const cmd = plan.get(lead.clock.tick);
+      for (const a of actors) {
+        if (cmd) a.sim.apply(cmd);
+        a.sim.step();
+        for (const e of a.sim.takeEvents()) a.events.push(`${a.sim.clock.tick} ${JSON.stringify(e)}`);
+        if (a.readStats) a.sim.stats();
+      }
+      onTick?.(lead.clock.tick);
+    }
+  }
+  const shortsOf = (events: string[]) => events.filter((e) => e.includes('.short"'));
+
+  test('the same commands give the same events on the same ticks, whatever the host reads; a loaded game notifies like the saved one', () => {
+    const a = town(), b = town();
+    const m = a.m;
+    // Coal (600) ends the shortage of the growing town; bulldozing it starts it again a day later.
+    const coal: Command = { t: 'place', def: 'power.coal', x: m.x0 + 16, z: m.z0 - 1, rot: Dir.S };
+    const plan = new Map<number, Command>([
+      [Math.round(1.5 * TICKS_PER_DAY) + 7, coal],
+      [Math.round(2.6 * TICKS_PER_DAY) + 3, { t: 'bulldoze', x0: m.x0 + 16, z0: m.z0, x1: m.x0 + 16, z1: m.z0 }],
+    ]);
+    const quiet: Actor = { sim: a.sim, events: [], readStats: false };
+    const reader: Actor = { sim: b.sim, events: [], readStats: true };
+    const actors = [quiet, reader];
+    // Saves: one before any shortage, one shortly after each of the first two notifications.
+    const loaded: { from: number; actor: Actor }[] = [];
+    const saveAt = new Set([101]);
+    let seen = 0;
+    drive(actors, plan, Math.round(3.8 * TICKS_PER_DAY), (tick) => {
+      const n = shortsOf(quiet.events).length;
+      if (n > seen) { seen = n; saveAt.add(tick + 13); }
+      if (saveAt.has(tick)) {
+        const actor: Actor = { sim: Sim.load(structuredClone(quiet.sim.save())), events: [], readStats: tick % 2 === 0 };
+        loaded.push({ from: quiet.events.length, actor });
+        actors.push(actor);
+      }
+    });
+    const shorts = shortsOf(quiet.events);
+    expect(shorts.length).toBeGreaterThanOrEqual(2); // started, ended (coal), started again
+    expect(shorts.some((e) => e.includes('notify.power.short'))).toBe(true);
+    expect(reader.events).toEqual(quiet.events);
+    expect(loaded).toHaveLength(3);
+    for (const { from, actor } of loaded) expect(actor.events).toEqual(quiet.events.slice(from));
+  }, 120_000);
+});
+
+describe('saves', () => {
   test('a loaded game answers exactly like the saved one, and has the same hash days later', () => {
-    const a = town();
+    const a = town().sim;
     for (let i = 0; i < TICKS_PER_DAY; i++) a.step();
     expect(zoneBuildings(a).length).toBeGreaterThan(4);
     expect(a.utilities.totals('power').cut).toBeGreaterThan(0); // the test needs a short network
@@ -290,6 +386,17 @@ describe('saves', () => {
     const reloaded = Sim.load(structuredClone(b.save()));
     for (let i = 0; i < TICKS_PER_DAY; i++) { a.step(); reloaded.step(); }
     expect(reloaded.hash()).toBe(a.hash());
+  });
+
+  test('the notification memory is saved; a damaged one is corrupt, a missing one gets the new-game default', () => {
+    const data = town().sim.save();
+    type St = { utilities?: unknown };
+    const withMemory = (u: unknown) => { const d = structuredClone(data); (d.state as St).utilities = u; return d; };
+    expect((data.state as St).utilities).toEqual({ lastCut: [0, 0], lastNotifyDay: [-1, -1] });
+    for (const bad of [{ lastCut: [0], lastNotifyDay: [-1, -1] }, { lastCut: [0, -1], lastNotifyDay: [-1, -1] }, { lastCut: [0, 0], lastNotifyDay: [1.5, -1] }, 7]) {
+      expect(() => Sim.load(withMemory(bad)), JSON.stringify(bad)).toThrow(/corrupt/i);
+    }
+    expect(Sim.load(withMemory(undefined)).utilities.memory()).toEqual({ lastCut: [0, 0], lastNotifyDay: [-1, -1] });
   });
 });
 

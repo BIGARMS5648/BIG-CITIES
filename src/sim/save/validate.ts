@@ -10,7 +10,8 @@ import { PRESET_IDS } from '../mapgen/presets';
 import { RESERVED_ROUNDABOUT } from '../roads/network';
 import type { BuildingLife, CitySave } from '../city/buildings';
 import { BUILDING_BY_ID } from '../../content/buildings';
-import { FACILITY_BY_ID } from '../../content/facilities';
+import { FACILITY_BY_ID, UTILITY_KINDS } from '../../content/facilities';
+import type { UtilityMemory } from '../services/utilities';
 import { ZONE_KINDS } from '../../content/zones';
 import { SaveError } from './migrate';
 
@@ -177,9 +178,16 @@ function validateCity(c: unknown, world: { buildings: Building[] }): void {
   if (seen.size !== zoneIds.size) corrupt('city.lives missing');
 }
 
+/** The shortage notification's memory: per utility kind, a cut count and a day (−1 = never). */
+const UTILITY_MEMORY_FIELDS: Record<keyof UtilityMemory, Pred> = {
+  lastCut: (v) => Array.isArray(v) && v.length === UTILITY_KINDS.length && v.every(intIn(0, 0x7fffffff)),
+  lastNotifyDay: (v) => Array.isArray(v) && v.length === UTILITY_KINDS.length && v.every(intIn(-1, 0x7fffffff)),
+};
+
 export function validateSimState(state: unknown): void {
   if (!isObj(state)) corrupt('not an object');
   for (const [k, ok] of Object.entries(STATE_FIELDS)) if (!ok(state[k])) corrupt(k);
   validateWorldSnapshot(state.world);
   validateCity(state.city, state.world as { buildings: Building[] });
+  checkRecord('utilities', state.utilities, UTILITY_MEMORY_FIELDS);
 }

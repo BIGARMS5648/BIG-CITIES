@@ -7,6 +7,7 @@ import { START_SPEED, Sim } from '../sim';
 import { MAP_H, MAP_W } from '../types';
 import { World, type WorldSnapshot } from '../world';
 import type { CitySave } from '../city/buildings';
+import type { UtilityMemory } from '../services/utilities';
 import { SAVE_VERSION, type SaveData, type SaveMeta } from './format';
 import { SaveError } from './migrate';
 import { validateSimState } from './validate';
@@ -26,6 +27,8 @@ export interface SimStateV1 {
   money: number;
   /** Zone building timers, growth cursors and the city's rng stream. */
   city: CitySave;
+  /** The shortage notification's memory (the supply itself is derived, never saved). */
+  utilities: UtilityMemory;
 }
 
 /** A deep copy of the simulation state. */
@@ -38,6 +41,7 @@ export function serializeSim(sim: Sim): unknown {
     sandbox: sim.sandbox,
     money: sim.money,
     city: sim.city.state.save(),
+    utilities: sim.utilities.memory(),
   };
   return state;
 }
@@ -52,6 +56,8 @@ export const OPTIONAL_DEFAULTS: { [K in keyof SimStateV1]?: () => SimStateV1[K] 
   // Development saves from before zones: an empty city. Fills `lives` for no buildings only, so a
   // save that has buildings but no city section stays corrupt.
   city: () => ({ nextId: 1, rng: new Rng(0).fork('city').state(), cursors: [0, 0, 0, 0], levelUps: 0, lives: [] }),
+  // Saves from before utilities: nothing cut, nothing notified (a new game's memory).
+  utilities: () => ({ lastCut: [0, 0], lastNotifyDay: [-1, -1] }),
 };
 
 /** The same for fields of the world snapshot inside the state. */
@@ -82,7 +88,7 @@ export function deserializeSim(state: unknown): Sim {
     const world = World.fromSnapshot(s.world);
     return new Sim(
       { seed: world.seed, preset: world.preset, sandbox: s.sandbox },
-      { world, tick: s.tick, rng: Rng.from(s.rng), speed: s.speed, money: s.money, city: s.city },
+      { world, tick: s.tick, rng: Rng.from(s.rng), speed: s.speed, money: s.money, city: s.city, utilities: s.utilities },
     );
   } catch (e) {
     if (e instanceof SaveError) throw e;

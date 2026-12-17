@@ -219,6 +219,12 @@ const isCommerce = (def: BuildingDef) => def.zone === Zone.ComLow || def.zone ==
 const levelDef = (def: BuildingDef, level: 1 | 2 | 3): string =>
   buildingDefId(def.zone as Exclude<Zone, Zone.None>, def.w, def.d, level);
 
+/** The def a zone building gets when it becomes active again: level 1 of its group (re-occupation). */
+export const reoccupiedDefId = (b: Building): string => levelDef(defOf(b), 1);
+
+/** The access a zone building would use now: its own while valid, else the re-linked one (−1 when none). */
+export const currentAccess = (w: World, b: Building): number => (accessValid(w, b) ? b.access : relinkAccess(w, b));
+
 const at = (b: Building) => ({ id: b.id, x: b.x, z: b.z });
 
 /** Starts a level-1 building on `lot` (construction of GROWTH.buildHoursMin..Max game hours). */
@@ -285,11 +291,11 @@ function dailyAbandoned(ctx: CityCtx, b: Building, life: BuildingLife): void {
     return;
   }
   const def = defOf(b);
-  const access = accessValid(world, b) ? b.access : relinkAccess(world, b);
+  const access = currentAccess(world, b);
   if (access < 0 || !env.powered(b) || !env.watered(b) || env.demand(kindOfDef(def)) <= ABANDON.reoccupyDemand) return;
   if (ctx.state.rng.next() >= ABANDON.reoccupyChance) return;
   Object.assign(life, { levelSince: ctx.tick, noUtil: 0, lowSat: 0, lowJobs: 0, noGoods: 0, abandoned: 0 });
-  ctx.rec.setBuilding({ ...b, def: levelDef(def, 1), level: 1, state: 'active', progress: 1, access });
+  ctx.rec.setBuilding({ ...b, def: reoccupiedDefId(b), level: 1, state: 'active', progress: 1, access });
 }
 
 /**
