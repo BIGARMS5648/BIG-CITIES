@@ -116,6 +116,16 @@ export const ROAD_FURNITURE = {
   fill: { model: `${CK}tile-high`, faces: Dir.N },
 } as const;
 
+/**
+ * Parts of road models the roads leave out, by height above the model's origin: the triangles lying
+ * wholly below `below`. road-bridge: the kit models an underpass, with a full ground-level road
+ * (carriageway 0.01, kerbs 0.02) under its deck frame; drawn under an elevated deck or over water it
+ * reads as a second road. The frame's pillar feet start at 0.02 and stay.
+ */
+export const ROAD_MODEL_CROPS: Readonly<Record<string, { below: number }>> = {
+  [`${CK}road-bridge`]: { below: 0.021 },
+};
+
 /** Flat 1×1 slab the road previews put under a tile (a tile that cannot be built, a bulldoze area). */
 export const GHOST_TILE_MODEL = `${CK}tile-low`;
 

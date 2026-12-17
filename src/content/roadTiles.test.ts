@@ -10,7 +10,7 @@ import { createIO } from '../../tools/assets/lib/glbio.mjs';
 import type { RoadShapeName } from '../sim/roads/shape';
 import type { RoadTypeId } from '../sim/types';
 import { ROADS } from './roads';
-import { GHOST_TILE_MODEL, ROAD_FURNITURE, ROAD_SHAPES, ROAD_TILES, ROUNDABOUT_TILE, roadTileModels } from './roadTiles';
+import { GHOST_TILE_MODEL, ROAD_FURNITURE, ROAD_MODEL_CROPS, ROAD_SHAPES, ROAD_TILES, ROUNDABOUT_TILE, roadTileModels } from './roadTiles';
 
 const ROOT = resolve(__dirname, '../..');
 const manifest = JSON.parse(readFileSync(resolve(ROOT, 'public/assets/manifest.json'), 'utf8')) as {
@@ -246,5 +246,38 @@ describe('ROAD_TILES turns (derived from the baked models)', () => {
     expect(reach(tip)).toBeGreaterThan(0.1);
     const tipSide = Math.abs(tip[0]) > Math.abs(tip[2]) ? (tip[0] > 0 ? 1 : 3) : tip[2] > 0 ? 2 : 0;
     expect(tipSide).toBe(ROAD_FURNITURE.arrow.faces);
+  });
+});
+
+describe('ROAD_MODEL_CROPS (derived from the baked models)', () => {
+  beforeAll(async () => {
+    await loadKits([...new Set(Object.keys(ROAD_MODEL_CROPS).map((id) => id.slice(0, id.indexOf('/'))))]);
+  }, 60_000);
+
+  const tris = (g: Geo) => {
+    const out: number[][][] = [];
+    for (let t = 0; t < g.idx.length; t += 3) out.push([0, 1, 2].map((k) => g.pos[g.idx[t + k]]));
+    return out;
+  };
+  const yMax = (t: number[][]) => Math.max(...t.map((p) => p[1]));
+
+  it('road-bridge: the crop is exactly its ground-level road (an underpass across the tile), and nothing of the frame or deck', () => {
+    const id = ROAD_TILES.street.bridge.model!;
+    const below = ROAD_MODEL_CROPS[id]?.below;
+    expect(below).toBeDefined();
+    const all = tris(geo(id));
+    const dropped = all.filter((t) => yMax(t) < below!);
+    const kept = all.filter((t) => yMax(t) >= below!);
+    // What goes is a full road surface lying on the model's origin: it spans the tile from side to side.
+    expect(dropped.length).toBeGreaterThan(10);
+    const xs = dropped.flat().map((p) => p[0]), zs = dropped.flat().map((p) => p[2]);
+    expect(Math.min(...xs)).toBeCloseTo(-0.5, 2);
+    expect(Math.max(...xs)).toBeCloseTo(0.5, 2);
+    expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(0.75);
+    // What stays starts at the pillar feet just above that floor and reaches the deck (carriageway BRIDGE_SURFACE).
+    const keptMinY = Math.min(...kept.flat().map((p) => p[1]));
+    expect(keptMinY).toBeGreaterThan(below! - 0.005);
+    expect(keptMinY).toBeLessThan(0.15);
+    expect(Math.max(...kept.map(yMax))).toBeGreaterThan(ROAD_TILES.street.bridge.surface!);
   });
 });

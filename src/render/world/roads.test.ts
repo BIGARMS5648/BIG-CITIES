@@ -1,7 +1,8 @@
-import { type BatchedMesh, Matrix4, MeshStandardMaterial, Vector3 } from 'three';
+import { type BatchedMesh, Box3, Matrix4, MeshStandardMaterial, Vector3 } from 'three';
 import { describe, expect, test } from 'vitest';
 import { ROADS } from '../../content/roads';
-import { ROAD_BUILD_ANIM as A, ROAD_FURNITURE, roadTileModels } from '../../content/roadTiles';
+import { GHOST_TILE_MODEL, ROAD_BUILD_ANIM as A, ROAD_FURNITURE, ROAD_MODEL_CROPS, ROAD_TILES, roadTileModels } from '../../content/roadTiles';
+import { GhostLayer } from './ghosts';
 import { DeltaRecorder, type WorldDelta } from '../../sim/delta';
 import { commitRoad, planRoad } from '../../sim/roads/placement';
 import { bulldozeRect } from '../../sim/roads/pieces';
@@ -193,6 +194,21 @@ describe('RoadLayer', () => {
     expect(instanceYs(l)).toEqual(a);
     expect(new Set(a.map((y) => y.toFixed(4))).size).toBeGreaterThan(2); // caught mid-flight
     l.dispose();
+  });
+
+  test('road layer and preview draw the bridge model without its underpass floor (ROAD_MODEL_CROPS)', () => {
+    const bridge = ROAD_TILES.street.bridge.model!;
+    const below = ROAD_MODEL_CROPS[bridge].below;
+    const m = testWorld('..........');
+    const l = new RoadLayer(m.w, fakeAssets(), new MeshStandardMaterial());
+    const props = meshes(l).find((b) => b.name === 'road-props')!;
+    const gid = roadTileModels().filter((id) => !FLAT_ROAD_MODELS.has(id)).indexOf(bridge);
+    expect(props.getBoundingBoxAt(gid, new Box3())!.min.y).toBeGreaterThanOrEqual(below);
+    const g = new GhostLayer(fakeAssets());
+    const ghostId = [...roadTileModels(), GHOST_TILE_MODEL].indexOf(bridge);
+    for (const b of g.object.children as BatchedMesh[]) expect(b.getBoundingBoxAt(ghostId, new Box3())!.min.y, b.name).toBeGreaterThanOrEqual(below);
+    l.dispose();
+    g.dispose();
   });
 
   test('a terrain change under a road redraws it (a pier or a kind may change)', () => {

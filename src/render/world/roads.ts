@@ -17,6 +17,7 @@ import type { World } from '../../sim/world';
 import type { RenderLayer } from '../renderer';
 import { dropOffset, sinkOffset, staggerDelays } from './buildAnim';
 import { PlacementBatch } from './placementBatch';
+import { roadGeometry } from './roadModels';
 import { roadPlacements, type RoadPlacement } from './roadPlacements';
 
 const { MAP_W, MAP_H } = T;
@@ -44,7 +45,7 @@ export class RoadBatches {
   readonly props: PlacementBatch;
 
   constructor(assets: AssetStore, material: Material, models: readonly string[], capacity: number, flatModels: ReadonlySet<string>) {
-    const geos = (ids: string[]) => new Map(ids.map((id) => [id, assets.geometry(id)] as const));
+    const geos = (ids: string[]) => new Map(ids.map((id) => [id, roadGeometry(assets, id)] as const));
     this.flat = new PlacementBatch(geos(models.filter((id) => flatModels.has(id))), capacity, material);
     this.props = new PlacementBatch(geos(models.filter((id) => !flatModels.has(id))), Math.ceil(capacity / 2), material);
     const flat = this.flat.mesh, props = this.props.mesh;

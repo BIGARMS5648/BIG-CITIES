@@ -159,11 +159,10 @@ function junctionPosts(p: RoadPiece, cx: number, cz: number, out: RoadPlacement[
   }
 }
 
-/** A road map that shows `over` on top of `base` (for pieces that are planned, not built). */
 /**
- * `base` with `over` laid on top, read-only. Every read (get, has, size, iteration) sees both; every
- * write throws, so code handed the planned view can neither change the world nor silently read a
- * half-empty map.
+ * `base` with `over` laid on top, read-only (`over` = pieces that are planned, not built). Every read
+ * (get, has, size, iteration) sees both; every write throws, so code handed the planned view can
+ * neither change the world nor silently read a half-empty map.
  */
 class OverlayRoads extends Map<number, RoadPiece> {
   constructor(private readonly base: ReadonlyMap<number, RoadPiece>, private readonly over: ReadonlyMap<number, RoadPiece>) {
