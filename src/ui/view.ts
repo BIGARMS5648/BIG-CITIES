@@ -5,10 +5,11 @@ import type { BudgetView, BuildItem, FeedItem, MilestoneView } from './model';
 
 const clamp = (v: number, lo: number, hi: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
 
-/** Build cost as the player reads it: "₵30 per tile", "₵2,500", "Free". */
-export function costLabel(item: Pick<BuildItem, 'cost' | 'costUnit'>): string {
+/** Build cost as the player reads it: "₵30 per tile", "₵2,500", "Free"; `short` gives "₵30/tile" for item cards. */
+export function costLabel(item: Pick<BuildItem, 'cost' | 'costUnit'>, short = false): string {
   if (item.costUnit === 'free' || !item.cost) return t('build.cost.free');
-  return item.costUnit === 'tile' ? t('build.cost.tile', { cost: formatMoney(item.cost) }) : formatMoney(item.cost);
+  if (item.costUnit === 'each') return formatMoney(item.cost);
+  return t(short ? 'build.cost.tileShort' : 'build.cost.tile', { cost: formatMoney(item.cost) });
 }
 
 /** Weekly upkeep line, or null when the item costs nothing to keep. */

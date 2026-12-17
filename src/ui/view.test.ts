@@ -9,6 +9,7 @@ describe('cost and upkeep labels', () => {
   test('per tile, each and free', () => {
     expect(costLabel({ cost: 30, costUnit: 'tile' })).toBe('₵30 per tile');
     expect(costLabel({ cost: 2500, costUnit: 'each' })).toBe('₵2,500');
+    expect(costLabel({ cost: 30, costUnit: 'tile' }, true)).toBe('₵30/tile');
     expect(costLabel({ costUnit: 'free' })).toBe('Free');
     expect(costLabel({ cost: 0, costUnit: 'each' })).toBe('Free');
     setLocale('ko');

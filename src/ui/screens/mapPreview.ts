@@ -45,3 +45,18 @@ export function drawMapPreview(src: PreviewSource): HTMLCanvasElement {
   if (ctx) ctx.putImageData(new ImageData(previewPixels(src), src.width, src.depth), 0, 0);
   return canvas;
 }
+
+const urls = new Map<string, string>();
+
+/** A data URL of a preview (cached per key), so the same picture can show in several places at once. */
+export function previewUrl(key: string, img: ImageBitmap | HTMLCanvasElement): string {
+  const hit = urls.get(key);
+  if (hit) return hit;
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  c.getContext('2d')?.drawImage(img, 0, 0);
+  const url = c.toDataURL();
+  urls.set(key, url);
+  return url;
+}

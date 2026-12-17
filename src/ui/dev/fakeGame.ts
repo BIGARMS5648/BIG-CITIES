@@ -143,7 +143,7 @@ export function fakeGame(opts: FakeOptions = {}): { game: UiGame; log: FakeLog; 
   const feedItem = (): FeedItem => {
     const s = FEED_SCRIPT[feedStep++ % FEED_SCRIPT.length];
     const day = Math.floor(minutes / DAY_MIN) + 1;
-    return { id: ++feedId, key: s.key, level: s.level, params: s.params, at: s.at ? { x: 96 + Math.floor(rand() * 48), z: 96 + Math.floor(rand() * 48) } : undefined, day, minuteOfDay: (minutes % DAY_MIN) - (8 - feedStep) * 37 };
+    return { id: ++feedId, key: s.key, level: s.level, params: s.params, at: s.at ? { x: 96 + Math.floor(rand() * 48), z: 96 + Math.floor(rand() * 48) } : undefined, day, minuteOfDay: (((minutes - (8 - feedStep) * 37) % DAY_MIN) + DAY_MIN) % DAY_MIN };
   };
   const feed = signal<readonly FeedItem[]>(Array.from({ length: opts.feed ?? 3 }, feedItem));
 
