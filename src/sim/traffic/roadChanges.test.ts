@@ -286,9 +286,14 @@ describe('through Sim', { timeout: 60_000 }, () => {
     expect(copy.traffic.removedByEdit).toBe(removed.length);
     for (let k = 0; k < 200; k++) { sim.step(); copy.step(); }
     expect(copy.hash()).toBe(sim.hash());
-    // A trip to a piece that is cut off from the rest fails (with its event) and is no removal.
+    // Until a trip layer takes them, the Sim drops the removals every city step (only the count stays).
+    expect(sim.traffic.removals.length).toBe(0);
+    // Vehicles that reach the cut before they could re-route are removals too, never failures.
+    expect(sim.traffic.removedByEdit).toBeGreaterThanOrEqual(removed.length);
+    // A trip to a piece that is cut off from the rest is refused and is no removal.
+    const removedNow = sim.traffic.removedByEdit;
     expect(sim.apply({ t: 'road.build', type: 'street', from: tileIdx(150, 150), to: tileIdx(150, 152), mode: 'auto' }).ok).toBe(true);
     expect(sim.apply({ t: 'debug.spawn', from: k0(102, 110), to: k0(150, 151), kind: 'car' }).ok).toBe(false);
-    expect(sim.traffic.removedByEdit).toBe(removed.length);
+    expect(sim.traffic.removedByEdit).toBe(removedNow);
   });
 });

@@ -219,6 +219,9 @@ export class Sim {
   /** Every CITY_INTERVAL ticks: buildings and demand. */
   protected stepCity(): void {
     this.city.step();
+    // Trips the road edits removed: nothing takes them yet (the trip layer will), so they are
+    // dropped here and only counted (traffic.removedByEdit); the saved list stays short.
+    this.traffic.takeRemovals();
   }
   /** Every game hour: budget. */
   protected stepEconomy(): void {}
