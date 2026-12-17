@@ -108,6 +108,8 @@ export function assertSane(t: Traffic): void {
 
 export interface TripStats {
   started: number; arrived: number; failed: number; busyRetries: number;
+  /** Trips whose vehicle a road edit removed (not failures). */
+  removed: number;
   /** Per arrived trip: ticks taken and free-flow ticks. */
   times: number[]; free: number[];
   /** Longest a single vehicle stood still, ticks. */
@@ -122,7 +124,7 @@ export interface TripStats {
  */
 export class Harness {
   readonly traffic: Traffic;
-  readonly stats: TripStats = { started: 0, arrived: 0, failed: 0, busyRetries: 0, times: [], free: [], maxStill: 0, flow: [] };
+  readonly stats: TripStats = { started: 0, arrived: 0, failed: 0, removed: 0, busyRetries: 0, times: [], free: [], maxStill: 0, flow: [] };
   private queues = new Map<number, TripSpec[]>();
   private started = new Map<number, { tick: number; free: number }>();
   private nextId = 1;
@@ -166,6 +168,7 @@ export class Harness {
       if (s) { this.stats.times.push(t.tick - s.tick); this.stats.free.push(s.free); this.started.delete(a.origin); }
     }
     for (const f of t.takeFailures()) { this.stats.failed++; this.started.delete(f.origin); }
+    for (const r of t.takeRemovals()) { this.stats.removed++; this.started.delete(r.origin); }
     const st = t.st;
     for (let i = 0; i < st.hwm; i++) if (st.alive[i] && st.wait[i] > this.stats.maxStill) this.stats.maxStill = st.wait[i];
     if (t.tick % this.sampleEvery === 0) this.stats.flow.push(t.flow());
@@ -188,7 +191,7 @@ export class Harness {
 export function summary(s: TripStats): string {
   const ratio = s.times.map((t, k) => t / Math.max(1, s.free[k]));
   const mean = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
-  return `started ${s.started} arrived ${s.arrived} failed ${s.failed} | trip ticks mean ${mean(s.times).toFixed(0)}`
+  return `started ${s.started} arrived ${s.arrived} failed ${s.failed} removed ${s.removed} | trip ticks mean ${mean(s.times).toFixed(0)}`
     + ` (free ${mean(s.free).toFixed(0)}, ×${mean(ratio).toFixed(2)}) worst ${Math.max(0, ...s.times)}`
     + ` (×${Math.max(0, ...ratio).toFixed(2)}) | longest still ${s.maxStill} | flow ${s.flow.map((f) => f.toFixed(2)).join(' ')}`;
 }

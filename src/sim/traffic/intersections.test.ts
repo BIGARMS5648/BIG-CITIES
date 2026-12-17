@@ -83,7 +83,7 @@ describe('scenarios (no overlap, sane, every tick)', { timeout: 60_000 }, () => 
     const { sc } = runChecked('bulldoze');
     const s = sc.h.stats;
     expect(sc.h.traffic.count).toBe(0);
-    expect(s.arrived + s.failed).toBeGreaterThanOrEqual(s.started);
+    expect(s.arrived + s.failed + s.removed).toBe(400); // every trip, also those that never started
     expect(s.arrived).toBeGreaterThan(s.started * 0.95);
   });
 

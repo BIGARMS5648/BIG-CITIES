@@ -101,8 +101,17 @@ export class Traffic extends TrafficCore {
 
   /** Trips that arrived during the last step() (reused array, valid until the next step()). */
   takeArrivals(): readonly TripSpec[] { return this.arrivals; }
-  /** Trips that failed during the last step() or a road change since (reused array). */
+  /** Trips that failed during the last step(): no route, or stuck too long (reused array). */
   takeFailures(): readonly TripSpec[] { return this.failures; }
+  /**
+   * Trips whose vehicle a road edit removed (the player reshaped the road under it) since the last
+   * call: not failures, so they cost nobody satisfaction. Kept until taken.
+   */
+  takeRemovals(): TripSpec[] {
+    const r = this.removals;
+    if (r.length) this.removals = [];
+    return r;
+  }
 
   /** One tick. */
   step(): void {
@@ -314,10 +323,10 @@ export class Traffic extends TrafficCore {
 
   /**
    * After a road change: the graph has been rebuilt incrementally for `keys` (the changed road
-   * keys; slots of the other pieces stay). Vehicles on a
-   * removed piece are removed (failed, no notification: the player caused it); a vehicle whose
-   * current move became illegal re-routes from its tile if it has barely entered it, else is
-   * removed; every vehicle whose remaining path contains a changed key is flagged for re-routing.
+   * keys; slots of the other pieces stay). Vehicles on a removed piece are removed (takeRemovals:
+   * not a failure, no notification, the player caused it); a vehicle whose current move became
+   * illegal re-routes from its tile if it has barely entered it, else is removed; every vehicle
+   * whose remaining path contains a changed key is flagged for re-routing.
    */
   onRoadsChanged(keys: readonly number[]): void {
     // Lane offsets and piece types as they were (slots and road facts are still the old ones here).
@@ -354,10 +363,11 @@ export class Traffic extends TrafficCore {
     if (dropped) rebuildIndex(this);
   }
 
-  /** Removes vehicle i during a road change (indexes are rebuilt afterwards). */
+  /** Removes vehicle i during a road change (indexes are rebuilt afterwards): a removal, not a failure. */
   private drop(i: number): void {
     const st = this.st;
-    this.failures.push(st.trips[i]!);
+    this.removals.push(st.trips[i]!);
+    this.removedByEdit++;
     st.queue[i] = -1;
     st.free(i);
   }

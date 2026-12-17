@@ -4,7 +4,7 @@
 //   scenarios: straight, signal-queue, four-way, stop-signs, roundabout, oneway-pair, ramp-bridge,
 //   grid-rush, bulldoze. Writes <out>/<scenario>-t<tick>.svg every K ticks (default 200) and turns
 //   N of them (default 6, spread over the run) into PNGs with Playwright. Default out: .shots/traffic.
-//   Prints trips started/arrived/failed, trip times against free flow, the longest standstill and
+//   Prints trips started/arrived/failed/removed by an edit, trip times against free flow, the longest standstill and
 //   flow() over time. --px sets pixels per tile (default 24); --focus draws only the tiles within r
 //   of (x, z), for close-ups of one junction; --seed picks the scenario's trips (default 1).
 //
@@ -115,7 +115,7 @@ function svgOf(sc: Scenario): string {
       + `<rect x="${(-Wd / 2 + 1).toFixed(1)}" y="${(-L / 2).toFixed(1)}" width="${(Wd - 2).toFixed(1)}" height="2" fill="#fff"/></g>`);
   }
   const s = sc.h.stats;
-  parts.push(`<text x="6" y="${H + 17}" font-family="monospace" font-size="${Math.min(13, W / 45).toFixed(1)}" fill="#fff">${sc.name} tick ${t.tick} · vehicles ${t.count} · arrived ${s.arrived} · failed ${s.failed} · flow ${t.flow().toFixed(2)}</text>`);
+  parts.push(`<text x="6" y="${H + 17}" font-family="monospace" font-size="${Math.min(13, W / 45).toFixed(1)}" fill="#fff">${sc.name} tick ${t.tick} · vehicles ${t.count} · arrived ${s.arrived} · failed ${s.failed} · removed ${s.removed} · flow ${t.flow().toFixed(2)}</text>`);
   parts.push('</svg>');
   return parts.join('\n');
 }

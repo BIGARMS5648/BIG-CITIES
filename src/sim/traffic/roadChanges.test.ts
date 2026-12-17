@@ -228,4 +228,38 @@ describe('through Sim', { timeout: 60_000 }, () => {
     expect(copy.hash()).toBe(sim.hash());
     expect(Array.from(copy.frame().data)).toEqual(Array.from(sim.frame().data));
   });
+
+  test('vehicles removed by a road edit are removals, not failed trips; a trip with no route left still fails', () => {
+    const { sim, keys } = gridSim();
+    const rng = new Rng(9);
+    for (let k = 0; k < 150; k++) { topUp(sim, rng, 400, keys); sim.step(); }
+    sim.takeEvents();
+    sim.traffic.takeRemovals();
+    // Every vehicle standing on the 3 × 37 tiles of one street goes with it.
+    const onStreet = (): number => {
+      let n = 0;
+      const st = sim.traffic.st;
+      for (let i = 0; i < st.hwm; i++) if (st.alive[i] && ((st.key[i] & 0xffff) % 240) === 120) n++;
+      return n;
+    };
+    const before = onStreet();
+    expect(before).toBeGreaterThan(5);
+    const failsBefore = sim.traffic.takeFailures().length;
+    expect(sim.apply({ t: 'bulldoze', x0: 120, z0: 102, x1: 120, z1: 138 }).ok).toBe(true);
+    const removed = sim.traffic.takeRemovals();
+    expect(removed.length).toBeGreaterThanOrEqual(before);
+    expect(sim.traffic.removedByEdit).toBe(removed.length);
+    expect(sim.traffic.takeFailures().length).toBe(failsBefore); // nothing added by the edit
+    expect(sim.takeEvents().filter((e) => e.t === 'trip.failed')).toHaveLength(0);
+    expect(sim.traffic.takeRemovals()).toHaveLength(0); // taken once
+    // A save right after the edit (vehicles still to re-route round it) loads and runs on identically.
+    const copy = Sim.load(structuredClone(sim.save()));
+    expect(copy.traffic.removedByEdit).toBe(removed.length);
+    for (let k = 0; k < 200; k++) { sim.step(); copy.step(); }
+    expect(copy.hash()).toBe(sim.hash());
+    // A trip to a piece that is cut off from the rest fails (with its event) and is no removal.
+    expect(sim.apply({ t: 'road.build', type: 'street', from: tileIdx(150, 150), to: tileIdx(150, 152), mode: 'auto' }).ok).toBe(true);
+    expect(sim.apply({ t: 'debug.spawn', from: k0(102, 110), to: k0(150, 151), kind: 'car' }).ok).toBe(false);
+    expect(sim.traffic.removedByEdit).toBe(removed.length);
+  });
 });

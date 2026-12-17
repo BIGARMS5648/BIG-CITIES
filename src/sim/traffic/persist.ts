@@ -5,7 +5,7 @@
 import { VEHICLES } from '../../content/vehicles';
 import type { TrafficCore } from './core';
 import { saveLayout } from './graphLayout';
-import { HOLDS, NO_LANE } from './state';
+import { F_REROUTE, HOLDS, NO_LANE } from './state';
 import { KIND_INDEX, type TripSpec } from './types';
 
 export interface TrafficState {
@@ -24,6 +24,9 @@ export interface TrafficState {
   pendingArrived: TripSpec[];
   /** The road graph's slot layout (graphLayout.ts); absent in early saves (ascending keys then). */
   graphKeys?: Int32Array;
+  /** Removed-by-edit count and the removals not yet taken; absent in early saves. */
+  removedByEdit?: number;
+  removals?: TripSpec[];
   congestion: { keys: Int32Array; values: Float32Array; ratio: Float32Array; done: Uint16Array; windowStart: number };
 }
 
@@ -46,6 +49,8 @@ export function saveTraffic(tr: TrafficCore): TrafficState {
     pendingArrived: tr.pendingArrived.map((t) => ({ ...t })),
     congestion: tr.cong.exportState(),
     graphKeys: saveLayout(tr.graph),
+    removedByEdit: tr.removedByEdit,
+    removals: tr.removals.map((t) => ({ ...t })),
   } as Record<string, unknown>;
   for (const f of PER_VEHICLE) out[f] = (st[f] as Uint8Array).slice(0, n);
   return out as unknown as TrafficState;
@@ -100,7 +105,10 @@ export function loadTraffic(tr: TrafficCore, s: TrafficState | null | undefined)
     if (len < 2 || s.pos[i] < 0 || s.pos[i] >= len) bad('pos');
     st.setPath(i, s.paths.subarray(o, o + len));
     o += len;
-    for (let k = 0; k < len; k++) if (g.slot(st.paths[i][k]) < 0) bad('path');
+    // Tiles already driven may be gone; a road edit just before the save may have removed tiles
+    // further on, and the vehicle is flagged to re-route then. Its own tile always exists.
+    if (g.slot(s.key[i]) < 0) bad('path');
+    for (let k = s.pos[i] + 1; k < len; k++) if (g.slot(st.paths[i][k]) < 0 && (s.flags[i] & F_REROUTE) === 0) bad('path');
     if (st.paths[i][s.pos[i]] !== s.key[i]) bad('key');
     if (s.model[i] >= VEHICLES.length || s.kind[i] > 2 || s.hin[i] > 3 || s.hout[i] > 3 || s.lane[i] > 1) bad('vehicle');
     if (s.nextLane[i] > 1 && s.nextLane[i] !== NO_LANE) bad('nextLane');
@@ -125,6 +133,10 @@ export function loadTraffic(tr: TrafficCore, s: TrafficState | null | undefined)
   tr.tick = s.tick;
   tr.budget = s.budget;
   tr.pendingArrived = s.pendingArrived.map(checkTrip);
+  if (s.removedByEdit !== undefined && (!Number.isSafeInteger(s.removedByEdit) || s.removedByEdit < 0)) bad('removedByEdit');
+  if (s.removals !== undefined && !Array.isArray(s.removals)) bad('removals');
+  tr.removedByEdit = s.removedByEdit ?? 0;
+  tr.removals = (s.removals ?? []).map(checkTrip);
   tr.cong.importState(c);
 }
 
@@ -132,7 +144,7 @@ export function loadTraffic(tr: TrafficCore, s: TrafficState | null | undefined)
 export function hashTraffic(tr: TrafficCore): string {
   const h = new Fnv();
   const st = tr.st;
-  h.num(tr.tick); h.num(tr.budget); h.num(st.hwm); h.num(tr.pendingArrived.length);
+  h.num(tr.tick); h.num(tr.budget); h.num(st.hwm); h.num(tr.pendingArrived.length); h.num(tr.removedByEdit); h.num(tr.removals.length);
   for (let i = 0; i < st.hwm; i++) {
     h.num(st.alive[i]); h.num(st.gen[i]);
     if (!st.alive[i]) continue;

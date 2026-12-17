@@ -66,6 +66,10 @@ export class TrafficCore {
   pendingArrived: TripSpec[] = [];
   arrivals: TripSpec[] = [];
   failures: TripSpec[] = [];
+  /** Trips whose vehicle a road edit removed, not yet taken (Traffic.takeRemovals). */
+  removals: TripSpec[] = [];
+  /** Vehicles removed by road edits since the game began. */
+  removedByEdit = 0;
   emit: (e: SimEvent) => void = () => {};
 
   constructor(w: World, g: RoadGraph) {
