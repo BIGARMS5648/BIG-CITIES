@@ -1,6 +1,7 @@
 // Performance guard of the utilities inside the city (never loosen it; report the measured numbers).
 // The growth-perf street grid with the Sim's own SimEnv (power and water from sim.utilities), grown to
-// 6,000 buildings: with ample supply, and with no facility at all (every building loses its utilities
+// 6,000 buildings: with ample supply, with power for 3,000 units only (an outgrown plant: about half
+// the city is cut, most of the time), and with no facility at all (every building loses its utilities
 // and the city abandons them in a cascade). Each limit is scaled by the machine's load factor
 // (src/testing/perfGuard.ts), sampled outside the timed code. Numbers:
 // UTIL_PERF=1 npx vitest run src/sim/services/utilities.perf.test.ts
@@ -33,7 +34,9 @@ const TARGET = 6_000;
 const MIN_STEPS = 2_000;
 const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 
-function run(supplied: boolean) {
+type Supply = 'ample' | 'short' | 'none';
+
+function run(supply: Supply) {
   const w = World.empty();
   w.owned.fill(1, 0, PARCEL_COUNT);
   const sim = new TimedSim({ seed: 1, preset: 'plains', sandbox: true }, { world: w, tick: 0, rng: new Rng(3), speed: 1, money: 0 });
@@ -42,10 +45,10 @@ function run(supplied: boolean) {
   // Streets every 6 tiles over the whole (flat) map: one network.
   for (let k = 0; k < MAP_W; k += 6) ok({ t: 'road.build', type: 'street', from: tileIdx(0, k), to: tileIdx(MAP_W - 1, k), mode: 'auto' });
   for (let k = 0; k < MAP_W; k += 6) ok({ t: 'road.build', type: 'street', from: tileIdx(k, 0), to: tileIdx(k, MAP_H - 1), mode: 'auto' });
-  if (supplied) {
-    ok({ t: 'place', def: 'power.wind', x: 1, z: 1, rot: 0 });
+  if (supply !== 'none') {
+    ok({ t: 'place', def: 'power.wind', x: 1, z: 1, rot: 0 }); // 40 at factor 1
     ok({ t: 'place', def: 'water.tower', x: 2, z: 1, rot: 0 });
-    sim.utilities.setFactor('power', 1e6); // ample for any city
+    sim.utilities.setFactor('power', supply === 'ample' ? 1e6 : 3_000 / 40); // ample for any city, or 3,000 units
     sim.utilities.setFactor('water', 1e6);
   }
   for (let p = 0; p < PARCEL_COUNT; p++) {
@@ -76,7 +79,8 @@ function run(supplied: boolean) {
   return {
     report: {
       pieces: w.roads.size, buildings: buildings.length, abandoned: buildings.filter((b) => b.state === 'abandoned').length,
-      cityStepsTimed: sim.cityMs.length, avgCityStepMs: +avg(sim.cityMs).toFixed(3),
+      cityStepsTimed: sim.cityMs.length, avgCityStepMs: +avg(sim.cityMs).toFixed(3), last500AvgMs: +avg(sim.cityMs.slice(-500)).toFixed(3),
+      powerCut: sim.utilities.totals('power').cut,
       recomputes: sim.utilities.recomputes - r0, rebuilds: sim.utilities.rebuilds - b0,
       hourlyChecks: sim.hourMs.length, hourlyCheckAvgMs: +avg(sim.hourMs).toFixed(3), hourlyCheckMaxMs: +Math.max(...sim.hourMs).toFixed(2),
       fullRecomputeMs: +fullMs.toFixed(2), factor: +factor.toFixed(2),
@@ -88,15 +92,23 @@ function run(supplied: boolean) {
 
 describe('utilities performance in a growing city', () => {
   test('6,000 buildings with ample supply: average city step ≤ 0.5 ms', () => {
-    const { report, avgMs, factor } = run(true);
-    if (process.env.UTIL_PERF) process.stdout.write(`utilities growth (supplied) ${JSON.stringify(report)}\n`);
+    const { report, avgMs, factor } = run('ample');
+    if (process.env.UTIL_PERF) process.stdout.write(`utilities growth (ample) ${JSON.stringify(report)}\n`);
     expect(report.buildings).toBeGreaterThanOrEqual(TARGET);
     expect(report.abandoned).toBe(0);
     expect(avgMs).toBeLessThanOrEqual(0.5 * factor);
   }, 300_000);
 
+  test('6,000 buildings with power for 3,000 units (an outgrown plant): average city step ≤ 1 ms', () => {
+    const { report, avgMs, factor } = run('short');
+    if (process.env.UTIL_PERF) process.stdout.write(`utilities growth (short) ${JSON.stringify(report)}\n`);
+    expect(report.buildings).toBeGreaterThanOrEqual(TARGET);
+    expect(report.powerCut).toBeGreaterThan(0);
+    expect(avgMs).toBeLessThanOrEqual(1 * factor);
+  }, 300_000);
+
   test('6,000 buildings with no facility (abandonment cascade): average city step ≤ 1 ms', () => {
-    const { report, avgMs, factor } = run(false);
+    const { report, avgMs, factor } = run('none');
     if (process.env.UTIL_PERF) process.stdout.write(`utilities growth (none) ${JSON.stringify(report)}\n`);
     expect(report.buildings).toBeGreaterThanOrEqual(TARGET);
     expect(report.abandoned).toBeGreaterThan(1_000);
