@@ -12,13 +12,13 @@ function path(values: readonly number[], y: (v: number) => number): string {
   return values.map((v, i) => `${i === 0 ? 'M' : 'L'}${(i * dx).toFixed(1)} ${y(v).toFixed(1)}`).join(' ');
 }
 
-function Chart({ title, series }: { title: StringKey; series: readonly { values: readonly number[]; cls: string; label: StringKey }[] }) {
+function Chart({ heading, series }: { heading: StringKey; series: readonly { values: readonly number[]; cls: string; label: StringKey }[] }) {
   const s = graphScale(series.map((x) => x.values), H);
   const zero = s.y(0);
   return (
     <figure class="hud-graph">
       <figcaption class="hud-graph__head">
-        <span class="hud-caption">{t(title)}</span>
+        <span class="hud-caption">{t(heading)}</span>
         <span class="hud-graph__legend">
           {series.map((x) => (
             <span key={x.label} class={`hud-graph__key ${x.cls}`}>
@@ -35,7 +35,7 @@ function Chart({ title, series }: { title: StringKey; series: readonly { values:
             </span>
           ))}
         </div>
-        <svg class="hud-graph__svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={t(title)}>
+        <svg class="hud-graph__svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={t(heading)}>
           <line class="hud-graph__zero" x1={0} x2={W} y1={zero} y2={zero} vector-effect="non-scaling-stroke" />
           {series.map((x) => (
             <path key={x.label} class={`hud-graph__line ${x.cls}`} d={path(x.values, s.y)} vector-effect="non-scaling-stroke" />
@@ -49,9 +49,9 @@ function Chart({ title, series }: { title: StringKey; series: readonly { values:
 export function BudgetGraph({ history }: { history: { money: readonly number[]; income: readonly number[]; expense: readonly number[] } }) {
   return (
     <div class="hud-graphs">
-      <Chart title="budget.graph" series={[{ values: history.money, cls: 'is-money', label: 'budget.graph.money' }]} />
+      <Chart heading="budget.graph" series={[{ values: history.money, cls: 'is-money', label: 'budget.graph.money' }]} />
       <Chart
-        title="budget.net"
+        heading="budget.net"
         series={[
           { values: history.income, cls: 'is-income', label: 'budget.graph.income' },
           { values: history.expense, cls: 'is-expense', label: 'budget.graph.expense' },

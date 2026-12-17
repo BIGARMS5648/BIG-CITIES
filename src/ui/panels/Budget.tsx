@@ -27,11 +27,11 @@ const ZONE_NAME: Record<ZoneKind, StringKey> = {
   office: 'build.zone.office.name',
 };
 
-function Lines({ title, lines, total, kind }: { title: StringKey; lines: readonly BudgetLine[]; total: number; kind: 'income' | 'expense' }) {
+function Lines({ heading, lines, total, kind }: { heading: StringKey; lines: readonly BudgetLine[]; total: number; kind: 'income' | 'expense' }) {
   return (
     <section class="hud-lines">
       <h3 class="hud-lines__head">
-        <span>{t(title)}</span>
+        <span>{t(heading)}</span>
         <span class={cx('hud-num', kind === 'income' ? 'is-pos' : 'is-neg')}>{formatMoney(total)}</span>
       </h3>
       <ul class="hud-lines__list">
@@ -64,8 +64,8 @@ function Overview() {
       </div>
       <BudgetGraph history={b.history} />
       <div class="hud-lines-pair">
-        <Lines title="budget.income" lines={b.income} total={tot.income} kind="income" />
-        <Lines title="budget.expense" lines={b.expense} total={tot.expense} kind="expense" />
+        <Lines heading="budget.income" lines={b.income} total={tot.income} kind="income" />
+        <Lines heading="budget.expense" lines={b.expense} total={tot.expense} kind="expense" />
       </div>
     </>
   );
