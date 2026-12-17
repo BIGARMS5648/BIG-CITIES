@@ -119,16 +119,44 @@ export class WaterWriter {
   }
 }
 
-/** Waterfall sheets of water tile (x, z): the stripe stretched across each edge to lower water. */
-export function appendTileFalls(world: World, kit: WaterKit, x: number, z: number, out: WaterWriter): void {
-  const level = world.height[z * W + x];
+/**
+ * Where the straight cliff piece's face is, measured into the high tile from the cell line: `foot`
+ * at the bottom, leaning back by `slope` per unit of the step height (the front-most face points,
+ * so a plane at that inset is never behind the rock).
+ */
+export interface CliffFace {
+  foot: number;
+  slope: number;
+}
+
+/**
+ * Inset of the face at height y of a step from `foot` to `top` (pass the highest foot and top the draped
+ * rock can have there, the land levels, so the plane is in front of the face everywhere), a hair in front.
+ */
+export function faceInset(face: CliffFace, y: number, foot: number, top: number): number {
+  const up = Math.min(1, Math.max(0, (y - foot) / Math.max(1e-6, top - foot)));
+  return Math.max(0, face.foot + face.slope * up - 0.01);
+}
+
+/**
+ * Waterfall sheets of water tile (x, z): the stripe stretched across each edge to lower water, laid
+ * on the cliff face (leaning back with it) between the two water surfaces. `floor` is the per-tile
+ * ground floor (TerrainField.floor): the step's foot and top, as the cliff piece is draped.
+ */
+export function appendTileFalls(
+  world: World, kit: WaterKit, floor: ArrayLike<number>, face: CliffFace, x: number, z: number, out: WaterWriter,
+): void {
+  const i = z * W + x, level = world.height[i];
   for (let d = 0; d < 4; d++) {
     const nx = x + DXL[d], nz = z + DZL[d];
     if (nx < 0 || nz < 0 || nx >= W || nz >= H || !isWaterTile(world, nx, nz)) continue;
-    const lower = world.height[nz * W + nx];
+    const j = nz * W + nx, lower = world.height[j];
     if (lower >= level) continue;
     const before = out.aw.length;
-    appendFall(out.pos, out.nor, out.aw, kit.stripe, x, z, d, level * LH - WATER_DEPTH, lower * LH - WATER_DEPTH);
+    // From the upper surface down to the foot of the rock, so the face never shows under the lower
+    // water. The lean is measured from the lower level's top (the highest foot along the edge).
+    const foot = floor[j] - 0.03, top = level * LH, lean = lower * LH - 0.03;
+    appendFall(out.pos, out.nor, out.aw, kit.stripe, x, z, d, level * LH - WATER_DEPTH, foot, (y) => faceInset(face, y, lean, top));
     for (let k = before; k < out.aw.length; k += 4) out.ad.push(0);
   }
 }
@@ -143,14 +171,18 @@ function edgeOf(x: number, z: number, d: number): [number, number, number, numbe
   }
 }
 
-function appendFall(pos: number[], nor: number[], aw: number[], stripe: Float32Array, x: number, z: number, d: number, top: number, bottom: number): void {
+function appendFall(
+  pos: number[], nor: number[], aw: number[], stripe: Float32Array, x: number, z: number, d: number, top: number, bottom: number,
+  inset: (y: number) => number,
+): void {
   const [ax, az, bx, bz] = edgeOf(x, z, d);
-  // Nudge the sheet a hair outward so it never z-fights the rock behind it.
-  const ox = DXL[d] * 0.004, oz = DZL[d] * 0.004;
   for (let i = 0; i < stripe.length; i += 2) {
     // Mirrored along the edge: the strip faces -Z as authored; mirrored, its front faces outward.
     const u = 1 - stripe[i], v = stripe[i + 1];
-    pos.push(ax + (bx - ax) * u + ox, bottom + (top - bottom) * v, az + (bz - az) * u + oz);
+    const y = bottom + (top - bottom) * v;
+    // Pulled back onto the cliff face (into the upper tile).
+    const k = -inset(y);
+    pos.push(ax + (bx - ax) * u + DXL[d] * k, y, az + (bz - az) * u + DZL[d] * k);
     nor.push(DXL[d], 0, DZL[d]);
     aw.push(0, 0, 0, 1);
   }

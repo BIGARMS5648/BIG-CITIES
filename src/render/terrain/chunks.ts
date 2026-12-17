@@ -20,7 +20,7 @@ import { CLIFF_MODELS, QUAD_DX, QUAD_DZ, piecesForMask } from './cliffs';
 import { buildApronGround, buildApronWater } from './apron';
 import { hash01, TerrainField } from './groundField';
 import type { SharedUniforms } from './ownership';
-import { appendTileFalls, createWaterKit, createWaterMaterial, WaterWriter, WATER_DEPTH, type WaterKit } from './water';
+import { appendTileFalls, type CliffFace, createWaterKit, createWaterMaterial, faceInset, WaterWriter, WATER_DEPTH, type WaterKit } from './water';
 
 const W = MAP_W, H = MAP_H, LH = LEVEL_H, N = MAP_W * MAP_H;
 const QDX = QUAD_DX.slice(), QDZ = QUAD_DZ.slice();
@@ -59,6 +59,8 @@ export interface TerrainKit {
   stone: Color;
   /** The cliff face rock colour. */
   cliff: Color;
+  /** Where the straight cliff face stands inside the high tile (waterfall sheets lie on it). */
+  face: CliffFace;
   water: WaterKit;
 }
 
@@ -136,7 +138,19 @@ export function createTerrainKit(assets: AssetStore): TerrainKit {
     }
   const top = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '0.4,0.3,0.2';
   const cliff = new Color(...(top.split(',').map(Number) as [number, number, number]));
-  return { pieces, grass, sand, stone, cliff, water };
+  return { pieces, grass, sand, stone, cliff, face: cliffFace(st), water };
+}
+
+/** The front-most face of a straight piece (local +z points into the high side; y is 0..1 of the step). */
+export function cliffFace(piece: PreparedPiece): CliffFace {
+  let foot = Infinity;
+  for (let i = 0; i < piece.pos.length; i += 3) if (piece.pos[i + 1] < 0.01) foot = Math.min(foot, piece.pos[i + 2]);
+  let slope = Infinity;
+  for (let i = 0; i < piece.pos.length; i += 3) {
+    const up = piece.pos[i + 1];
+    if (up >= 0.01) slope = Math.min(slope, (piece.pos[i + 2] - foot) / up);
+  }
+  return { foot, slope: Math.max(0, slope) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -292,15 +306,26 @@ export function buildChunkGeometry(
           return g;
         };
         const at = (p: number[], qs: number[]): number[] => [...flowAt(qs, lv[q]), s - groundAt(qs)];
-        const ws = (p: number[]) => [p[0], s, p[2]];
-        wet.tri([ws(pc), ws(mn), ws(o)], [at(pc, [q]), at(mn, [q, qn]), at(o, [0, 1, 2, 3])]);
-        wet.tri([ws(pc), ws(o), ws(mp)], [at(pc, [q]), at(o, [0, 1, 2, 3]), at(mp, [q, qp])]);
+        // Edges to a lower tile end at the cliff face's top (where the fall sheet starts); edges to a
+        // higher tile reach under the cliff to its foot, so no gap shows at either side of a cliff.
+        const shift = (nq: number): [number, number] => {
+          if (lv[nq] === lv[q]) return [0, 0];
+          const k = lv[nq] < lv[q]
+            ? -faceInset(kit.face, s, lv[nq] * LH - 0.03, lv[q] * LH) // the fall sheet's top
+            : faceInset(kit.face, s, lv[q] * LH - 0.03, lv[nq] * LH); // the rock at this surface's height
+          return [(px[nq] - px[q]) * k, (pz[nq] - pz[q]) * k];
+        };
+        const [snx, snz] = shift(qn), [spx, spz] = shift(qp);
+        const ws = (p: number[], ox = 0, oz = 0) => [clampW(p[0] + ox, W), s, clampW(p[2] + oz, H)];
+        const wn = ws(mn, snx, snz), wo = ws(o, snx + spx, snz + spz), wp = ws(mp, spx, spz);
+        wet.tri([ws(pc), wn, wo], [at(pc, [q]), at(mn, [q, qn]), at(o, [0, 1, 2, 3])]);
+        wet.tri([ws(pc), wo, wp], [at(pc, [q]), at(o, [0, 1, 2, 3]), at(mp, [q, qp])]);
       }
       for (let t = lo + 1; t <= hi; t++) appendStep(out, kit, t, x, z, lv, gf, cols, ti, ground);
     }
   // Waterfalls of the chunk's own tiles.
   for (let tz = cz * CHUNK; tz < cz * CHUNK + CHUNK; tz++)
-    for (let tx = cx * CHUNK; tx < cx * CHUNK + CHUNK; tx++) if (water[tz * W + tx]) appendTileFalls(world, kit.water, tx, tz, wet);
+    for (let tx = cx * CHUNK; tx < cx * CHUNK + CHUNK; tx++) if (water[tz * W + tx]) appendTileFalls(world, kit.water, floorF, kit.face, tx, tz, wet);
   return { terrain: out.geometry(), water: wet.geometry() };
 }
 
@@ -425,36 +450,105 @@ function appendStep(
     }
     flo[q] -= 0.03; // sink the foot a little so it always meets the floor
   }
+  // Heights and lip colours on the cell's 3×3 grid of tile centres, edge midpoints and centre, by the
+  // ground's own rule: a shared point takes the highest top among the high tiles there (so a land lip
+  // stays flat up to a river's bank and only drops inside the water tile), and the highest floor
+  // among the low tiles. Pieces are draped over the same two triangles per quadrant as the ground.
+  const GQ = [[0, 3], [1, 2]]; // grid corner (i, j) in {0, 2} → quadrant: GQ[i / 2][j / 2]
+  const tops: number[] = new Array(9), flos: number[] = new Array(9), lips: Color[] = new Array(9);
+  for (let j = 0; j < 3; j++)
+    for (let i = 0; i < 3; i++) {
+      const qs = [...new Set([GQ[i >> 1][j >> 1], GQ[(i + 1) >> 1][j >> 1], GQ[i >> 1][(j + 1) >> 1], GQ[(i + 1) >> 1][(j + 1) >> 1]])];
+      const g = j * 3 + i;
+      if (qs.length === 1) {
+        tops[g] = top[qs[0]];
+        flos[g] = flo[qs[0]];
+        lips[g] = lip[qs[0]];
+        continue;
+      }
+      let th = -Infinity, fh = -Infinity;
+      for (const q of qs) if (lv[q] >= t) th = Math.max(th, top[q]); else fh = Math.max(fh, flo[q]);
+      tops[g] = th === -Infinity ? topSum / nHigh : th;
+      flos[g] = fh === -Infinity ? floMin - 0.03 : fh;
+      const c = new Color(0, 0, 0);
+      let n = 0;
+      for (const q of qs) if (lv[q] >= t && top[q] >= th - 1e-4) { c.add(cols[q]); n++; }
+      lips[g] = n ? c.multiplyScalar(1 / n) : highCol;
+    }
+  const lerp3 = (vals: number[], gu: number, gw: number): number => {
+    const ci = gu < 1 ? 0 : 2, cj = gw < 1 ? 0 : 2;
+    const sU = Math.abs(gu - 1), sW = Math.abs(gw - 1);
+    const o = vals[4], p = vals[cj * 3 + ci], mu = vals[3 + ci], mw = vals[cj * 3 + 1];
+    return sU >= sW ? o + (mu - o) * (sU - sW) + (p - o) * sW : o + (mw - o) * (sW - sU) + (p - o) * sU;
+  };
+  const lr = lips.map((c) => c.r), lg = lips.map((c) => c.g), lb = lips.map((c) => c.b);
+  // Where the draped heights are not one plane (water or mixed floors in the cell), the drape bends
+  // along the quadrant lines and diagonals: split the piece's triangles there so they follow it.
+  const spread = (a: number[]) => Math.max(...a) - Math.min(...a);
+  const cxw = x + 1, czw = z + 1;
+  const lines: ((p: PV) => number)[] = spread(tops) > 1e-4 || spread(flos) > 1e-4
+    ? [(p) => p.x - cxw, (p) => p.z - czw, (p) => p.x - cxw - (p.z - czw), (p) => p.x - cxw + (p.z - czw)]
+    : [];
   const set = kit.pieces[rocky * 2 >= nHigh && rocky > 0 ? 'stone' : 'rock'];
+  const v: number[] = new Array(9), c: number[] = new Array(9);
+  const put = (j: number, p: PV) => {
+    const gu = 2 * Math.min(1, Math.max(0, p.x - (x + 0.5))), gw = 2 * Math.min(1, Math.max(0, p.z - (z + 0.5)));
+    const fy = lerp3(flos, gu, gw), ty = lerp3(tops, gu, gw);
+    v[j] = clampW(p.x, W);
+    v[j + 1] = fy + (ty - fy) * p.up;
+    v[j + 2] = clampW(p.z, H);
+    if (p.lip) {
+      c[j] = lerp3(lr, gu, gw); c[j + 1] = lerp3(lg, gu, gw); c[j + 2] = lerp3(lb, gu, gw);
+    } else {
+      c[j] = p.r * tint; c[j + 1] = p.g * tint; c[j + 2] = p.b * tint;
+    }
+  };
   for (const p of piecesForMask(mask, (t - 1) * LH)) {
     const kind: PieceKind = p.model === CLIFF_MODELS.straight ? 'straight' : p.model === CLIFF_MODELS.outer ? 'outer' : 'inner';
     const piece = set[kind];
     const k = Math.round(p.rotY / (Math.PI / 2)) & 3;
     const n = piece.pos.length / 3;
-    const v: number[] = new Array(9), c: number[] = new Array(9);
-    for (let i = 0; i < n; i++) {
-      let lx = piece.pos[i * 3], lz = piece.pos[i * 3 + 2];
-      for (let r = 0; r < k; r++) [lx, lz] = [lz, -lx];
-      const wx = x + 1 + lx, wz = z + 1 + lz;
-      const u = Math.min(1, Math.max(0, wx - (x + 0.5))), w = Math.min(1, Math.max(0, wz - (z + 0.5)));
-      const b0 = (1 - u) * (1 - w), b1 = u * (1 - w), b2 = u * w, b3 = (1 - u) * w;
-      const fy = flo[0] * b0 + flo[1] * b1 + flo[2] * b2 + flo[3] * b3;
-      const ty = top[0] * b0 + top[1] * b1 + top[2] * b2 + top[3] * b3;
-      const up = piece.pos[i * 3 + 1];
-      const j = (i % 3) * 3;
-      v[j] = clampW(wx, W);
-      v[j + 1] = fy + (ty - fy) * up;
-      v[j + 2] = clampW(wz, H);
-      if (piece.lip[i]) {
-        c[j] = lip[0].r * b0 + lip[1].r * b1 + lip[2].r * b2 + lip[3].r * b3;
-        c[j + 1] = lip[0].g * b0 + lip[1].g * b1 + lip[2].g * b2 + lip[3].g * b3;
-        c[j + 2] = lip[0].b * b0 + lip[1].b * b1 + lip[2].b * b2 + lip[3].b * b3;
-      } else {
-        c[j] = piece.col[i * 3] * tint; c[j + 1] = piece.col[i * 3 + 1] * tint; c[j + 2] = piece.col[i * 3 + 2] * tint;
+    for (let t0 = 0; t0 < n; t0 += 3) {
+      const tri: PV[] = [];
+      for (let i = t0; i < t0 + 3; i++) {
+        let lx = piece.pos[i * 3], lz = piece.pos[i * 3 + 2];
+        for (let r = 0; r < k; r++) [lx, lz] = [lz, -lx];
+        tri.push({ x: cxw + lx, z: czw + lz, up: piece.pos[i * 3 + 1], r: piece.col[i * 3], g: piece.col[i * 3 + 1], b: piece.col[i * 3 + 2], lip: piece.lip[i] === 1 });
       }
-      if (i % 3 === 2) out.tri(v, c, false);
+      let polys: PV[][] = [tri];
+      for (const f of lines) polys = polys.flatMap((poly) => splitPolygon(poly, f));
+      for (const poly of polys)
+        for (let i = 1; i + 1 < poly.length; i++) {
+          put(0, poly[0]); put(3, poly[i]); put(6, poly[i + 1]);
+          out.tri(v, c, false);
+        }
     }
   }
+}
+
+/** A cliff piece vertex in world x/z with its step fraction, colour and lip flag. */
+interface PV { x: number; z: number; up: number; r: number; g: number; b: number; lip: boolean }
+
+/** Splits a convex polygon by the line f = 0 into the parts on each side (pieces with < 3 vertices dropped). */
+function splitPolygon(poly: PV[], f: (p: PV) => number): PV[][] {
+  const d = poly.map(f);
+  if (d.every((v) => v >= -1e-7) || d.every((v) => v <= 1e-7)) return [poly];
+  const a: PV[] = [], b: PV[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i], q = poly[(i + 1) % poly.length], dp = d[i], dq = d[(i + 1) % poly.length];
+    if (dp >= 0) a.push(p);
+    if (dp <= 0) b.push(p);
+    if ((dp > 0 && dq < 0) || (dp < 0 && dq > 0)) {
+      const t = dp / (dp - dq);
+      const m: PV = {
+        x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t, up: p.up + (q.up - p.up) * t,
+        r: p.r + (q.r - p.r) * t, g: p.g + (q.g - p.g) * t, b: p.b + (q.b - p.b) * t, lip: p.lip && q.lip,
+      };
+      a.push(m);
+      b.push(m);
+    }
+  }
+  return [a, b].filter((x) => x.length >= 3);
 }
 
 // ---------------------------------------------------------------------------------------------
