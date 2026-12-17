@@ -5,7 +5,7 @@ import type { Renderer } from '../render/renderer';
 import type { AudioEngine } from '../audio/engine';
 import type { StatsSnapshot } from '../sim/protocol';
 import type { World } from '../sim/world';
-import { createGame, watchTabVisibility, type GameDeps } from './game';
+import { createGame, trackSpeed, watchTabVisibility, type GameDeps } from './game';
 
 type Listener = (e?: unknown) => void;
 
@@ -141,12 +141,25 @@ describe('createGame', () => {
   it('exposes host, world, renderer, audio, assets and the mode', async () => {
     const s = setup();
     const game = await s.make();
-    expect(game.host).toBe(s.host);
+    game.host.pump(5); // `game.host` is a thin wrapper that forwards to the real host
+    expect(s.host.pump).toHaveBeenCalledWith(5);
     expect(game.renderer).toBe(s.renderer);
     expect(game.audio).toBe(s.audio);
     expect(game.assets).toBe(s.assets);
     expect(game.world).toEqual({ tag: 'world' });
     expect(game.mode).toBe('worker');
+  });
+
+  it('the hidden-tab pause knows a pause sent through game.host just before hiding', async () => {
+    const s = setup();
+    s.host.lastStats.mockReturnValue({ speed: 1 } as StatsSnapshot); // stale: the pause is not in the stats yet
+    const game = await s.make();
+    void game.host.send({ t: 'speed', speed: 0 });
+    s.doc.visibilityState = 'hidden';
+    s.doc.fire('visibilitychange');
+    s.doc.visibilityState = 'visible';
+    s.doc.fire('visibilitychange');
+    expect(s.host.send.mock.calls.map((c) => (c as unknown as [{ speed: number }])[0].speed)).toEqual([0]);
   });
 
   it('creates the audio engine from the page base URL (works under any sub-path)', async () => {
@@ -326,5 +339,75 @@ describe('watchTabVisibility', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(host.send).toHaveBeenCalled(); // and no unhandled rejection fails the run
+  });
+});
+
+describe('exact speed for the hidden-tab pause (trackSpeed)', () => {
+  function fixture(statsSpeed: number | null) {
+    const doc = { ...fakeTarget(), visibilityState: 'visible' as string };
+    const sent: Array<{ t: string; speed?: number }> = [];
+    const outcome: { next: 'ok' | 'notOk' | 'reject' } = { next: 'ok' };
+    const raw = {
+      send: vi.fn(async (cmd: { t: string; speed?: number }) => {
+        sent.push(cmd);
+        if (outcome.next === 'reject') throw new Error('disposed');
+        return { ok: outcome.next === 'ok' };
+      }),
+      lastStats: () => (statsSpeed === null ? null : ({ speed: statsSpeed } as StatsSnapshot)),
+      other: () => 'forwarded',
+    };
+    const tracked = trackSpeed(raw as never);
+    watchTabVisibility(doc as never, tracked.host, tracked.speed);
+    const hide = () => { doc.visibilityState = 'hidden'; doc.fire('visibilitychange'); };
+    const show = () => { doc.visibilityState = 'visible'; doc.fire('visibilitychange'); };
+    const speeds = () => sent.filter((c) => c.t === 'speed').map((c) => c.speed);
+    return { tracked, raw, outcome, hide, show, speeds };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it('a pause made just before hiding stays after showing, however stale the stats are', async () => {
+    const f = fixture(1); // the stats still say 1x
+    void f.tracked.host.send({ t: 'speed', speed: 0 }); // not answered yet
+    f.hide();
+    f.show();
+    await settle();
+    expect(f.speeds()).toEqual([0]);
+  });
+
+  it('speed 3, hide, show: 3 again', async () => {
+    const f = fixture(1);
+    await f.tracked.host.send({ t: 'speed', speed: 3 });
+    f.hide();
+    f.show();
+    await settle();
+    expect(f.speeds()).toEqual([3, 0, 3]);
+  });
+
+  it('another consumer changing the speed while hidden is left as changed', async () => {
+    const f = fixture(1);
+    f.hide();
+    await f.tracked.host.send({ t: 'speed', speed: 2 });
+    f.show();
+    await settle();
+    expect(f.speeds()).toEqual([0, 2]);
+  });
+
+  it('a rejected or failed speed command does not count', async () => {
+    const f = fixture(2);
+    f.outcome.next = 'notOk';
+    await f.tracked.host.send({ t: 'speed', speed: 0 });
+    f.outcome.next = 'reject';
+    await f.tracked.host.send({ t: 'speed', speed: 3 }).catch(() => {});
+    expect(f.tracked.speed()).toBe(2); // the stats' speed
+    f.outcome.next = 'ok';
+    f.hide();
+    f.show();
+    await settle();
+    expect(f.speeds()).toEqual([0, 3, 0, 2]);
+  });
+
+  it('forwards everything else to the real host', () => {
+    const f = fixture(1);
+    expect((f.tracked.host as unknown as { lastStats(): unknown }).lastStats()).toEqual({ speed: 1 });
   });
 });
