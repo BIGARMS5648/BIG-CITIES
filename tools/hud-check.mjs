@@ -186,12 +186,14 @@ async function failingCalls(page, c) {
   await page.goto(`${base}/hud.html?screen=budget-loans&lang=${c.lang}&scale=1&still=1&reject=loan,save,tax`);
   await page.waitForFunction(() => window.__hud?.ready);
   await page.waitForTimeout(200);
-  const bad = () => page.evaluate(() => document.querySelectorAll('.bc-toast--bad').length);
+  // Error toasts are counted by their sound (at most four toasts show at once, so counting the visible
+  // ones can miss a new one that pushed an old one out).
+  const bad = () => page.evaluate(() => window.__hud.sounds.filter((s) => s === 'error').length);
   const expectToast = async (what, act) => {
     const before = await bad();
     await act();
-    await page.waitForTimeout(400);
-    if ((await bad()) <= before) fail(c, `${what} failed without an error toast`);
+    const shown = await page.waitForFunction((n) => window.__hud.sounds.filter((s) => s === 'error').length > n && !!document.querySelector('.bc-toast--bad'), before, { timeout: 3000 }).then(() => true, () => false);
+    if (!shown) fail(c, `${what} failed without an error toast`);
   };
   await expectToast('taking a loan', () => page.click('.hud-loan:not(.is-locked) .bc-btn--primary >> nth=0'));
   if (!(await page.evaluate(() => [...document.querySelectorAll('.hud-loan .bc-btn--primary')].some((b) => !b.disabled)))) fail(c, 'loan buttons stayed disabled after a failed loan');
