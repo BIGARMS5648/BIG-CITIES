@@ -181,6 +181,11 @@
   min-height: calc(44 * var(--u));
   white-space: nowrap;
 }
+.hud-top__city .hud-top__row {
+  flex-wrap: wrap;
+  row-gap: calc(4 * var(--u));
+}
+/* A name too long to share the line with the figures gets a line of its own (and an ellipsis past 260u). */
 .hud-city__name {
   min-width: 0;
   max-width: calc(260 * var(--u));
@@ -212,6 +217,9 @@
   min-width: 11ch;
   font: 700 calc(17 * var(--u)) / 1 var(--bc-font);
   text-align: right;
+}
+.hud-date:lang(ko) {
+  min-width: 7ch;
 }
 .hud-clock {
   min-width: 5ch;
