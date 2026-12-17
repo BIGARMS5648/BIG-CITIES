@@ -83,6 +83,8 @@ export class RoadLayer implements RenderLayer {
   private readonly drawn = new Map<number, Drawn>();
   /** Dropping pieces: key → start time on the animation clock. */
   private readonly drops = new Map<number, number>();
+  /** Dropping pieces that have touched down already (the ease overshoots, then settles). */
+  private readonly landed = new Set<number>();
   private sinks: (Drawn & { start: number })[] = [];
   /** Animation clock (ms) and the clock time of the last delta. */
   private clock = 0;
@@ -90,6 +92,8 @@ export class RoadLayer implements RenderLayer {
   private frozen = false;
   /** Test hook: called once per redrawn key. */
   onRedraw: ((key: number) => void) | null = null;
+  /** Called once per new piece when its drop first reaches rest height (the build sound). */
+  onLand: ((key: number) => void) | null = null;
 
   get object(): Group {
     return this.batches.group;
@@ -115,6 +119,7 @@ export class RoadLayer implements RenderLayer {
         if (!e) continue;
         this.drawn.delete(k);
         this.drops.delete(k);
+        this.landed.delete(k);
         this.sinks.push({ ...e, start: this.clock });
       }
     if (d.roadsSet)
@@ -176,9 +181,17 @@ export class RoadLayer implements RenderLayer {
   private step(): void {
     for (const [key, start] of this.drops) {
       const e = this.drawn.get(key);
-      const dy = dropOffset(this.clock - start);
+      const t = this.clock - start;
+      const dy = dropOffset(t);
       if (e) e.pl.forEach((p, i) => this.batches.place(e.inst[i], p, dy));
-      if (dy === 0 && this.clock - start >= 0) this.drops.delete(key);
+      if (t > 0 && dy <= 0 && !this.landed.has(key)) {
+        this.landed.add(key);
+        if (e) this.onLand?.(key);
+      }
+      if (dy === 0 && t >= 0) {
+        this.drops.delete(key);
+        this.landed.delete(key);
+      }
     }
     if (!this.sinks.length) return;
     const keep: typeof this.sinks = [];

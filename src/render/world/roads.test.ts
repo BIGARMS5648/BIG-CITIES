@@ -132,6 +132,40 @@ describe('RoadLayer', () => {
     l.dispose();
   });
 
+  test('onLand reports each new piece once, when it first touches down (not at load, not a removed one)', () => {
+    const m = testWorld('..........');
+    build(m, [0, 0], [1, 0]);
+    const l = new RoadLayer(m.w, fakeAssets(), new MeshStandardMaterial());
+    const landed: [number, number][] = []; // key, clock (ms) since the delta
+    let clock = 0;
+    l.onLand = (key) => landed.push([key, clock]);
+    l.applyDelta(build(m, [2, 0], [9, 0]));
+    const added = [...m.w.roads.keys()].filter((k) => k % 65536 >= m.idx(2, 0));
+    // In 10 ms steps: a piece touches down once the ease has brought it to rest height (before the overshoot settles).
+    while (l.animating) {
+      l.update(0.01);
+      clock += 10;
+    }
+    expect(landed.map(([k]) => k).sort()).toEqual(added.sort());
+    const touch = landed.find(([k]) => k === added[0])![1];
+    expect(touch).toBeGreaterThan(A.dropMs * 0.3);
+    expect(touch).toBeLessThan(A.dropMs);
+    // The pieces land in the stagger order (west to east here).
+    const xs = landed.map(([k]) => k % 65536);
+    expect(xs).toEqual([...xs].sort((a, b) => a - b));
+
+    // A piece removed while it drops never lands.
+    landed.length = 0;
+    l.applyDelta(build(m, [0, 1], [3, 1]));
+    l.update(0.01);
+    const rec = new DeltaRecorder(m.w);
+    bulldozeRect(m.w, rec, m.x0, m.z0 + 1, m.x0 + 3, m.z0 + 1);
+    l.applyDelta(rec.take()!);
+    while (l.animating) l.update(0.01);
+    expect(landed).toEqual([]);
+    l.dispose();
+  });
+
   test('removed pieces sink and vanish within the removal time', () => {
     const m = testWorld('......');
     build(m, [0, 0], [5, 0]);
