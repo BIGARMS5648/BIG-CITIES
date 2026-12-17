@@ -349,9 +349,15 @@ function ringLoad(tr: TrafficCore, j: number): number {
   return n;
 }
 
+/** gapClear for tests: whether a yielding vehicle with move `code` may go into junction j now. */
+export const yieldGapClear = (tr: TrafficCore, j: number, code: number): boolean => gapClear(tr, j, -1, code);
+
 /**
  * Gap test for a yielding request: no priority-approach vehicle with a conflicting movement whose
- * front is within YIELD_DISTANCE of junction j (vehicles inside are holders, checked before).
+ * front is within YIELD_DISTANCE of junction j (vehicles inside are holders, checked before). Each
+ * approach is followed back tile by tile (through plain tiles, bends included) as far as that. Not
+ * on ring tiles: there the stream with right of way is the ring itself, whose upstream tiles are
+ * junctions, and ring entry is metered by ringLoad.
  */
 function gapClear(tr: TrafficCore, j: number, i: number, code: number): boolean {
   const rc = tr.rc, st = tr.st, g = tr.graph, t = rc.ctab[j];
@@ -363,15 +369,27 @@ function gapClear(tr: TrafficCore, j: number, i: number, code: number): boolean 
     const hin = (side + 2) & 3; // heading of vehicles coming in through this side
     if (hin === myHin) continue;
     if (ring ? hin === ((rc.ringOut[j] + 2) & 3) : yields(ctrl, hin)) continue;
-    const ns = g.link[j * 4 + side];
-    if (ns < 0) continue;
-    for (let q = ns * 8; q < ns * 8 + 8; q++) {
-      for (let v = tr.qi.head[q]; v >= 0; v = st.behind[v]) {
-        if (st.hout[v] !== hin || st.pos[v] + 1 >= st.pathLen[v] || st.paths[v][st.pos[v] + 1] !== key) continue;
-        if (st.end[v] - st.s[v] - st.vlen[v] * 0.5 > YIELD_DISTANCE) continue;
-        const lane = rc.inheritLane(j, hin, rc.offset(ns, st.lane[v]));
-        if (holdsConflict(t, moveCode(hin, tr.outDir(v, st.pos[v] + 1), lane), code)) return false;
+    // cur: a tile `steps` back from j, left towards j with heading `hdg`; `back`: the length of
+    // the tiles between cur and j.
+    let cur = g.link[j * 4 + side], hdg = hin, back = 0;
+    for (let steps = 1; cur >= 0 && back <= YIELD_DISTANCE; steps++) {
+      for (let q = cur * 8; q < cur * 8 + 8; q++) {
+        for (let v = tr.qi.head[q]; v >= 0; v = st.behind[v]) {
+          const k = st.pos[v] + steps;
+          if (st.hout[v] !== hdg || k >= st.pathLen[v] || st.paths[v][k] !== key) continue;
+          if (back + st.end[v] - st.s[v] - st.vlen[v] * 0.5 > YIELD_DISTANCE) continue;
+          const lane = rc.inheritLane(j, hin, rc.offset(cur, st.lane[v]));
+          if (holdsConflict(t, moveCode(hin, tr.outDir(v, k), lane), code)) return false;
+        }
       }
+      // On back through a plain tile: its one other side.
+      if (ring || rc.isJunction(cur)) break;
+      const others = rc.conn[cur] & ~(1 << hdg);
+      if (others === 0 || (others & (others - 1)) !== 0) break;
+      const prevSide = others === 1 ? 0 : others === 2 ? 1 : others === 4 ? 2 : 3, hcur = (prevSide + 2) & 3;
+      back += rc.moveLen(cur, hcur, hdg, 0);
+      hdg = hcur;
+      cur = g.link[cur * 4 + prevSide];
     }
   }
   return true;
