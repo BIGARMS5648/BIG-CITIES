@@ -1,4 +1,4 @@
-import { t, type StringKey } from '../../content/i18n';
+import { formatNumber, t, type StringKey } from '../../content/i18n';
 import { Bar, type BarLevel } from '../kit/Bar';
 import { Panel } from '../kit/Panel';
 import { useUi } from '../state';
@@ -29,7 +29,7 @@ export function Demand() {
           const { neg, pos } = demandBars(v);
           const name = t(r.label);
           return (
-            <li key={r.id} class={`hud-demand__row hud-demand__row--${r.id}`} title={t('hud.demand.value', { name, v: `${Math.round(v * 100)}` })}>
+            <li key={r.id} class={`hud-demand__row hud-demand__row--${r.id}`} title={t('hud.demand.value', { name, v: formatNumber(Math.round(v * 100)) })}>
               <Icon path={r.icon} />
               <span class="hud-demand__label">{name}</span>
               <span class="hud-demand__bars" role="meter" aria-label={name} aria-valuemin={-100} aria-valuemax={100} aria-valuenow={Math.round(v * 100)}>

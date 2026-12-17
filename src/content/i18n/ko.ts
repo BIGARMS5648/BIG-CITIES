@@ -450,6 +450,9 @@ export const ko = {
   'credits.intro': '이 게임의 그림·소리·글꼴은 아래 작가들이 자유롭게 쓰도록 공개한 에셋입니다. 고맙습니다.',
   'credits.source': '원본',
   'credits.packs': '{n}개 묶음',
+  'set.uiScale.clamped': '창이 작아 {pct}로 표시 중',
+  'fmt.localeTag': 'ko-KR',
+  'err.unexpected': '문제가 생겨 요청을 처리하지 못했습니다.',
 } as const;
 
 export type StringKey = keyof typeof ko;

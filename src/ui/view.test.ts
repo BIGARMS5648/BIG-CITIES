@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { setLocale } from '../content/i18n';
 import type { FeedItem, MilestoneView } from './model';
-import { budgetTotals, clockLabel, costLabel, demandBars, graphScale, groupFeed, nextMilestone, percent, saveErrorKey, signedMoney, upkeepLabel } from './view';
+import { budgetTotals, clockLabel, costLabel, demandBars, effectiveUiScale, graphScale, groupFeed, nextMilestone, percent, saveErrorKey, signedMoney, upkeepLabel } from './view';
 
 beforeEach(() => setLocale('en'));
 
@@ -137,5 +137,28 @@ describe('save errors', () => {
     expect(saveErrorKey({ kind: 'not-found' })).toBe('save.err.notFound');
     expect(saveErrorKey(new Error('x'))).toBe('save.err.io');
     expect(saveErrorKey(null)).toBe('save.err.io');
+  });
+});
+
+describe('effectiveUiScale', () => {
+  test('the setting, shrunk to fit a small window, never below 0.5', () => {
+    expect(effectiveUiScale(1.3, 1280, 720)).toBe(1);
+    expect(effectiveUiScale(1.3, 1920, 1080)).toBe(1.3);
+    expect(effectiveUiScale(1, 960, 540)).toBe(0.75);
+    expect(effectiveUiScale(1, 640, 360)).toBe(0.5);
+    expect(effectiveUiScale(1, 320, 200)).toBe(0.5);
+    expect(effectiveUiScale(0.85, 320, 200)).toBe(0.5);
+    expect(effectiveUiScale(0.85, 1280, 720)).toBe(0.85);
+  });
+  test('the narrower side decides; bad sizes fall back to the floor', () => {
+    expect(effectiveUiScale(1.3, 2560, 720)).toBe(1);
+    expect(effectiveUiScale(1, Number.NaN, 720)).toBe(0.5);
+  });
+});
+
+describe('percent', () => {
+  test('caps at max', () => {
+    expect(percent(1.3)).toBe('100%');
+    expect(percent(1.3, 2)).toBe('130%');
   });
 });

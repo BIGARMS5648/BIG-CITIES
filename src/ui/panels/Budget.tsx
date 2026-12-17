@@ -1,3 +1,4 @@
+import { useState } from 'preact/hooks';
 import { formatMoney, t, type StringKey } from '../../content/i18n';
 import { Button } from '../kit/Button';
 import { Slider } from '../kit/Slider';
@@ -6,7 +7,7 @@ import { Dock } from '../hud/Dock';
 import { Icon } from '../hud/Icon';
 import { SERVICE_MAX, SERVICE_MIN, TAX_MAX, TAX_MIN, TAX_ZONES, type BudgetLine, type ZoneKind } from '../model';
 import { say, useUi } from '../state';
-import { budgetTotals, signedMoney } from '../view';
+import { budgetTotals, percent, signedMoney } from '../view';
 import { BudgetGraph } from './BudgetGraph';
 import { Segmented } from './Fields';
 
@@ -82,7 +83,7 @@ function Taxes() {
         {zones.map((z) => (
           <div key={z} class="hud-sliders__row">
             <span class="hud-sliders__label">{t(ZONE_NAME[z])}</span>
-            <Slider aria-label={t(ZONE_NAME[z])} value={b.taxes[z]} min={TAX_MIN} max={TAX_MAX} onChange={(v) => game.setTax(z, v)} format={(v) => `${v}%`} />
+            <Slider aria-label={t(ZONE_NAME[z])} value={b.taxes[z]} min={TAX_MIN} max={TAX_MAX} onChange={(v) => game.setTax(z, v)} format={(v) => percent(v / 100)} />
           </div>
         ))}
       </div>
@@ -105,7 +106,7 @@ function Services() {
                 <span class="hud-sliders__sub">{t('budget.svc.cost', { cost: formatMoney((s.weeklyCost * s.pct) / 100) })}</span>
               </span>
             </span>
-            <Slider aria-label={t(s.labelKey)} value={s.pct} min={SERVICE_MIN} max={SERVICE_MAX} step={5} onChange={(v) => game.setService(s.id, v)} format={(v) => `${v}%`} />
+            <Slider aria-label={t(s.labelKey)} value={s.pct} min={SERVICE_MIN} max={SERVICE_MAX} step={5} onChange={(v) => game.setService(s.id, v)} format={(v) => percent(v / 100, SERVICE_MAX / 100)} />
           </div>
         ))}
       </div>
@@ -116,10 +117,19 @@ function Services() {
 function Loans() {
   const { game } = useUi();
   const b = game.budget.value;
-  const act = async (p: Promise<{ ok: boolean; reason?: StringKey }>, okKey: StringKey, params?: Record<string, string>) => {
-    const r = await p;
-    if (r.ok) say(okKey, 'good', params);
-    else say(r.reason ?? 'err.badCommand', 'bad');
+  const [busy, setBusy] = useState(false);
+  const act = async (call: () => Promise<{ ok: boolean; reason?: StringKey }>, okKey: StringKey, params?: Record<string, string>) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await call();
+      if (r.ok) say(okKey, 'good', params);
+      else say(r.reason ?? 'err.badCommand', 'bad');
+    } catch {
+      say('err.unexpected', 'bad');
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <>
@@ -134,7 +144,7 @@ function Loans() {
                 <strong>{t('budget.loan.tier', { n: l.tier })}</strong>
                 <span class="hud-loan__sub">{t('budget.loan.remaining', { cost: formatMoney(l.remaining), weeks: l.weeksLeft })}</span>
               </div>
-              <Button size="sm" onClick={() => act(game.repayLoan(l.id), 'budget.loan.repaid')}>
+              <Button size="sm" disabled={busy} onClick={() => act(() => game.repayLoan(l.id), 'budget.loan.repaid')}>
                 {t('budget.loan.repay')}
               </Button>
             </li>
@@ -155,7 +165,7 @@ function Loans() {
             {o.taken ? (
               <span class="hud-chip">{t('budget.loan.taken')}</span>
             ) : (
-              <Button size="sm" variant="primary" disabled={!o.unlocked} onClick={() => act(game.takeLoan(o.tier), 'budget.loan.got', { cost: formatMoney(o.amount) })}>
+              <Button size="sm" variant="primary" disabled={!o.unlocked || busy} onClick={() => act(() => game.takeLoan(o.tier), 'budget.loan.got', { cost: formatMoney(o.amount) })}>
                 {t('budget.loan.take')}
               </Button>
             )}

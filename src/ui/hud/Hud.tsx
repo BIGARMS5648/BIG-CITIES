@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'preact/hooks';
 import { cssVars } from '../kit/cx';
 import { BudgetPanel } from '../panels/Budget';
 import { MilestonesPanel } from '../panels/Milestones';
-import { useUi } from '../state';
+import { useUi, useUiScale } from '../state';
 import { BuildMenu } from './BuildMenu';
 import { Celebration } from './Celebration';
 import { Demand } from './Demand';
@@ -27,16 +26,6 @@ export function isWideLayout(viewportW: number, uiScale: number): boolean {
   return viewportW >= (BAR_W + 2 * (SIDE_W + PAD) + 2 * PAD) * uiScale;
 }
 
-function useViewportWidth(): number {
-  const [w, setW] = useState(() => window.innerWidth);
-  useEffect(() => {
-    const on = () => setW(window.innerWidth);
-    window.addEventListener('resize', on);
-    return () => window.removeEventListener('resize', on);
-  }, []);
-  return w;
-}
-
 /**
  * The in-game HUD. A three-row grid: top bar; a middle row with the left column (demand, or a docked
  * budget/goals panel), a free centre and the right column (news feed, or the inspector); the bottom
@@ -50,7 +39,7 @@ export function Hud() {
   const inspect = game.inspect.value;
   const celebrate = game.celebration.value;
   const close = () => (ui.dock.value = null);
-  const wide = isWideLayout(useViewportWidth(), game.settings.value.uiScale);
+  const wide = isWideLayout(ui.viewport.value.w, useUiScale());
   return (
     <div class={`hud-grid ${wide ? 'is-wide' : 'is-narrow'}`} style={cssVars({ '--hud-side': SIDE_W, '--hud-bar': BAR_W })}>
       <TopBar />

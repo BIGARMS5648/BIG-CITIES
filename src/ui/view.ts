@@ -1,6 +1,6 @@
 // Pure helpers that turn game data into what the HUD shows (labels, bar fills, grouped notifications,
 // totals, graph scales). Kept free of DOM so they can be unit-tested.
-import { formatMoney, formatNumber, locale, t, type StringKey } from '../content/i18n';
+import { formatMoney, formatNumber, t, type StringKey } from '../content/i18n';
 import type { BudgetView, BuildItem, FeedItem, MilestoneView } from './model';
 
 const clamp = (v: number, lo: number, hi: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
@@ -24,9 +24,24 @@ export function signedMoney(n: number): string {
   return r > 0 ? `+${formatMoney(r)}` : formatMoney(r);
 }
 
-/** 0..1 → "78%". */
-export function percent(v01: number): string {
-  return `${formatNumber(Math.round(clamp(v01, 0, 1) * 100))}%`;
+/** Width and height the HUD is laid out for at 100% UI size. */
+export const UI_BASE_W = 1280;
+export const UI_BASE_H = 720;
+/** Smallest UI size the window may force, whatever the setting. */
+export const UI_SCALE_FLOOR = 0.5;
+
+/**
+ * The UI size actually used: the setting, shrunk when the window is smaller than the base size
+ * (never below UI_SCALE_FLOOR). The stored setting does not change.
+ */
+export function effectiveUiScale(setting: number, viewportW: number, viewportH: number): number {
+  const fit = Math.max(UI_SCALE_FLOOR, Math.min(viewportW / UI_BASE_W, viewportH / UI_BASE_H));
+  return Math.min(setting, Number.isFinite(fit) ? fit : UI_SCALE_FLOOR);
+}
+
+/** 0..1 → "78%" (`max` raises the cap, e.g. 2 for "130%"). */
+export function percent(v01: number, max = 1): string {
+  return `${formatNumber(Math.round(clamp(v01, 0, max) * 100))}%`;
 }
 
 /** "08:05" (24-hour clock, the same in both languages). */
@@ -125,5 +140,5 @@ export function saveErrorKey(e: unknown): StringKey {
 
 /** Real date and time of a save, in the active language ("12월 16일 오후 3:05" / "Dec 16, 3:05 PM"). */
 export function realTimeLabel(ms: number): string {
-  return new Intl.DateTimeFormat(locale.value === 'ko' ? 'ko-KR' : 'en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(ms);
+  return new Intl.DateTimeFormat(t('fmt.localeTag'), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(ms);
 }

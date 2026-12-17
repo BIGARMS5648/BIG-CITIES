@@ -2,10 +2,9 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../../content/i18n';
 import { Button } from '../kit/Button';
 import { Modal } from '../kit/Modal';
-import type { SpeedIndex } from '../../sim/protocol';
-import { openModal, useUi } from '../state';
+import { openModal, pauseForMenu, resumeFromMenu, useUi } from '../state';
 
-/** Pause menu: stops the clock while open and restores the speed when the player resumes. */
+/** Pause menu: stops the clock while open and restores the speed when the player resumes (a manual pause stays). */
 export function PauseMenu({ onClose }: { onClose: () => void }) {
   const { game, ui } = useUi();
   const [confirmQuit, setConfirmQuit] = useState(false);
@@ -26,15 +25,9 @@ export function PauseMenu({ onClose }: { onClose: () => void }) {
     backFromQuit.current = true;
     setConfirmQuit(false);
   };
-  useEffect(() => {
-    const speed = game.stats.value.speed as SpeedIndex;
-    if (speed > 0) {
-      ui.resumeSpeed.value = speed;
-      game.setSpeed(0);
-    }
-  }, []);
+  useEffect(() => pauseForMenu(game, ui), []);
   const resume = () => {
-    if (game.paused.value) game.setSpeed(ui.resumeSpeed.value || 1);
+    resumeFromMenu(game, ui);
     onClose();
   };
   return (
@@ -44,7 +37,7 @@ export function PauseMenu({ onClose }: { onClose: () => void }) {
           <p class="hud-note">{t('pause.quit.body')}</p>
           <div class="hud-modal__actions" ref={ask}>
             <Button onClick={cancelQuit}>{t('common.cancel')}</Button>
-            <Button variant="danger" onClick={() => (ui.modals.value = [], game.quitToMenu())}>
+            <Button variant="danger" onClick={() => ((ui.modals.value = []), (ui.pausedByMenu.value = false), game.quitToMenu())}>
               {t('pause.quit.confirm')}
             </Button>
           </div>

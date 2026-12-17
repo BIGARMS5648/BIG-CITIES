@@ -6,7 +6,7 @@ import { ToastHost } from './kit/Toast';
 import { Hud } from './hud/Hud';
 import { bindingOf, decideKey, escapeTarget, isTypingTarget } from './keys';
 import type { UiGame } from './model';
-import { saveErrorKey } from './view';
+import { effectiveUiScale, saveErrorKey } from './view';
 import { CreditsModal } from './panels/Credits';
 import { SaveLoadModal } from './panels/SaveLoad';
 import { SettingsModal } from './panels/Settings';
@@ -15,8 +15,8 @@ import { Loading } from './screens/Loading';
 import { MainMenu } from './screens/MainMenu';
 import { NewGame } from './screens/NewGame';
 import { PauseMenu } from './screens/PauseMenu';
-import { closeModal, createUiState, openModal, say, togglePause, UiContext, useUi, type UiState } from './state';
-import { setThumbAtlas, type ThumbAtlas } from './hud/Thumb';
+import { closeModal, createUiState, guardGame, resumeFromMenu, openModal, say, togglePause, UiContext, useUi, type UiState } from './state';
+import { currentThumbAtlas, setThumbAtlas, type ThumbAtlas } from './hud/Thumb';
 import './kit/kit.css';
 import './hud.css';
 import './hud/hud-bars.css';
@@ -53,7 +53,7 @@ function escape(game: UiGame, ui: UiState): void {
   });
   if (target === 'tooltip') return; // the tooltip closes itself on Esc
   if (target === 'modal') {
-    if (ui.topModal.value === 'pause' && game.paused.value) game.setSpeed(ui.resumeSpeed.value || 1);
+    if (ui.topModal.value === 'pause') resumeFromMenu(game, ui);
     closeModal(ui);
   } else if (target === 'dock') {
     if (game.inspect.value) game.closeInspect();
@@ -112,17 +112,27 @@ export interface MountOptions {
  * Options: `setup` may adjust the fresh UI state first (the dev page opens panels with it);
  * `thumbs` is the build-menu thumbnail atlas, when the asset index declares one (none: icons).
  */
-export function mountUI(root: HTMLElement, game: UiGame, opts: MountOptions = {}): () => void {
+export function mountUI(root: HTMLElement, rawGame: UiGame, opts: MountOptions = {}): () => void {
+  const game = guardGame(rawGame);
   const ui = createUiState();
   opts.setup?.(ui);
+  // Global state this mount changes, put back on unmount.
+  const html = document.documentElement;
+  const prevScale = html.style.getPropertyValue('--ui-scale');
+  const prevLocale = locale.peek();
+  const prevThumbs = currentThumbAtlas();
   setThumbAtlas(opts.thumbs ?? null);
+  const onResize = () => (ui.viewport.value = { w: window.innerWidth, h: window.innerHeight });
+  onResize();
+  window.addEventListener('resize', onResize);
   const stopSettings = effect(() => {
     const s = game.settings.value;
     if (locale.peek() !== s.locale) setLocale(s.locale);
-    document.documentElement.style.setProperty('--ui-scale', String(s.uiScale));
+    html.style.setProperty('--ui-scale', String(effectiveUiScale(s.uiScale, ui.viewport.value.w, ui.viewport.value.h)));
   });
   const stopPhase = effect(() => {
     if (game.phase.value !== 'menu') ui.menuScreen.value = 'main';
+    if (game.phase.value !== 'playing') ui.pausedByMenu.value = false;
   });
   const onKey = (e: KeyboardEvent) => onShortcut(e, game, ui);
   window.addEventListener('keydown', onKey);
@@ -134,8 +144,13 @@ export function mountUI(root: HTMLElement, game: UiGame, opts: MountOptions = {}
   );
   return () => {
     window.removeEventListener('keydown', onKey);
+    window.removeEventListener('resize', onResize);
     stopSettings();
     stopPhase();
     render(null, root);
+    if (prevScale) html.style.setProperty('--ui-scale', prevScale);
+    else html.style.removeProperty('--ui-scale');
+    if (locale.peek() !== prevLocale) setLocale(prevLocale);
+    setThumbAtlas(prevThumbs);
   };
 }

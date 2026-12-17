@@ -452,4 +452,7 @@ export const en: Record<StringKey, string> = {
   'credits.intro': 'The art, sound and fonts in this game were shared freely by the creators below. Thank you.',
   'credits.source': 'Source',
   'credits.packs': '{n} packs',
+  'set.uiScale.clamped': 'Shown at {pct} — the window is too small for more',
+  'fmt.localeTag': 'en-US',
+  'err.unexpected': 'Something went wrong, so that did not happen.',
 };

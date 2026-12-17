@@ -27,6 +27,8 @@ export interface FakeOptions {
   /** Milestones already reached (0..4). */
   reached?: number;
   locale?: Settings['locale'];
+  /** Calls to fail on demand: 'loan' (take/repay rejects), 'save' (save/quick save rejects), 'tax' (setTax throws). */
+  reject?: readonly string[];
 }
 
 /** What the scripted check reads back after pressing shortcuts. */
@@ -66,6 +68,7 @@ const DAY_MIN = 1440;
 
 export function fakeGame(opts: FakeOptions = {}): { game: UiGame; log: FakeLog; advance: (gameMinutes: number) => void } {
   const rand = rng(1216);
+  const fails = (what: string) => opts.reject?.includes(what) ?? false;
   const log: FakeLog = { undo: 0, redo: 0, rotate: 0, infoViews: 0, quickSaves: 0, jumps: 0, exports: 0 };
   const reachedAtStart = opts.reached ?? 1;
 
@@ -288,12 +291,14 @@ export function fakeGame(opts: FakeOptions = {}): { game: UiGame; log: FakeLog; 
     },
     budget,
     setTax(zone, rate) {
+      if (fails('tax')) throw new Error('fake: setTax failed');
       taxes.value = { ...taxes.value, [zone]: rate };
     },
     setService(id, pct) {
       services.value = services.value.map((s) => (s.id === id ? { ...s, pct } : s));
     },
     async takeLoan(tier): Promise<UiResult> {
+      if (fails('loan')) { await delay(80); throw new Error('fake: takeLoan failed'); }
       const o = budget.value.offers.find((x) => x.tier === tier);
       if (!o || !o.unlocked || o.taken) return { ok: false, reason: 'err.badCommand' };
       loans.value = [...loans.value, { id: tier * 100 + loans.value.length, tier, remaining: Math.round(o.amount * (1 + o.ratePct / 100)), weeklyPayment: o.weeklyPayment, weeksLeft: o.weeks }];
@@ -301,6 +306,7 @@ export function fakeGame(opts: FakeOptions = {}): { game: UiGame; log: FakeLog; 
       return { ok: true };
     },
     async repayLoan(id): Promise<UiResult> {
+      if (fails('loan')) { await delay(80); throw new Error('fake: repayLoan failed'); }
       const l = loans.value.find((x) => x.id === id);
       if (!l) return { ok: false, reason: 'err.badCommand' };
       if (stats.value.money < l.remaining && !sandbox.value) return { ok: false, reason: 'err.noMoney' };
@@ -319,6 +325,7 @@ export function fakeGame(opts: FakeOptions = {}): { game: UiGame; log: FakeLog; 
     },
     async save(slot, name) {
       await delay(150);
+      if (fails('save')) throw Object.assign(new Error('fake: save failed'), { kind: 'quota' });
       const existing = slot ? findSave(slot) : undefined;
       if (existing?.kind === 'auto') throw Object.assign(new Error('auto'), { kind: 'io' });
       const row: SaveSlotView = { slot: slot ?? `manual-${saves.filter((s) => s.kind === 'manual').length + 1}`, kind: 'manual', name, population: stats.value.population, date: game.date.value, savedAt: t0 + saves.length * 60e3, preset: 'valley', seed: 2718 };
@@ -347,6 +354,7 @@ export function fakeGame(opts: FakeOptions = {}): { game: UiGame; log: FakeLog; 
     },
     async quickSave() {
       await delay(80);
+      if (fails('save')) throw Object.assign(new Error('fake: quick save failed'), { kind: 'quota' });
       log.quickSaves++;
     },
     presets: PRESET_IDS.map((id) => ({ id, nameKey: PRESETS[id].nameKey as StringKey, descKey: PRESETS[id].descKey as StringKey, difficulty: PRESETS[id].difficulty, seed: PRESETS[id].seed })),

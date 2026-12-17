@@ -27,6 +27,11 @@ export function setThumbAtlas(a: ThumbAtlas | null): void {
   atlas.value = a;
 }
 
+/** The atlas in use (so a caller can put the previous one back). */
+export function currentThumbAtlas(): ThumbAtlas | null {
+  return atlas.peek();
+}
+
 /** The atlas frame for `id`, if there is one. */
 export function thumbFrame(id: string): { atlas: ThumbAtlas; frame: [number, number, number, number] } | null {
   const a = atlas.value;

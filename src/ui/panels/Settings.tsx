@@ -8,7 +8,8 @@ import { cx } from '../kit/cx';
 import { playUi } from '../kit/sound';
 import { ACTION_IDS, AUTOSAVE_CHOICES, BUSES, CAMERA_KEYS, DEFAULT_KEYS, QUALITIES, RENDER_SCALES, UI_SCALE_MAX, UI_SCALE_MIN, type ActionId } from '../../settings/settings';
 import { bindingOf, findConflict, keyCaps, keyLabel, rebind, type Conflict } from '../keys';
-import { useUi } from '../state';
+import { useUi, useUiScale } from '../state';
+import { percent } from '../view';
 import { Segmented, SettingRow } from './Fields';
 import { useScrollEdges } from '../hud/scroll';
 
@@ -36,16 +37,18 @@ function Caps({ binding }: { binding: string }) {
 function Graphics() {
   const { game } = useUi();
   const s = game.settings.value;
+  const shown = useUiScale();
   return (
     <>
       <SettingRow label={t('set.quality')} hint={t('set.quality.hint')}>
         <Segmented label={t('set.quality')} value={s.quality} onChange={(quality) => game.updateSettings({ quality })} choices={QUALITIES.map((q) => ({ value: q, label: t(`set.quality.${q}`) }))} />
       </SettingRow>
       <SettingRow label={t('set.render')} hint={t('set.render.hint')}>
-        <Segmented label={t('set.render')} value={s.renderScale} onChange={(renderScale) => game.updateSettings({ renderScale })} choices={RENDER_SCALES.map((r) => ({ value: r, label: `${r * 100}%` }))} />
+        <Segmented label={t('set.render')} value={s.renderScale} onChange={(renderScale) => game.updateSettings({ renderScale })} choices={RENDER_SCALES.map((r) => ({ value: r, label: percent(r, 2) }))} />
       </SettingRow>
       <SettingRow label={t('set.uiScale')} hint={t('set.uiScale.hint')}>
-        <Slider aria-label={t('set.uiScale')} value={Math.round(s.uiScale * 100)} min={UI_SCALE_MIN * 100} max={UI_SCALE_MAX * 100} step={5} ticks={10} onChange={(v) => game.updateSettings({ uiScale: v / 100 })} format={(v) => `${v}%`} />
+        <Slider aria-label={t('set.uiScale')} value={Math.round(s.uiScale * 100)} min={UI_SCALE_MIN * 100} max={UI_SCALE_MAX * 100} step={5} ticks={10} onChange={(v) => game.updateSettings({ uiScale: v / 100 })} format={(v) => percent(v / 100, 2)} />
+        {shown < s.uiScale && <p class="hud-note" data-clamped>{t('set.uiScale.clamped', { pct: percent(shown) })}</p>}
       </SettingRow>
     </>
   );
@@ -58,7 +61,7 @@ function Sound() {
     <>
       {BUSES.map((bus) => (
         <SettingRow key={bus} label={t(`set.vol.${bus}`)}>
-          <Slider aria-label={t(`set.vol.${bus}`)} value={Math.round(s.volumes[bus] * 100)} onChange={(v) => game.updateSettings({ volumes: { ...s.volumes, [bus]: v / 100 } })} format={(v) => `${v}%`} />
+          <Slider aria-label={t(`set.vol.${bus}`)} value={Math.round(s.volumes[bus] * 100)} onChange={(v) => game.updateSettings({ volumes: { ...s.volumes, [bus]: v / 100 } })} format={(v) => percent(v / 100)} />
         </SettingRow>
       ))}
     </>

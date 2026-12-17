@@ -1,7 +1,9 @@
 // Dev-only entry for hud.html: the real mountUI on the scripted fake game over a still of the 3D view.
-//   hud.html?screen=<id>&lang=<ko|en>&scale=<0.85..1.3>  plus optional money, name, feed, sandbox, still
+//   hud.html?screen=<id>&lang=<ko|en>&scale=<0.85..1.3>  plus optional money, name, feed, sandbox, still,
+//   reject=<loan,save,tax> (those calls fail, to check the error toasts)
 // Screens: see SCREENS below.
-import { setLocale } from '../../content/i18n';
+import { locale, setLocale } from '../../content/i18n';
+import { currentThumbAtlas, setThumbAtlas, type ThumbAtlas } from '../hud/Thumb';
 import backdropUrl from '../../../tools/hud-dev/backdrop.jpg';
 import { mountUI } from '../mount';
 import { openModal, type UiState } from '../state';
@@ -54,6 +56,7 @@ const opts: FakeOptions = {
   ...(q.has('name') ? { cityName: q.get('name') ?? '' } : {}),
   ...(q.has('feed') ? { feed: num('feed') } : {}),
   ...(q.has('sandbox') ? { sandbox: q.get('sandbox') === '1' } : {}),
+  ...(q.has('reject') ? { reject: (q.get('reject') ?? '').split(',') } : {}),
 };
 const { game, log } = fakeGame(opts);
 const scale = Number(q.get('scale'));
@@ -65,5 +68,40 @@ img.src = backdropUrl;
 img.alt = '';
 document.body.prepend(img);
 
-mountUI(document.getElementById('app') as HTMLElement, game, { setup: screen.ui });
-Object.assign(window, { __hud: { game, log, ready: true } });
+const unmount = mountUI(document.getElementById('app') as HTMLElement, game, { setup: screen.ui });
+
+/**
+ * For hud:check: unmounts the page's UI, then mounts and unmounts a second one with other globals
+ * and lists every global (UI size, language, thumbnail atlas, resize listener) not put back.
+ */
+function unmountProbe(): string[] {
+  unmount();
+  const html = document.documentElement;
+  const problems: string[] = [];
+  if (html.style.getPropertyValue('--ui-scale')) problems.push('--ui-scale left on <html> after unmount');
+  const sentinel: ThumbAtlas = { image: 'data:,', size: [1, 1], frames: {} };
+  setThumbAtlas(sentinel);
+  html.style.setProperty('--ui-scale', '0.77');
+  const other = lang === 'ko' ? 'en' : 'ko';
+  const root = document.createElement('div');
+  document.body.append(root);
+  const live = new Map<unknown, string>();
+  const add = window.addEventListener.bind(window);
+  const remove = window.removeEventListener.bind(window);
+  window.addEventListener = ((type: string, fn: EventListenerOrEventListenerObject, o?: boolean | AddEventListenerOptions) => (live.set(fn, type), add(type, fn, o))) as typeof window.addEventListener;
+  window.removeEventListener = ((type: string, fn: EventListenerOrEventListenerObject, o?: boolean | EventListenerOptions) => (live.delete(fn), remove(type, fn, o))) as typeof window.removeEventListener;
+  const stop = mountUI(root, fakeGame({ locale: other, still: true }).game, { thumbs: null });
+  if (locale.peek() !== other || currentThumbAtlas() !== null || html.style.getPropertyValue('--ui-scale') === '0.77') problems.push('second mount did not apply its globals');
+  stop();
+  root.remove();
+  window.addEventListener = add;
+  window.removeEventListener = remove;
+  if (live.size) problems.push(`window listeners left after unmount: ${[...live.values()].join(', ')}`);
+  window.dispatchEvent(new Event('resize'));
+  if (html.style.getPropertyValue('--ui-scale') !== '0.77') problems.push(`--ui-scale not restored (${html.style.getPropertyValue('--ui-scale')})`);
+  if (locale.peek() !== lang) problems.push(`locale not restored (${locale.peek()})`);
+  if (currentThumbAtlas() !== sentinel) problems.push('thumbnail atlas not restored');
+  return problems;
+}
+
+Object.assign(window, { __hud: { game, log, ready: true, unmountProbe } });
