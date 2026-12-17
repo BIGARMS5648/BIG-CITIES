@@ -5,7 +5,8 @@
 // first frame are drawn (publishes window.__proof).
 // Options: `?ghost=1` previews a valid and an invalid planned road and a bulldoze selection;
 // `?lanes=1` draws the simulation's lane centre lines (lanePoint) as thin lines; `?build=<ms>` builds
-// one street as a delta after start-up and freezes its build animation at that time; `?cam=x,z,d,yaw,pitch`
+// one street and the tunnel street as a delta after start-up (the tunnel's portals open the cliff on
+// that delta) and freezes their build animation at that time; `?cam=x,z,d,yaw,pitch`
 // frames any spot. Measurement: `?network=<spacing>` draws the test grid network of that spacing over the
 // whole map instead (with `?roads=0` leaving the road layer out, to count its draw calls; `?bench=<n>` times
 // the CPU side of n frames into window.__bench; `?sort=1` turns three's depth sort of the road batches back on).
@@ -43,11 +44,12 @@ function control(w: World, rec: DeltaRecorder, [x, z]: XZ, ctrl: Ctrl): void {
   rec.setRoad({ ...p, ctrl });
 }
 
-/** The street built as a delta by `?build=`. */
+/** The streets built as a delta by `?build=`: one on the grid, and the one through the hill (a tunnel). */
 const BUILD_STREET: [XZ, XZ] = [[100, 116], [112, 116]];
+const TUNNEL_STREET: [XZ, XZ] = [[128, 135], [146, 135]];
 
 /**
- * The demo world. `withBuildStreet` = false leaves out BUILD_STREET (it is built later as a delta);
+ * The demo world. `withBuildStreet` = false leaves out BUILD_STREET and TUNNEL_STREET (they are built later as a delta);
  * `withRoads` = false gives the terrain only (an empty network).
  */
 export function buildRoadsDemoWorld(withBuildStreet = true, withRoads = true): World {
@@ -99,7 +101,7 @@ export function buildRoadsDemoWorld(withBuildStreet = true, withRoads = true): W
   lay(w, rec, 'street', [122, 130], [122, 146]);
   lay(w, rec, 'street', [114, 138], [130, 138], 'elevated');
   // A tunnel through the hill.
-  lay(w, rec, 'street', [128, 135], [146, 135]);
+  if (withBuildStreet) lay(w, rec, 'street', ...TUNNEL_STREET);
   // A roundabout with four arms.
   lay(w, rec, 'street', [138, 146], [144, 146]);
   lay(w, rec, 'street', [148, 146], [154, 146]);
@@ -188,6 +190,7 @@ registerScene('roads-demo', async (ctx, assets) => {
   if (buildAt !== null) {
     const rec = new DeltaRecorder(world);
     lay(world, rec, 'street', ...BUILD_STREET);
+    lay(world, rec, 'street', ...TUNNEL_STREET);
     renderer.applyDelta(rec.take()!);
     roads.pauseAt(Number(buildAt) || 0);
   }

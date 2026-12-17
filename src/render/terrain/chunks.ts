@@ -22,6 +22,8 @@ import { GROUND_LOOK } from '../../content/palette';
 import { hash01, TerrainField } from './groundField';
 import type { SharedUniforms } from './ownership';
 import { appendTileFalls, type CliffFace, createWaterKit, createWaterMaterial, faceInset, WaterWriter, WATER_DEPTH, type WaterKit } from './water';
+import { type PortalCut, portalCuts, portalLook, portalWalls, tunnelTiles } from './portals';
+import type { WorldDelta } from '../../sim/delta';
 
 const W = MAP_W, H = MAP_H, LH = LEVEL_H, N = MAP_W * MAP_H;
 const QDX = QUAD_DX.slice(), QDZ = QUAD_DZ.slice();
@@ -63,6 +65,10 @@ export interface TerrainKit {
   /** Where the straight cliff face stands inside the high tile (waterfall sheets lie on it). */
   face: CliffFace;
   water: WaterKit;
+  /** Height of each tunnel portal model (the cliff in front of a portal is left out up to its top, see portals.ts). */
+  portals?: ReadonlyMap<string, number>;
+  /** The inside of a tunnel (the back wall of a portal opening): the darkest colour of the portal models. */
+  tunnel?: Color;
 }
 
 function colorAt(g: BufferGeometry, i: number): Color {
@@ -102,7 +108,7 @@ function preparePiece(assets: AssetStore, id: string): PreparedPiece {
   return { pos: new Float32Array(P), col: new Float32Array(C), lip: new Uint8Array(L) };
 }
 
-/** Kits the terrain needs loaded: nature-kit (ground, cliffs, waterfall) and road-block-kit (water, sand). */
+/** Kits the terrain needs loaded: nature-kit (ground, cliffs, waterfall) and road-block-kit (water, sand, tunnel portals). */
 export const TERRAIN_KITS = ['nature-kit', 'road-block-kit'] as const;
 
 export function createTerrainKit(assets: AssetStore): TerrainKit {
@@ -139,7 +145,8 @@ export function createTerrainKit(assets: AssetStore): TerrainKit {
     }
   const top = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '0.4,0.3,0.2';
   const cliff = new Color(...(top.split(',').map(Number) as [number, number, number]));
-  return { pieces, grass, sand, stone, cliff, face: cliffFace(st), water };
+  const { portals, tunnel } = portalLook(assets);
+  return { pieces, grass, sand, stone, cliff, face: cliffFace(st), water, portals, tunnel };
 }
 
 /** The front-most face of a straight piece (local +z points into the high side; y is 0..1 of the step). */
@@ -208,9 +215,12 @@ const clampX = (x: number) => (x < 0 ? 0 : x >= W ? W - 1 : x);
 const clampZ = (z: number) => (z < 0 ? 0 : z >= H ? H - 1 : z);
 const clampW = (v: number, max: number) => (v < 0 ? 0 : v > max ? max : v);
 
-/** Terrain and water geometry of chunk (cx, cz): the dual cells owned by its tiles (the cell at each tile's SE corner). */
+/**
+ * Terrain and water geometry of chunk (cx, cz): the dual cells owned by its tiles (the cell at each
+ * tile's SE corner). `cuts`: the cliff left out in front of tunnel portals (portalCuts).
+ */
 export function buildChunkGeometry(
-  world: World, field: TerrainField, kit: TerrainKit, cx: number, cz: number,
+  world: World, field: TerrainField, kit: TerrainKit, cx: number, cz: number, cuts: readonly PortalCut[] = [],
 ): { terrain: BufferGeometry | null; water: BufferGeometry | null } {
   const out = new TriWriter();
   const wet = new WaterWriter();
@@ -221,6 +231,9 @@ export function buildChunkGeometry(
   const lv = [0, 0, 0, 0], gf = [0, 0, 0, 0], ti = [0, 0, 0, 0];
   const px = [0, 0, 0, 0], pz = [0, 0, 0, 0];
   const cols = [new Color(), new Color(), new Color(), new Color()];
+  // Cells span [x + 0.5, x + 1.5] × [z + 0.5, z + 1.5]: the cuts reaching into this chunk's cells.
+  const chunkCuts = cuts.filter((c) => c.x1 > x0 + 0.5 && c.x0 < x1 + 1.5 && c.z1 > z0 + 0.5 && c.z0 < z1 + 1.5);
+  const cellCuts: PortalCut[] = [];
 
   for (let z = z0; z <= z1; z++)
     for (let x = x0; x <= x1; x++) {
@@ -330,8 +343,27 @@ export function buildChunkGeometry(
         wet.tri([ws(pc), wn, wo], [at(pc, [q]), at(mn, [q, qn]), at(o, [0, 1, 2, 3])]);
         wet.tri([ws(pc), wo, wp], [at(pc, [q]), at(o, [0, 1, 2, 3]), at(mp, [q, qp])]);
       }
-      for (let t = lo + 1; t <= hi; t++) appendStep(out, kit, t, x, z, lv, gf, cols, ti, ground);
+      cellCuts.length = 0;
+      for (const c of chunkCuts) if (c.x1 > x + 0.5 && c.x0 < x + 1.5 && c.z1 > z + 0.5 && c.z0 < z + 1.5) cellCuts.push(c);
+      for (let t = lo + 1; t <= hi; t++) appendStep(out, kit, t, x, z, lv, gf, cols, ti, ground, cellCuts);
     }
+  // The linings of the portal openings in the chunk's own tiles (their cut may lie in the cells of the
+  // chunk next door): rock sides, a back in the tunnel's dark.
+  const rock = [kit.cliff.r, kit.cliff.g, kit.cliff.b];
+  const dark = kit.tunnel ? [kit.tunnel.r, kit.tunnel.g, kit.tunnel.b] : rock;
+  for (const cut of cuts) {
+    const tx = cut.idx % W, tz = (cut.idx - tx) / W;
+    if (Math.floor(tx / CHUNK) !== cx || Math.floor(tz / CHUNK) !== cz) continue;
+    for (const { part, pts, nx, nz } of portalWalls(world, cut, kit.face)) {
+      const col = part === 'side' ? rock : dark;
+      // Wind the quad so its normal faces (nx, nz).
+      const [a, b, c] = pts;
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      const q = (uy * vz - uz * vy) * nx + (ux * vy - uy * vx) * nz >= 0 ? pts : [...pts].reverse();
+      out.tri([...q[0], ...q[1], ...q[2]], [...col, ...col, ...col], false);
+      out.tri([...q[0], ...q[2], ...q[3]], [...col, ...col, ...col], false);
+    }
+  }
   // Waterfalls of the chunk's own tiles.
   for (let tz = cz * CHUNK; tz < cz * CHUNK + CHUNK; tz++)
     for (let tx = cx * CHUNK; tx < cx * CHUNK + CHUNK; tx++) if (water[tz * W + tx]) appendTileFalls(world, kit.water, floorF, kit.face, tx, tz, wet);
@@ -425,10 +457,13 @@ function shoreCell(
   }
 }
 
-/** Cliff pieces for the level step t of the cell at tile (x, z), draped between floor and top. */
+/**
+ * Cliff pieces for the level step t of the cell at tile (x, z), draped between floor and top, less
+ * what the portal `cuts` (those reaching into this cell) leave out.
+ */
 function appendStep(
   out: TriWriter, kit: TerrainKit, t: number, x: number, z: number,
-  lv: number[], gf: number[], cols: Color[], ti: number[], ground: Uint8Array,
+  lv: number[], gf: number[], cols: Color[], ti: number[], ground: Uint8Array, cuts: readonly PortalCut[],
 ): void {
   let mask = 0;
   for (let q = 0; q < 4; q++) if (lv[q] >= t) mask |= 1 << q;
@@ -500,6 +535,23 @@ function appendStep(
   const lines: ((p: PV) => number)[] = spread(tops) > 1e-4 || spread(flos) > 1e-4
     ? [(p) => p.x - cxw, (p) => p.z - czw, (p) => p.x - cxw - (p.z - czw), (p) => p.x - cxw + (p.z - czw)]
     : [];
+  // Portal cuts: split along the box sides and at the portal's top (as a step fraction at the cell
+  // centre; cells at a portal are dry land, so the drape is level), then leave out what lies inside.
+  const holes: { c: PortalCut; u: number }[] = [];
+  for (const c of cuts) {
+    const u = (c.top - flos[4]) / (tops[4] - flos[4]);
+    if (u <= 0) continue;
+    holes.push({ c, u: Math.min(1, u) });
+    lines.push((p) => p.x - c.x0, (p) => p.x - c.x1, (p) => p.z - c.z0, (p) => p.z - c.z1);
+    if (u < 1) lines.push((p) => p.up - u);
+  }
+  const cutAway = (poly: PV[]): boolean => {
+    if (!holes.length) return false;
+    let mx = 0, mz = 0, mu = 0;
+    for (const p of poly) { mx += p.x; mz += p.z; mu += p.up; }
+    mx /= poly.length; mz /= poly.length; mu /= poly.length;
+    return holes.some(({ c, u }) => mx > c.x0 && mx < c.x1 && mz > c.z0 && mz < c.z1 && mu < u);
+  };
   const set = kit.pieces[rocky * 2 >= nHigh && rocky > 0 ? 'stone' : 'rock'];
   const v: number[] = new Array(9), c: number[] = new Array(9);
   const put = (j: number, p: PV) => {
@@ -528,11 +580,13 @@ function appendStep(
       }
       let polys: PV[][] = [tri];
       for (const f of lines) polys = polys.flatMap((poly) => splitPolygon(poly, f));
-      for (const poly of polys)
+      for (const poly of polys) {
+        if (cutAway(poly)) continue;
         for (let i = 1; i + 1 < poly.length; i++) {
           put(0, poly[0]); put(3, poly[i]); put(6, poly[i + 1]);
           out.tri(v, c, false);
         }
+      }
     }
   }
 }
@@ -642,13 +696,20 @@ export class TerrainLayer {
     for (const c of chunks) this.dirty.add(c);
   }
 
+  /** Marks the chunks at the tunnel pieces a road delta sets or removes (their portals cut the cliff). */
+  markRoads(d: WorldDelta): void {
+    const tiles = tunnelTiles(this.world, d);
+    if (tiles.length) this.markTiles(tiles);
+  }
+
   /** Rebuilds every dirty chunk; returns how many were rebuilt. */
   rebuildDirty(): number {
     const n = this.dirty.size;
     if (n === 0) return 0;
     const regions = new Set<number>();
+    const cuts = this.kit.portals?.size ? portalCuts(this.world, this.kit.portals) : [];
     for (const ci of this.dirty) {
-      this.rebuild(ci);
+      this.rebuild(ci, cuts);
       const cx = ci % CHUNKS_X, cz = (ci - cx) / CHUNKS_X;
       regions.add(Math.floor(cz / REGION_CHUNKS) * REGIONS_X + Math.floor(cx / REGION_CHUNKS));
     }
@@ -719,12 +780,12 @@ export class TerrainLayer {
     return m;
   }
 
-  private rebuild(ci: number): void {
+  private rebuild(ci: number, cuts: readonly PortalCut[]): void {
     const cx = ci % CHUNKS_X, cz = (ci - cx) / CHUNKS_X;
     const ch = this.chunks[ci];
     ch.terrain?.dispose();
     ch.water?.dispose();
-    const g = buildChunkGeometry(this.world, this.field, this.kit, cx, cz);
+    const g = buildChunkGeometry(this.world, this.field, this.kit, cx, cz, cuts);
     ch.terrain = g.terrain;
     ch.water = g.water;
   }

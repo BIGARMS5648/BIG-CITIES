@@ -1,36 +1,13 @@
-import { BufferGeometry, Color } from 'three';
+import type { BufferGeometry } from 'three';
 import { describe, expect, it } from 'vitest';
 import { LEVEL_H, MAP_W, Water } from '../../sim/types';
 import { World } from '../../sim/world';
-import { buildChunkGeometry, cliffFace, type TerrainKit } from './chunks';
+import { buildChunkGeometry } from './chunks';
+import { cliffTestKit } from './testKit';
 import { TerrainField } from './groundField';
 import { faceInset, WATER_DEPTH } from './water';
 
-// A straight cliff piece shaped like the Nature Kit one: a face leaning back from z 0.08 (foot) to
-// 0.33 (top) inside the high half of the cell, and a flat top behind it. Local +z is the high side.
-function straightPiece() {
-  const P: number[] = [], C: number[] = [], L: number[] = [];
-  const quad = (a: number[], b: number[], c: number[], d: number[], lip: number) => {
-    for (const v of [a, b, c, a, c, d]) {
-      P.push(...v);
-      C.push(0.5, 0.3, 0.2);
-      L.push(lip);
-    }
-  };
-  quad([-0.5, 0, 0.08], [0.5, 0, 0.08], [0.5, 1, 0.33], [-0.5, 1, 0.33], 0);
-  quad([-0.5, 1, 0.33], [0.5, 1, 0.33], [0.5, 1, 0.5], [-0.5, 1, 0.5], 1);
-  return { pos: new Float32Array(P), col: new Float32Array(C), lip: new Uint8Array(L) };
-}
-
-const piece = straightPiece();
-const pieces = { straight: piece, outer: piece, inner: piece };
-const kit = {
-  pieces: { rock: pieces, stone: pieces },
-  grass: new Color(0.1, 0.4, 0.05), sand: new Color(0.6, 0.5, 0.3), stone: new Color(0.4, 0.4, 0.4), cliff: new Color(0.4, 0.3, 0.2),
-  face: cliffFace(piece),
-  // The stripe: the unit rectangle as two triangles.
-  water: { color: new Color(0.2, 0.4, 0.6), fallColor: new Color(0.5, 0.8, 0.9), stripe: new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]) },
-} as unknown as TerrainKit;
+const kit = cliffTestKit();
 
 /** Level 1 north of z = 10, level 0 south of it; a river two tiles wide (x 5..6) falls over the step. */
 function build(xs = [5, 6]) {

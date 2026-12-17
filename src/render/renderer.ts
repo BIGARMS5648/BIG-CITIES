@@ -217,6 +217,7 @@ export class Renderer {
         if (l.name === 'height' || l.name === 'water' || l.name === 'flow' || l.name === 'ground' || l.name === 'feature') this.terrain.markTiles(l.idx); // feature: forest-floor tint
         if (l.name === 'feature' || l.name === 'height' || l.name === 'water') this.nature.refreshTiles(l.idx);
       }
+    if (d.roadsSet || d.roadsDel) this.terrain.markRoads(d); // tunnel portals open the cliff
     if (d.owned) this.setOwned(d.owned);
     for (const layer of this.layers) layer.applyDelta?.(d);
   }
