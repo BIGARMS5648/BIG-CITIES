@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import { TICKS_PER_DAY } from '../clock';
 import { HState, type Population, type PopulationSave } from './households';
 import { Leg, Mode } from './trips';
-import { TownEnv, apply, place, recordSpawns, runTo, town } from './testTown';
+import { TownEnv, apply, emptySim, place, recordSpawns, runTo, street, town } from './testTown';
 import { Rng } from '../rng';
 import type { Command } from '../protocol';
 import { Sim } from '../sim';
@@ -391,6 +391,24 @@ describe('satisfaction (design sheet §C)', () => {
     const empty = homes.find((id) => ![0, 1].some((k) => p.hh.home[k] === id));
     if (empty !== undefined) expect(p.satisfactionOf(empty)).toBe(0.62);
     expect(p.satisfactionOf(999_999)).toBe(0.62);
+  });
+});
+
+describe('households (design sheet §C)', () => {
+  test('the wealth class 0–2 is the home level − 1 and follows the home when it levels up; −1 for a free household', () => {
+    const sim = emptySim();
+    street(sim, 10, 10, 40, 10);
+    const homes = [1, 2, 3].map((level, i) => place(sim, `res.low.2x2.${level}`, 12 + 4 * i, 11, Dir.N).id);
+    const p = sim.population;
+    const hs = homes.map((id) => p.addResident(id));
+    expect(hs.every((h) => h >= 0)).toBe(true);
+    expect(hs.map((h) => p.wealth(h))).toEqual([0, 1, 2]);
+    const b = sim.world.buildings.get(homes[0])!;
+    sim.rec.setBuilding({ ...b, def: 'res.low.2x2.3', level: 3 });
+    sim.city.flush();
+    expect(p.wealth(hs[0])).toBe(2);
+    expect(p.wealth(p.hwm)).toBe(-1);
+    expect(p.checkInvariants()).toEqual([]);
   });
 });
 

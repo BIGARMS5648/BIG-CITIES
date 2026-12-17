@@ -315,6 +315,15 @@ export class Population {
   satisfactionOf(id: number): number {
     return id < this.bCap && this.resN[id] > 0 ? this.satSum[id] / this.resN[id] : HOUSEHOLD.initialSatisfaction;
   }
+  /**
+   * Wealth class 0–2 of household h (design sheet §C: by home level): its home's level − 1, read
+   * from the world so it follows level-ups (derived, not saved); −1 for a free household.
+   */
+  wealth(h: number): number {
+    if (h < 0 || h >= this.hwm || this.hh.state[h] === HState.Free) return -1;
+    const b = this.host.world.buildings.get(this.hh.home[h]);
+    return b ? b.level - 1 : -1;
+  }
   /** Share of a workplace's jobs filled (CityEnv.jobsFilledShare; 1 without jobs). */
   filledShare(id: number): number {
     return id < this.bCap && this.jobCap[id] > 0 ? this.filled[id] / this.jobCap[id] : 1;
