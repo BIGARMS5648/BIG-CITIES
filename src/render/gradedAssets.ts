@@ -28,17 +28,17 @@ export function gradeGeometry(kit: string, g: BufferGeometry): BufferGeometry {
   out.boundingBox = g.boundingBox;
   out.boundingSphere = g.boundingSphere;
   out.name = g.name;
-  // A plain float attribute (the source may be interleaved or quantised); alpha is kept if present.
+  // A plain (non-interleaved) attribute with the source's element type, itemSize and normalized flag,
+  // so graded and ungraded kits stay format-compatible in one BatchedMesh; alpha is kept if present.
   const n = col.itemSize;
-  const arr = new Float32Array(col.count * n);
+  const Ctor = col.array.constructor as new (len: number) => typeof col.array;
+  const attr = new BufferAttribute(new Ctor(col.count * n), n, col.normalized);
   for (let i = 0; i < col.count; i++) {
     const [r, gg, b] = gradeColor(kit, col.getX(i), col.getY(i), col.getZ(i));
-    arr[i * n] = r;
-    arr[i * n + 1] = gg;
-    arr[i * n + 2] = b;
-    if (n === 4) arr[i * n + 3] = col.getW(i);
+    if (n === 4) attr.setXYZW(i, r, gg, b, col.getW(i));
+    else attr.setXYZ(i, r, gg, b);
   }
-  out.setAttribute('color', new BufferAttribute(arr, n));
+  out.setAttribute('color', attr);
   return out;
 }
 
