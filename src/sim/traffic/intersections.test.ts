@@ -6,7 +6,8 @@ import { conflicts, moveCode } from './conflicts';
 import { holdsConflict, signalPhase } from './intersections';
 import { DUAL } from './core';
 import { assertNoOverlap, assertSane } from './testSupport';
-import { SCENARIOS, buildScenario, type ScenarioName } from './testScenarios';
+import { SCENARIOS, buildScenario, ringFill, type ScenarioName } from './testScenarios';
+import type { Traffic } from './vehicles';
 
 const STREET = GRAPH_TYPES.indexOf('street');
 const ONEWAY = GRAPH_TYPES.indexOf('oneway');
@@ -88,5 +89,38 @@ describe('scenarios (no overlap, sane, every tick)', { timeout: 60_000 }, () => 
 
   test('every named scenario is covered', () => {
     expect([...SCENARIOS].sort()).toEqual(['bulldoze', 'four-way', 'grid-rush', 'oneway-pair', 'ramp-bridge', 'roundabout', 'signal-queue', 'stop-signs']);
+  });
+});
+
+/** Vehicles standing on the ring tiles of the first roundabout plus arm vehicles holding one of them. */
+function ringLoad(t: Traffic): number {
+  const ring = new Set<number>();
+  for (let k = 0; k < 8; k++) if (t.rc.ringSlots[k] >= 0) ring.add(t.rc.ringSlots[k]);
+  const on = new Set<number>();
+  for (const s of ring) for (let h = 0; h < t.jhN[s]; h++) on.add(t.jhV[s * 16 + h]);
+  for (let i = 0; i < t.st.hwm; i++) if (t.st.alive[i] && ring.has(t.st.slot[i])) on.add(i);
+  return on.size;
+}
+
+describe('roundabout filled from all four arms', { timeout: 120_000 }, () => {
+  test.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])('seed %i: the ring carries up to 7 at once and never locks', (seed) => {
+    const sc = ringFill(seed);
+    sc.h.check = (t) => { assertNoOverlap(t); assertSane(t); };
+    let n = 0, peak = 0, atPeak = 0;
+    while (n < sc.ticks && (n < 10 || sc.h.pending > 0 || sc.h.traffic.count > 0)) {
+      sc.h.tick();
+      const load = ringLoad(sc.h.traffic);
+      expect(load).toBeLessThanOrEqual(7);
+      if (load > peak) peak = load;
+      if (load >= 6) atPeak++;
+      n++;
+    }
+    const s = sc.h.stats;
+    expect(s.failed).toBe(0);
+    expect(s.arrived).toBe(240);
+    expect(sc.h.traffic.count).toBe(0);
+    expect(s.maxStill).toBeLessThan(600);
+    expect(peak).toBe(7);
+    expect(atPeak).toBeGreaterThan(200);
   });
 });

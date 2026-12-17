@@ -102,6 +102,36 @@ export function keepCirculating(h: Harness, rng: Rng, n: number, keys: readonly 
   }
 }
 
+/** The roundabout scenario's arm ends: north, east, south, west. */
+export const ROUNDABOUT_ARMS = [k0(120, 104), k0(136, 120), k0(120, 136), k0(104, 120)];
+
+/** Four street arms into a roundabout at (120, 120). */
+function roundaboutWorld(w: World): World {
+  layRoad(w, 'street', 120, 104, 120, 118);
+  layRoad(w, 'street', 120, 122, 120, 136);
+  layRoad(w, 'street', 104, 120, 118, 120);
+  layRoad(w, 'street', 122, 120, 136, 120);
+  const plan = planRoundabout(w, tileIdx(120, 120));
+  if (!plan.ok) throw new Error(`roundabout: ${plan.reason}`);
+  commitRoundabout(w, new DeltaRecorder(w), plan);
+  return w;
+}
+
+/**
+ * The roundabout filled from all four arms at once: 240 trips from every arm to every other one,
+ * one in five a truck.
+ */
+export function ringFill(seed: number): Scenario {
+  const rng = new Rng(seed).fork('ring-fill');
+  const h = harness(roundaboutWorld(emptyWorld()));
+  for (let k = 0; k < 240; k++) {
+    const a = k % 4, b = (a + 1 + rng.int(3)) % 4;
+    const truck = rng.next() < 0.2;
+    h.add(ROUNDABOUT_ARMS[a], ROUNDABOUT_ARMS[b], truck ? 'truck' : 'car', truck ? 9 : rng.int(7));
+  }
+  return { name: 'ring-fill', h, ticks: 8000, events: [], view: { x0: 106, z0: 106, x1: 134, z1: 134 } };
+}
+
 export function buildScenario(name: ScenarioName, seed = 1): Scenario {
   const rng = new Rng(seed).fork(name);
   const w = emptyWorld();
@@ -125,15 +155,8 @@ export function buildScenario(name: ScenarioName, seed = 1): Scenario {
       return s(h, 6000, { x0: 106, z0: 106, x1: 134, z1: 134 });
     }
     case 'roundabout': {
-      layRoad(w, 'street', 120, 104, 120, 118);
-      layRoad(w, 'street', 120, 122, 120, 136);
-      layRoad(w, 'street', 104, 120, 118, 120);
-      layRoad(w, 'street', 122, 120, 136, 120);
-      const plan = planRoundabout(w, tileIdx(120, 120));
-      if (!plan.ok) throw new Error(`roundabout: ${plan.reason}`);
-      commitRoundabout(w, new DeltaRecorder(w), plan);
-      const h = harness(w);
-      armTrips(h, [k0(120, 104), k0(136, 120), k0(120, 136), k0(104, 120)], 200, rng);
+      const h = harness(roundaboutWorld(w));
+      armTrips(h, ROUNDABOUT_ARMS, 200, rng);
       return s(h, 6000, { x0: 106, z0: 106, x1: 134, z1: 134 });
     }
     case 'oneway-pair': {

@@ -36,8 +36,14 @@ const { F_STOPPED, HOLDS, NO_LANE } = S;
 const { LANES, RC_RING, stepDir } = R;
 const { queueOf } = Q;
 
-/** Most vehicles a 3×3 roundabout (four corners to stand on) may hold before arms must wait. */
-const RING_LIMIT = 3;
+/**
+ * Most vehicles a 3×3 roundabout may hold before arms must wait: one less than its corner lanes
+ * (4 corners × 2 lanes). Vehicles stand only on corners (never inside a junction tile they cannot
+ * clear), every corner lane holds at least one, and a vehicle takes either lane of the next corner,
+ * so a ring lock needs every corner lane full: with at most 7 vehicles some lane always has room
+ * and the vehicle before it can move on.
+ */
+const RING_LIMIT = 7;
 
 /** Signal state of a junction slot at `tick`: 0 N–S green, 1 E–W green, 2 all red. */
 export function signalPhase(tick: number, sigOff: number): number {
@@ -187,6 +193,29 @@ function firstCode(tr: TrafficCore, i: number): number {
   return moveCode(hin, tr.outDir(i, k), lane);
 }
 
+let chainOff = 0;
+
+/**
+ * Fills chainSlot/chainCode for vehicle i's chain of c junction tiles from path index k0, entered
+ * from lane offset `off` (lane0 ≥ 0 forces the lane on the first tile). Leaves the lane offset at
+ * the chain's end in chainOff. False when the road changed under the path.
+ */
+function buildChain(tr: TrafficCore, i: number, k0: number, c: number, off: number, lane0: number): boolean {
+  const st = tr.st, rc = tr.rc;
+  for (let q = 0; q < c; q++) {
+    const k = k0 + q, ks = tr.pathSlot(i, k);
+    const hin = stepDir(st.paths[i][k - 1], st.paths[i][k]), hout = tr.outDir(i, k);
+    if (ks < 0 || !tr.graph.canMove(ks, hin, hout)) return false; // the road changed: wait for the new route
+    const lane = q === 0 ? (lane0 >= 0 ? lane0 : tr.chooseLane(i, k, ks, hin, off)) : rc.inheritLane(ks, hin, off);
+    const dual = q === 0 && Math.abs(rc.offset(ks, lane) - off) > 0.05 ? DUAL : 0;
+    chainSlot[q] = ks;
+    chainCode[q] = moveCode(hin, hout, lane) | dual | (rc.type[ks] << TYPE_SHIFT);
+    off = rc.offset(ks, lane);
+  }
+  chainOff = off;
+  return true;
+}
+
 /** Tries to grant vehicle i's request whose chain starts at junction slot j. */
 function tryGrant(tr: TrafficCore, j: number, i: number): boolean {
   const st = tr.st, rc = tr.rc, k0 = tr.reqK[i];
@@ -201,15 +230,25 @@ function tryGrant(tr: TrafficCore, j: number, i: number): boolean {
     const l = st.nextLane[i] !== NO_LANE ? st.nextLane[i] : rc.inheritLane(ps, st.hout[i], off);
     off = rc.offset(ps, l);
   }
-  for (let q = 0; q < c; q++) {
-    const k = k0 + q, ks = tr.pathSlot(i, k);
-    const hin = stepDir(st.paths[i][k - 1], st.paths[i][k]), hout = tr.outDir(i, k);
-    if (ks < 0 || !tr.graph.canMove(ks, hin, hout)) return false; // the road changed: wait for the new route
-    const lane = q === 0 ? tr.chooseLane(i, k, ks, hin, off) : rc.inheritLane(ks, hin, off);
-    const dual = q === 0 && Math.abs(rc.offset(ks, lane) - off) > 0.05 ? DUAL : 0;
-    chainSlot[q] = ks;
-    chainCode[q] = moveCode(hin, hout, lane) | dual | (rc.type[ks] << TYPE_SHIFT);
-    off = rc.offset(ks, lane);
+  const off0 = off;
+  if (!buildChain(tr, i, k0, c, off0, -1)) return false;
+  off = chainOff;
+  // On a ring, a vehicle whose lane on the next corner is full takes the other lane (shifting across
+  // the junction tile), so a corner blocks only when both its lanes do (see RING_LIMIT).
+  if (c === 1 && (rc.flags[chainSlot[0]] & RC_RING) && k0 + 1 < st.pathLen[i]) {
+    const es = tr.pathSlot(i, k0 + 1);
+    if (es >= 0 && (rc.flags[es] & RC_RING) && !rc.isJunction(es)) {
+      const hE = stepDir(st.paths[i][k0], st.paths[i][k0 + 1]);
+      const need = st.vlen[i] + ROOM_MARGIN;
+      const lane0 = chainCode[0] & 1;
+      if (tr.freeAt(queueOf(es, hE, rc.inheritLane(es, hE, off))) < need) {
+        const alt = lane0 ^ 1, r = rc.laneRange(chainSlot[0], (chainCode[0] >> 3) & 3);
+        if (alt >= r >> 1 && alt <= (r & 1) && tr.freeAt(queueOf(es, hE, rc.inheritLane(es, hE, rc.offset(chainSlot[0], alt)))) >= need) {
+          buildChain(tr, i, k0, c, off0, alt);
+          off = chainOff;
+        }
+      }
+    }
   }
   const code0 = chainCode[0], hin0 = code0 >> 3 & 3;
   const grp = group(tr, j, i);
