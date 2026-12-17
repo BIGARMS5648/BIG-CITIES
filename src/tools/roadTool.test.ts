@@ -177,7 +177,7 @@ describe('road tool: click-click, cancel, modes', () => {
     r.tools.pointer(up(r.at(5, 1)));
     await r.settle();
     expect(r.sent).toEqual([]);
-    expect(r.sounds).toEqual(['ui.error']);
+    expect(r.sounds).toEqual(['ui.tick']); // a neutral sound: nothing went wrong, there is just nothing to build
     expect(r.tools.hint.value).toEqual({ textKey: 'hint.road.exists', ok: true }); // until the pointer moves on
     r.tools.pointer(hover(r.at(2, 3)));
     expect(r.tools.hint.value?.textKey).toBe('hint.road.start');
