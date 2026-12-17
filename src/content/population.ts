@@ -95,15 +95,13 @@ export const JOB_SEARCH = {
 } as const;
 
 export const MOVE_IN = {
-  /** One arrival may start every round(baseTicks / max(minDemand, move-in value)) ticks… */
+  /**
+   * One arrival may start every round(baseTicks / max(minDemand, move-in value)) ticks while the
+   * value is positive (17A ruling). Measured to keep up without the ruling's optional shortening by
+   * free homes, which jammed the entry road (see the 17A report).
+   */
   baseTicks: 40,
   minDemand: 0.1,
-  /**
-   * …divided by clamp(H_free / freeSlotsPerStep, 1, maxSpeedup) (17A ruling: moving in keeps up
-   * with the homes the city has built). Chosen by measurement, see the 17A report.
-   */
-  freeSlotsPerStep: 20,
-  maxSpeedup: 4,
 } as const;
 
 export const MOVE_OUT = {

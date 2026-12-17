@@ -12,7 +12,7 @@ import type { BuildingLife, CitySave } from '../city/buildings';
 import { BUILDING_BY_ID } from '../../content/buildings';
 import { FACILITY_BY_ID, UTILITY_KINDS } from '../../content/facilities';
 import type { UtilityMemory } from '../services/utilities';
-import { populationProblem } from '../city/households';
+import { populationProblem, tripRefs } from '../city/households';
 import { ZONE_KINDS } from '../../content/zones';
 import { SaveError } from './migrate';
 
@@ -188,24 +188,13 @@ const UTILITY_MEMORY_FIELDS: Record<keyof UtilityMemory, Pred> = {
   lastNotifyDay: (v) => Array.isArray(v) && v.length === UTILITY_KINDS.length && v.every(intIn(-1, 0x7fffffff)),
 };
 
-/** The trip refs (TripSpec.ref) the saved traffic carries: live vehicles, pending arrivals, removals. */
-function trafficRefs(traffic: unknown): Set<number> {
-  const refs = new Set<number>();
-  if (!isObj(traffic)) return refs;
-  for (const list of [traffic.trips, traffic.pendingArrived, traffic.removals]) {
-    if (!Array.isArray(list)) continue;
-    for (const t of list) if (isObj(t) && typeof t.ref === 'number') refs.add(t.ref);
-  }
-  return refs;
-}
-
 /**
  * Checks the `population` part against the (already checked) world and tick: columns, ranges,
  * homes and jobs within the capacities of active buildings, and every trip the households wait for
  * carried by a saved vehicle (households.ts populationProblem).
  */
 function validatePopulation(p: unknown, world: { buildings: Building[] }, tick: number, traffic: unknown): void {
-  const why = populationProblem(p, world.buildings, tick, trafficRefs(traffic));
+  const why = populationProblem(p, world.buildings, tick, tripRefs(traffic));
   if (why) corrupt(why);
 }
 

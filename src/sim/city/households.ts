@@ -21,6 +21,7 @@ import type { RoadGraph } from '../roads/graph';
 import { outsideConnection } from '../roads/entry';
 import { Rng } from '../rng';
 import type { Traffic } from '../traffic/vehicles';
+import type { TripSpec } from '../traffic/types';
 import { MAP_H, MAP_W, Zone, tileX, tileZ, type Building, type TileIndex } from '../types';
 import type { World } from '../world';
 import { BUILDING_BY_ID } from '../../content/buildings';
@@ -769,11 +770,9 @@ export class Population {
   }
 
   // --- Moving in -------------------------------------------------------------------------------
-  /** Ticks between move-in starts at move-in value v with `free` free household slots (17A ruling). */
-  static moveInterval(v: number, free: number): number {
-    const base = Math.round(MOVE_IN.baseTicks / Math.max(MOVE_IN.minDemand, v));
-    const speedup = Math.min(MOVE_IN.maxSpeedup, Math.max(1, free / MOVE_IN.freeSlotsPerStep));
-    return Math.max(1, Math.round(base / speedup));
+  /** Ticks between move-in starts at move-in value v (17A ruling). */
+  static moveInterval(v: number): number {
+    return Math.round(MOVE_IN.baseTicks / Math.max(MOVE_IN.minDemand, v));
   }
 
   /**
@@ -787,7 +786,7 @@ export class Population {
     const n = this.freeHomeList.n;
     if (n === 0) return;
     const now = this.now;
-    if (now - this.lastMoveIn < Population.moveInterval(v, this.nFreeHomes)) return;
+    if (now - this.lastMoveIn < Population.moveInterval(v)) return;
     this.lastMoveIn = now;
     const out = this.outside(), g = this.roads;
     const oc = out >= 0 ? g.component(out) : -1;
@@ -857,13 +856,25 @@ export class Population {
     for (const k of Object.keys(before) as (keyof typeof before)[]) {
       if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) out.push(`derived ${k} differs from a rebuild`);
     }
-    const why = populationProblem(this.save(), [...this.host.world.buildings.values()], this.now, null);
+    const why = populationProblem(this.save(), [...this.host.world.buildings.values()], this.now, tripRefs(this.host.traffic.saveState()));
     if (why) out.push(why);
     return out;
   }
 }
 
 // --- Validation of a saved population (save/validate.ts) ----------------------------------------
+/** The trip refs (TripSpec.ref) a saved traffic state carries: live vehicles, pending arrivals, removals. */
+export function tripRefs(traffic: unknown): Set<number> {
+  const refs = new Set<number>();
+  if (typeof traffic !== 'object' || traffic === null) return refs;
+  const t = traffic as Record<string, unknown>;
+  for (const list of [t.trips, t.pendingArrived, t.removals]) {
+    if (!Array.isArray(list)) continue;
+    for (const v of list) if (typeof v === 'object' && v !== null && typeof (v as TripSpec).ref === 'number') refs.add((v as TripSpec).ref!);
+  }
+  return refs;
+}
+
 const isUint32 = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 0xffffffff;
 const safeInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
 
