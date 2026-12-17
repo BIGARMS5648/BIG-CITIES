@@ -194,7 +194,7 @@ export class Utilities {
 
   /** A road piece was added, removed or reconnected. */
   roadChanged(key: number): void {
-    this.touched.add(key);
+    if (!this.full) this.touched.add(key); // a full reset keeps nothing anyway
     this.stale = true;
   }
 
@@ -205,6 +205,7 @@ export class Utilities {
     const nd = next?.state === 'active' ? DEF_DEMAND.get(next.def) : undefined;
     if (!pf && !nf && !pd && !nd) return; // no demand and no output before or after
     if (this.stale) {
+      if (this.full) return; // a full reset keeps nothing anyway
       this.changed.add((prev ?? next)!.id);
       if (prev) this.changedAccess.push(prev.access);
       return;
